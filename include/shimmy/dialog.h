@@ -7,8 +7,8 @@
  * The uninstaller's left pane carries the game brand (accent stripe, game icon, title, version,
  * caption). The crash report is plain, with no left pane, so it never looks like the installer. The
  * content carries a heading, a summary, optional radio choices, an optional scrolling text body,
- * a status line and up to four buttons. Linux draws it with the wizard renderer on the Wayland or
- * X11 backend. Windows draws it with native controls. Android has its own Activities. */
+ * a status line and up to four buttons. Linux draws it with the wizard renderer. Windows draws it
+ * with native controls. Android has its own Activities. */
 
 #include "shimmy/render.h"
 #include "shimmy/shimmy.h"
@@ -89,7 +89,7 @@ bool shimmy_dialog_open_link(ShimmyDialogModel *m, ShimmyDialogHost *host);
  * Answers 0 after a normal close, 1 when no window could open (cause on stderr). */
 int shimmy_dialog_run(ShimmyDialogModel *m);
 
-/* ---- Linux RGBA renderer, shared with tests ---- */
+/* ---- Linux RGBA renderer (Linux GUI builds only) ---- */
 
 #define SHIMMY_DIALOG_HIT_BUTTON 100
 #define SHIMMY_DIALOG_HIT_CHOICE 200

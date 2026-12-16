@@ -21,18 +21,11 @@ jobs:
           sudo apt-get install -y pkg-config libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev \
             libx11-dev libfreetype-dev libfontconfig1-dev mingw-w64
 
-      - name: Configure, build, and test Linux with the optional X11 plugin (Wayland first, .run roundtrip, JVM helpers)
+      - name: Configure, build, and test Linux
         run: |
-          cmake -B build-linux -DCMAKE_BUILD_TYPE=Release -DSHIMMY_LINUX_X11_PLUGIN=ON
+          cmake -B build-linux -DCMAKE_BUILD_TYPE=Release
           cmake --build build-linux --parallel
           ctest --test-dir build-linux --output-on-failure
-
-      - name: Configure, build, and test Linux Wayland only (SHIMMY_LINUX_X11_PLUGIN=OFF)
-        run: |
-          cmake -B build-linux-wayland -DCMAKE_BUILD_TYPE=Release -DSHIMMY_LINUX_X11_PLUGIN=OFF
-          cmake --build build-linux-wayland --parallel
-          test ! -e build-linux-wayland/shimmy_backend_x11.so
-          ctest --test-dir build-linux-wayland --output-on-failure
 
       - name: Cross-compile Windows x86_64 with MinGW-w64
         run: |

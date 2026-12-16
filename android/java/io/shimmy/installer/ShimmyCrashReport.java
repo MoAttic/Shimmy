@@ -21,6 +21,8 @@ import java.util.TimeZone;
  */
 public final class ShimmyCrashReport {
     public static final String FORMAT = "shimmy-crash-1";
+    /** Caption shown above the support link. Game APKs reach it without the installer config. */
+    public static final String SUPPORT_CAPTION = "Support the developer";
 
     private final Map<String, String> fields;
     private final List<String> stack;

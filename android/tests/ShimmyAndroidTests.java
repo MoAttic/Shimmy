@@ -296,7 +296,7 @@ public final class ShimmyAndroidTests {
               "the crash summary carries no reassurance filler");
         check(!namesLibrary(summary), "the crash summary never names the library");
         check(!namesLibrary(ShimmyLocalSigningKey.FALLBACK_COMMON_NAME), "the signing fallback never names the library");
-        check(!namesLibrary(ShimmyAndroidConfig.SUPPORT_CAPTION), "the support caption never names the library");
+        check(!namesLibrary(ShimmyCrashReport.SUPPORT_CAPTION), "the support caption never names the library");
         check(!namesLibrary(ShimmyWizardState.Step.FINISH.getTitle()), "step titles never name the library");
     }
 

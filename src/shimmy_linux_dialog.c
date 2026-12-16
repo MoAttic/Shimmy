@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* Linux session for the shared crash report and uninstall dialog. It runs on the same backends as
- * the wizard: native Wayland first, the X11 plugin second. */
+ * the wizard: native Wayland first, X11 through libX11.so.6 only when Wayland fails. */
 #define _GNU_SOURCE
 
 #include "shimmy/dialog.h"
@@ -355,9 +355,13 @@ int shimmy_linux_dialog_session_run(ShimmyDialogModel *m,
     s->host.ctx = s;
     pthread_mutex_init(&s->mu, NULL);
     s->rgba = (uint8_t *)calloc((size_t)DIALOG_W * DIALOG_H * 4u, 1);
-    s->rctx = shimmy_render_create();
-    if (!s->rgba || !s->rctx || pipe(s->pipefd) != 0) {
-        snprintf(err, err_cap, "dialog: cannot allocate frame, renderer or pipe");
+    if (!s->rgba || pipe(s->pipefd) != 0) {
+        snprintf(err, err_cap, "dialog: cannot allocate frame or pipe");
+        session_free(s);
+        return 1;
+    }
+    s->rctx = shimmy_render_create(err, err_cap);
+    if (!s->rctx) {
         session_free(s);
         return 1;
     }

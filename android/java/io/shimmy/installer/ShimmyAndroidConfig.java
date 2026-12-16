@@ -12,8 +12,6 @@ import java.util.Locale;
 public final class ShimmyAndroidConfig {
     /** Support page linked at the end of install and uninstall when a port names none. */
     public static final String DEFAULT_SUPPORT_URL = "https://ko-fi.com/moalawi";
-    /** Caption shown above the support link. */
-    public static final String SUPPORT_CAPTION = "Support the developer";
 
     private final String gameId;
     private final String title;

@@ -762,9 +762,13 @@ int shimmy_linux_session_run(const ShimmyGameDescriptor *desc,
     s->pipefd[1] = -1;
     pthread_mutex_init(&s->mu, NULL);
     s->rgba = (uint8_t *)calloc((size_t)s->width * (size_t)s->height * 4u, 1);
-    s->rctx = shimmy_render_create();
-    if (!s->rgba || !s->rctx || pipe(s->pipefd) != 0) {
-        snprintf(err, err_cap, "session: cannot allocate frame, renderer or pipe");
+    if (!s->rgba || pipe(s->pipefd) != 0) {
+        snprintf(err, err_cap, "session: cannot allocate frame or pipe");
+        session_free(s);
+        return 1;
+    }
+    s->rctx = shimmy_render_create(err, err_cap);
+    if (!s->rctx) {
         session_free(s);
         return 1;
     }

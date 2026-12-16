@@ -1,10 +1,9 @@
 /* SPDX-License-Identifier: MIT */
-/* RGBA renderer for the shared crash report and uninstall dialog. It reuses the wizard's drawing
- * primitives and colors so every Shimmy window shares one look. */
+/* Linux RGBA renderer for the shared crash report and uninstall dialog. It reuses the wizard's
+ * drawing primitives and colors so every Linux Shimmy window shares one look. */
 
 #include "shimmy/dialog.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -12,32 +11,6 @@
 #define BUTTON_H 34
 #define BUTTON_GAP 12
 #define CHOICE_H 30
-
-bool shimmy_dialog_copy_text(ShimmyDialogHost *host, const char *text)
-{
-    return host && host->copy_text && host->copy_text(host, text);
-}
-
-bool shimmy_dialog_open_folder(ShimmyDialogHost *host, const char *path)
-{
-    return host && host->open_folder && host->open_folder(host, path);
-}
-
-bool shimmy_dialog_open_url(ShimmyDialogHost *host, const char *url)
-{
-    return host && host->open_url && host->open_url(host, url);
-}
-
-bool shimmy_dialog_open_link(ShimmyDialogModel *m, ShimmyDialogHost *host)
-{
-    if (!m || !m->link_url || !m->link_url[0])
-        return false;
-    if (shimmy_dialog_open_url(host, m->link_url))
-        return true;
-    snprintf(m->status, sizeof m->status, "No browser opened. Visit %.200s", m->link_url);
-    m->status_is_error = true;
-    return false;
-}
 
 int shimmy_dialog_sidebar_width(const ShimmyDialogModel *m, int width)
 {

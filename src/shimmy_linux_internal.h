@@ -8,6 +8,17 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+/* The X11 library the X11 backend opens with dlopen. */
+#define SHIMMY_LINUX_X11_SONAME "libX11.so.6"
+
+/* Opens soname with dlopen and resolves every Xlib call the X11 backend makes. Answers the X11
+ * backend, or NULL with the cause in err when the library or a symbol is missing. The default
+ * selection passes SHIMMY_LINUX_X11_SONAME, and tests pass a missing name. */
+const ShimmyLinuxBackend *shimmy_linux_x11_acquire(const char *soname, char *err, size_t err_cap);
+
+/* Closes the library shimmy_linux_x11_acquire opened. Safe to call when nothing is open. */
+void shimmy_linux_x11_release(void);
+
 /* Runs one session on an acquired backend. Sets *opened when a window opened. */
 typedef int (*ShimmyLinuxSessionFn)(void *ctx, const ShimmyLinuxBackend *be, bool *opened, char *err, size_t err_cap);
 

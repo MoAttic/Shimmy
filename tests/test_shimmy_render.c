@@ -53,8 +53,31 @@ int main(void)
     uint8_t *rgba = (uint8_t *)malloc(buf_sz);
     check(rgba != NULL, "allocate RGBA framebuffer");
 
-    ShimmyRenderContext *ctx = shimmy_render_create();
-    check(ctx != NULL, "create render context");
+    char rerr[256] = {0};
+    ShimmyRenderContext *ctx = shimmy_render_create(rerr, sizeof rerr);
+    if (!ctx)
+        fprintf(stderr, "%s\n", rerr);
+    check(ctx != NULL, "create render context with the Fontconfig sans-serif face");
+
+    /* FreeType text: proportional advances, anti-aliased coverage, and nothing without a context. */
+    {
+        memset(rgba, 0xFF, buf_sz);
+        int wide = shimmy_draw_text(ctx, rgba, w, h, 10, 10, 20, 0x000000u, "WWWW", 0);
+        int thin = shimmy_draw_text(ctx, rgba, w, h, 10, 50, 20, 0x000000u, "iiii", 0);
+        check(wide > thin && thin > 0, "glyph advances are proportional");
+        bool partial = false;
+        for (int y = 10; y < 34 && !partial; ++y)
+            for (int x = 10; x < 10 + wide && !partial; ++x) {
+                uint8_t p[4];
+                get_pixel(rgba, w, x, y, p);
+                partial = p[0] > 0x10 && p[0] < 0xF0;
+            }
+        check(partial, "glyph edges are anti-aliased");
+        check(shimmy_draw_text(NULL, rgba, w, h, 10, 90, 20, 0x000000u, "W", 0) == 0,
+              "a NULL context draws no text");
+        check(shimmy_draw_text(ctx, rgba, w, h, 10, 90, 20, 0x000000u, "WWWWWWWW", 30) <= 30,
+              "max_width clips the advance");
+    }
 
     ShimmyWizardState st;
     shimmy_wizard_init(&st, &desc);

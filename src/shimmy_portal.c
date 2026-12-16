@@ -80,36 +80,6 @@ bool shimmy_portal_request_path(const char *unique_name, const char *token, char
     return true;
 }
 
-#if !defined(SHIMMY_HAVE_DBUS_HEADERS)
-
-ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
-                                      char *out_path,
-                                      size_t out_cap,
-                                      char *err,
-                                      size_t err_cap)
-{
-    (void)req;
-    (void)out_path;
-    (void)out_cap;
-    snprintf(err, err_cap, "portal: built without D-Bus headers");
-    return SHIMMY_PORTAL_UNAVAILABLE;
-}
-
-ShimmyPortalResult shimmy_portal_open(const char *parent_window,
-                                      const char *uri_or_folder,
-                                      bool folder,
-                                      char *err,
-                                      size_t err_cap)
-{
-    (void)parent_window;
-    (void)uri_or_folder;
-    (void)folder;
-    snprintf(err, err_cap, "portal: built without D-Bus headers");
-    return SHIMMY_PORTAL_UNAVAILABLE;
-}
-
-#else
-
 #include <dbus/dbus.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -582,5 +552,3 @@ ShimmyPortalResult shimmy_portal_open(const char *parent_window,
         close(dir_fd);
     return result;
 }
-
-#endif

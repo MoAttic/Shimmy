@@ -1,7 +1,9 @@
+<p align="center"><a href="https://ko-fi.com/moalawi"><img src="https://img.shields.io/badge/Support%20me%20on%20Ko--fi-f57873?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support me on Ko-fi"></a></p>
+
 <!-- SPDX-License-Identifier: MIT -->
 # Shimmy
 
-Native installer, uninstaller, and crash reporter library for game ports on Windows, Linux (Wayland with optional X11 plugin), and Android.
+Native installer, uninstaller, and crash reporter library for game ports on Windows, Linux, and Android.
 
 <!-- Pending 3x3 matrix screenshot:
 ![Shimmy installer, crash report, and uninstaller on Windows, Linux, and Android](assets/shimmy-matrix.png)

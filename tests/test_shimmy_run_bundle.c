@@ -3,6 +3,7 @@
 
 #include "shimmy/desktop.h"
 
+#include <dirent.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,7 +64,6 @@ int main(int argc, char **argv)
     char payload_dir[640];
     char payload_sub[700];
     char payload_file[768];
-    char plugin_file[640];
     char run_file[640];
     char extract_dir[640];
 
@@ -72,7 +72,6 @@ int main(int argc, char **argv)
     snprintf(payload_dir, sizeof payload_dir, "%s/payload_src", tmp_root);
     snprintf(payload_sub, sizeof payload_sub, "%s/assets", payload_dir);
     snprintf(payload_file, sizeof payload_file, "%s/readme.txt", payload_sub);
-    snprintf(plugin_file, sizeof plugin_file, "%s/shimmy_backend_x11.so", tmp_root);
     snprintf(run_file, sizeof run_file, "%s/demo-1.0.0.run", tmp_root);
     snprintf(extract_dir, sizeof extract_dir, "%s/extracted", tmp_root);
 
@@ -80,13 +79,12 @@ int main(int argc, char **argv)
     write_file_str(inst_bin, "#!/bin/sh\necho INSTALLER_RAN $SHIMMY_GAME_BIN\n", 0755);
     write_file_str(game_bin, "#!/bin/sh\necho CLEAN_GAME_BIN\n", 0755);
     write_file_str(payload_file, "SHIMMY_PAYLOAD_CONTENT_42\n", 0644);
-    write_file_str(plugin_file, "FAKE_X11_PLUGIN\n", 0644);
 
     char cmd[4096];
     int cn = snprintf(cmd, sizeof cmd,
-                      "\"%s\" --output \"%s\" --installer \"%s\" --game-bin \"%s\" --plugin \"%s\" "
+                      "\"%s\" --output \"%s\" --installer \"%s\" --game-bin \"%s\" "
                       "--payload \"%s\" --id demo --version 1.2.3",
-                      packer, run_file, inst_bin, game_bin, plugin_file, payload_dir);
+                      packer, run_file, inst_bin, game_bin, payload_dir);
     check(cn > 0 && (size_t)cn < sizeof cmd, "format pack command");
     check(run_cmd(cmd) == 0, "shimmy_pack_run exited 0");
 
@@ -113,10 +111,16 @@ int main(int argc, char **argv)
     char buf[512];
     check(stat(extracted_inst, &st) == 0 && (st.st_mode & 0111) != 0, "extracted installer is executable");
     check(stat(extracted_game, &st) == 0 && (st.st_mode & 0111) != 0, "extracted game binary is executable");
-    char extracted_plugin[768];
-    snprintf(extracted_plugin, sizeof extracted_plugin, "%s/installer/shimmy_backend_x11.so", extract_dir);
-    check(read_file_str(extracted_plugin, buf, sizeof buf) && strcmp(buf, "FAKE_X11_PLUGIN\n") == 0,
-          "optional plugin lands beside the installer binary");
+    char installer_dir[768];
+    snprintf(installer_dir, sizeof installer_dir, "%s/installer", extract_dir);
+    int installer_entries = 0;
+    DIR *dir = opendir(installer_dir);
+    check(dir != NULL, "open the extracted installer folder");
+    for (struct dirent *de = readdir(dir); de; de = readdir(dir))
+        if (strcmp(de->d_name, ".") != 0 && strcmp(de->d_name, "..") != 0)
+            installer_entries++;
+    closedir(dir);
+    check(installer_entries == 1, "the installer folder holds only the installer binary");
     check(read_file_str(extracted_payload, buf, sizeof buf) &&
           strcmp(buf, "SHIMMY_PAYLOAD_CONTENT_42\n") == 0,
           "extracted payload file matches byte-for-byte");

@@ -4,14 +4,10 @@
 
 /* Linux display backend interface.
  *
- * The Linux wizard runs one display independent session (wizard state, install
- * worker, file picker) on top of a ShimmyLinuxBackend vtable. Native Wayland is
- * built into the core library and is always tried first. X11 is an optional
- * plugin module (shimmy_backend_x11.so) that the core loads with dlopen only
- * after Wayland fails, so the core binary carries no link dependency on libX11.
- *
- * A plugin exports SHIMMY_LINUX_BACKEND_ENTRY with the signature of
- * ShimmyLinuxBackendEntryFn and answers NULL for an ABI it does not speak. */
+ * The Linux wizard and dialog run one display independent session (state, worker, file picker)
+ * on top of a ShimmyLinuxBackend vtable. Native Wayland runs first. X11 runs only when Wayland
+ * cannot open a window, and loads libX11.so.6 with dlopen at that moment, so no Shimmy binary
+ * links an X11 library. */
 
 #include "shimmy/shimmy.h"
 
@@ -22,10 +18,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-#define SHIMMY_LINUX_BACKEND_ABI 2u
-#define SHIMMY_LINUX_BACKEND_ENTRY "shimmy_linux_backend_entry"
-#define SHIMMY_LINUX_X11_PLUGIN_FILE "shimmy_backend_x11.so"
 
 typedef enum {
     SHIMMY_LEV_CLOSE = 1,          /* The user asked to close the window. */
@@ -81,7 +73,6 @@ typedef enum {
 } ShimmyLinuxWait;
 
 typedef struct ShimmyLinuxBackend {
-    uint32_t abi;     /* SHIMMY_LINUX_BACKEND_ABI */
     const char *name; /* "wayland" or "x11" */
 
     /* Connects, maps a fixed size window and answers NULL with a cause in err on failure. */
@@ -104,27 +95,8 @@ typedef struct ShimmyLinuxBackend {
     bool (*set_clipboard)(ShimmyLinuxWindow *win, const char *text, char *err, size_t err_cap);
 } ShimmyLinuxBackend;
 
-typedef const ShimmyLinuxBackend *(*ShimmyLinuxBackendEntryFn)(uint32_t abi);
-
-/* Built in native Wayland backend (xdg-shell, wl_shm, wl_seat, xkbcommon). */
+/* Native Wayland backend (xdg-shell, wl_shm, wl_seat, xkbcommon). */
 const ShimmyLinuxBackend *shimmy_linux_wayland_backend(void);
-
-/* Plugin module loaded with dlopen. */
-typedef struct {
-    void *handle;
-    char path[1024];
-} ShimmyLinuxPlugin;
-
-/* Tries each absolute path in order. Answers the backend named want_name from the first
- * path that exists, or NULL with the cause in err. A path that exists but fails to load
- * stops the search, because a broken plugin must be reported, never skipped. */
-const ShimmyLinuxBackend *shimmy_linux_plugin_load(ShimmyLinuxPlugin *plugin,
-                                                   const char *const *paths,
-                                                   size_t path_count,
-                                                   const char *want_name,
-                                                   char *err,
-                                                   size_t err_cap);
-void shimmy_linux_plugin_unload(ShimmyLinuxPlugin *plugin);
 
 /* One backend in the selection order. acquire answers NULL with a cause when the backend is
  * absent. release undoes acquire after the backend ran or failed to open. */
@@ -135,10 +107,10 @@ typedef struct {
     void *ctx;
 } ShimmyLinuxBackendCandidate;
 
-#define SHIMMY_LINUX_MAX_CANDIDATES 4
+#define SHIMMY_LINUX_MAX_CANDIDATES 2
 
-/* Writes the default selection order: the built in Wayland backend first, the optional X11
- * plugin second. Answers the number of candidates written. */
+/* Writes the default selection order: Wayland first, X11 second. Answers the number of
+ * candidates written, or 0 when out_cap is below SHIMMY_LINUX_MAX_CANDIDATES. */
 size_t shimmy_linux_default_candidates(ShimmyLinuxBackendCandidate *out, size_t out_cap);
 
 /* Runs the wizard on the first candidate that acquires and opens a window. Later candidates

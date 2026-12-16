@@ -91,7 +91,7 @@ final class ShimmyUi {
         LinearLayout.LayoutParams markLp = new LinearLayout.LayoutParams(dp(8), dp(8));
         markLp.rightMargin = dp(8);
         row.addView(mark, markLp);
-        row.addView(text(ShimmyAndroidConfig.SUPPORT_CAPTION, 13, secondaryText(), false));
+        row.addView(text(ShimmyCrashReport.SUPPORT_CAPTION, 13, secondaryText(), false));
         panel.addView(row);
 
         TextView link = text(url, 15, linkText(), false);
@@ -99,7 +99,7 @@ final class ShimmyUi {
         link.setPadding(dp(16), dp(6), 0, dp(2));
         link.setClickable(true);
         link.setFocusable(true);
-        link.setContentDescription(ShimmyAndroidConfig.SUPPORT_CAPTION + ", " + url);
+        link.setContentDescription(ShimmyCrashReport.SUPPORT_CAPTION + ", " + url);
         link.setOnClickListener(v -> openUrl(url));
         panel.addView(link);
         panel.setVisibility(View.GONE);

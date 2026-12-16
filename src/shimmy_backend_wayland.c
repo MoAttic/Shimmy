@@ -1063,17 +1063,16 @@ static bool wl_parent_handle(ShimmyLinuxWindow *w, char *out, size_t out_cap)
 }
 
 static const ShimmyLinuxBackend g_wayland_backend = {
-    SHIMMY_LINUX_BACKEND_ABI,
-    "wayland",
-    wl_open_window,
-    wl_wait_fd,
-    wl_prepare_wait,
-    wl_dispatch,
-    wl_present,
-    wl_begin_move,
-    wl_parent_handle,
-    wl_close_window,
-    wl_set_clipboard,
+    .name = "wayland",
+    .open = wl_open_window,
+    .wait_fd = wl_wait_fd,
+    .prepare_wait = wl_prepare_wait,
+    .dispatch = wl_dispatch,
+    .present = wl_present,
+    .begin_move = wl_begin_move,
+    .parent_handle = wl_parent_handle,
+    .close = wl_close_window,
+    .set_clipboard = wl_set_clipboard,
 };
 
 const ShimmyLinuxBackend *shimmy_linux_wayland_backend(void)

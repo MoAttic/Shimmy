@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+/* Linux software renderer. Text is drawn with FreeType from the Fontconfig sans-serif face. */
 #include "shimmy/render.h"
 
 #include <ctype.h>
@@ -6,11 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(SHIMMY_HAVE_FREETYPE)
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <fontconfig/fontconfig.h>
-#endif
 
 struct ShimmyRenderContext {
     /* The last decoded brand icon, kept so a redraw never decodes it again. */
@@ -18,147 +17,57 @@ struct ShimmyRenderContext {
     uint8_t *icon_scaled;
     int icon_size;
     bool icon_ok;
-    bool has_freetype;
-#if defined(SHIMMY_HAVE_FREETYPE)
     FT_Library ft_lib;
     FT_Face ft_face;
     int ft_loaded_size;
-#endif
 };
 
-/* Clean built-in 5x7 ASCII bitmap font (32..126) for guaranteed crisp fallback rendering. */
-static const uint8_t k_font5x7[95][7] = {
-    /* 32 ' ' */ {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
-    /* 33 '!' */ {0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04},
-    /* 34 '"' */ {0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00},
-    /* 35 '#' */ {0x0A, 0x1F, 0x0A, 0x0A, 0x1F, 0x0A, 0x00},
-    /* 36 '$' */ {0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04},
-    /* 37 '%' */ {0x19, 0x1A, 0x04, 0x04, 0x0B, 0x13, 0x00},
-    /* 38 '&' */ {0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D},
-    /* 39 ''' */ {0x04, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00},
-    /* 40 '(' */ {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02},
-    /* 41 ')' */ {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08},
-    /* 42 '*' */ {0x00, 0x0A, 0x04, 0x1F, 0x04, 0x0A, 0x00},
-    /* 43 '+' */ {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00},
-    /* 44 ',' */ {0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x08},
-    /* 45 '-' */ {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00},
-    /* 46 '.' */ {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C},
-    /* 47 '/' */ {0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10},
-    /* 48 '0' */ {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E},
-    /* 49 '1' */ {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},
-    /* 50 '2' */ {0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F},
-    /* 51 '3' */ {0x1F, 0x02, 0x04, 0x06, 0x01, 0x11, 0x0E},
-    /* 52 '4' */ {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02},
-    /* 53 '5' */ {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},
-    /* 54 '6' */ {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E},
-    /* 55 '7' */ {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},
-    /* 56 '8' */ {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E},
-    /* 57 '9' */ {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C},
-    /* 58 ':' */ {0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00},
-    /* 59 ';' */ {0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08},
-    /* 60 '<' */ {0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02},
-    /* 61 '=' */ {0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00},
-    /* 62 '>' */ {0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08},
-    /* 63 '?' */ {0x0E, 0x11, 0x01, 0x06, 0x04, 0x00, 0x04},
-    /* 64 '@' */ {0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E},
-    /* 65 'A' */ {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},
-    /* 66 'B' */ {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E},
-    /* 67 'C' */ {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E},
-    /* 68 'D' */ {0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C},
-    /* 69 'E' */ {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F},
-    /* 70 'F' */ {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10},
-    /* 71 'G' */ {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F},
-    /* 72 'H' */ {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},
-    /* 73 'I' */ {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E},
-    /* 74 'J' */ {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C},
-    /* 75 'K' */ {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11},
-    /* 76 'L' */ {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F},
-    /* 77 'M' */ {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11},
-    /* 78 'N' */ {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11},
-    /* 79 'O' */ {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
-    /* 80 'P' */ {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10},
-    /* 81 'Q' */ {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D},
-    /* 82 'R' */ {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11},
-    /* 83 'S' */ {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E},
-    /* 84 'T' */ {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04},
-    /* 85 'U' */ {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
-    /* 86 'V' */ {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04},
-    /* 87 'W' */ {0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11},
-    /* 88 'X' */ {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11},
-    /* 89 'Y' */ {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04},
-    /* 90 'Z' */ {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F},
-    /* 91 '[' */ {0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E},
-    /* 92 '\' */ {0x10, 0x08, 0x08, 0x04, 0x02, 0x02, 0x01},
-    /* 93 ']' */ {0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E},
-    /* 94 '^' */ {0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00},
-    /* 95 '_' */ {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F},
-    /* 96 '`' */ {0x08, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00},
-    /* 97 'a' */ {0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F},
-    /* 98 'b' */ {0x10, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x1E},
-    /* 99 'c' */ {0x00, 0x00, 0x0E, 0x11, 0x10, 0x11, 0x0E},
-    /* 100 'd' */ {0x01, 0x01, 0x0F, 0x11, 0x11, 0x11, 0x0F},
-    /* 101 'e' */ {0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E},
-    /* 102 'f' */ {0x06, 0x08, 0x1E, 0x08, 0x08, 0x08, 0x08},
-    /* 103 'g' */ {0x00, 0x00, 0x0F, 0x11, 0x0F, 0x01, 0x0E},
-    /* 104 'h' */ {0x10, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x11},
-    /* 105 'i' */ {0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E},
-    /* 106 'j' */ {0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0C},
-    /* 107 'k' */ {0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12},
-    /* 108 'l' */ {0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E},
-    /* 109 'm' */ {0x00, 0x00, 0x1A, 0x15, 0x15, 0x11, 0x11},
-    /* 110 'n' */ {0x00, 0x00, 0x1E, 0x11, 0x11, 0x11, 0x11},
-    /* 111 'o' */ {0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E},
-    /* 112 'p' */ {0x00, 0x00, 0x1E, 0x11, 0x1E, 0x10, 0x10},
-    /* 113 'q' */ {0x00, 0x00, 0x0F, 0x11, 0x0F, 0x01, 0x01},
-    /* 114 'r' */ {0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10},
-    /* 115 's' */ {0x00, 0x00, 0x0F, 0x10, 0x0E, 0x01, 0x1E},
-    /* 116 't' */ {0x08, 0x08, 0x1E, 0x08, 0x08, 0x09, 0x06},
-    /* 117 'u' */ {0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0D},
-    /* 118 'v' */ {0x00, 0x00, 0x11, 0x11, 0x11, 0x0A, 0x04},
-    /* 119 'w' */ {0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A},
-    /* 120 'x' */ {0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11},
-    /* 121 'y' */ {0x00, 0x00, 0x11, 0x11, 0x0F, 0x01, 0x0E},
-    /* 122 'z' */ {0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F},
-    /* 123 '{' */ {0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02},
-    /* 124 '|' */ {0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04},
-    /* 125 '}' */ {0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08},
-    /* 126 '~' */ {0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00}
-};
+/* Writes the file of the Fontconfig sans-serif match into out. */
+static bool match_sans_serif(char *out, size_t out_cap)
+{
+    bool found = false;
+    FcConfig *fc = FcInitLoadConfigAndFonts();
+    if (!fc)
+        return false;
+    FcPattern *pat = FcNameParse((const FcChar8 *)"sans-serif");
+    if (pat) {
+        FcConfigSubstitute(fc, pat, FcMatchPattern);
+        FcDefaultSubstitute(pat);
+        FcResult res = FcResultNoMatch;
+        FcPattern *match = FcFontMatch(fc, pat, &res);
+        if (match) {
+            FcChar8 *file = NULL;
+            if (FcPatternGetString(match, FC_FILE, 0, &file) == FcResultMatch && file) {
+                int n = snprintf(out, out_cap, "%s", (const char *)file);
+                found = n > 0 && (size_t)n < out_cap;
+            }
+            FcPatternDestroy(match);
+        }
+        FcPatternDestroy(pat);
+    }
+    FcConfigDestroy(fc);
+    return found;
+}
 
-ShimmyRenderContext *shimmy_render_create(void)
+ShimmyRenderContext *shimmy_render_create(char *err, size_t err_cap)
 {
     ShimmyRenderContext *ctx = (ShimmyRenderContext *)calloc(1, sizeof *ctx);
-    if (!ctx)
+    if (!ctx) {
+        snprintf(err, err_cap, "renderer: out of memory");
         return NULL;
-#if defined(SHIMMY_HAVE_FREETYPE)
-    if (FT_Init_FreeType(&ctx->ft_lib) == 0) {
-        FcConfig *fc = FcInitLoadConfigAndFonts();
-        if (fc) {
-            FcPattern *pat = FcNameParse((const FcChar8 *)"sans-serif");
-            if (pat) {
-                FcConfigSubstitute(fc, pat, FcMatchPattern);
-                FcDefaultSubstitute(pat);
-                FcResult res = FcResultNoMatch;
-                FcPattern *match = FcFontMatch(fc, pat, &res);
-                if (match) {
-                    FcChar8 *file = NULL;
-                    if (FcPatternGetString(match, FC_FILE, 0, &file) == FcResultMatch && file) {
-                        if (FT_New_Face(ctx->ft_lib, (const char *)file, 0, &ctx->ft_face) == 0)
-                            ctx->has_freetype = true;
-                    }
-                    FcPatternDestroy(match);
-                }
-                FcPatternDestroy(pat);
-            }
-            FcConfigDestroy(fc);
-        }
-        if (!ctx->has_freetype) {
-            FT_Done_FreeType(ctx->ft_lib);
-            ctx->ft_lib = NULL;
-        }
     }
-#endif
-    return ctx;
+    char file[1024];
+    if (FT_Init_FreeType(&ctx->ft_lib) != 0) {
+        snprintf(err, err_cap, "renderer: FreeType did not initialize");
+    } else if (!match_sans_serif(file, sizeof file)) {
+        snprintf(err, err_cap, "renderer: Fontconfig matched no sans-serif font. Fix: install a sans-serif font such as DejaVu Sans");
+    } else if (FT_New_Face(ctx->ft_lib, file, 0, &ctx->ft_face) != 0) {
+        snprintf(err, err_cap, "renderer: FreeType cannot load %.900s", file);
+    } else {
+        return ctx;
+    }
+    shimmy_render_destroy(ctx);
+    return NULL;
 }
 
 void shimmy_render_destroy(ShimmyRenderContext *ctx)
@@ -166,12 +75,10 @@ void shimmy_render_destroy(ShimmyRenderContext *ctx)
     if (!ctx)
         return;
     free(ctx->icon_scaled);
-#if defined(SHIMMY_HAVE_FREETYPE)
     if (ctx->ft_face)
         FT_Done_Face(ctx->ft_face);
     if (ctx->ft_lib)
         FT_Done_FreeType(ctx->ft_lib);
-#endif
     free(ctx);
 }
 
@@ -307,75 +214,36 @@ int shimmy_draw_text(ShimmyRenderContext *ctx,
                      const char *text,
                      int max_width)
 {
-    if (!rgba || !text || !text[0])
+    if (!ctx || !rgba || !text || !text[0])
         return 0;
     uint8_t red = (uint8_t)((rgb >> 16) & 0xFFu);
     uint8_t grn = (uint8_t)((rgb >> 8) & 0xFFu);
     uint8_t blu = (uint8_t)(rgb & 0xFFu);
 
-#if defined(SHIMMY_HAVE_FREETYPE)
-    if (ctx && ctx->has_freetype && ctx->ft_face) {
-        if (ctx->ft_loaded_size != px_size) {
-            FT_Set_Pixel_Sizes(ctx->ft_face, 0, (FT_UInt)px_size);
-            ctx->ft_loaded_size = px_size;
-        }
-        int pen_x = x;
-        int baseline = y + (px_size * 4) / 5;
-        for (const char *p = text; *p; ++p) {
-            unsigned char ch = (unsigned char)*p;
-            if (FT_Load_Char(ctx->ft_face, ch, FT_LOAD_RENDER) != 0)
-                continue;
-            FT_GlyphSlot g = ctx->ft_face->glyph;
-            int adv = (int)(g->advance.x >> 6);
-            if (max_width > 0 && (pen_x - x) + adv > max_width)
-                break;
-            int gx = pen_x + g->bitmap_left;
-            int gy = baseline - g->bitmap_top;
-            for (unsigned row = 0; row < g->bitmap.rows; ++row) {
-                for (unsigned col = 0; col < g->bitmap.width; ++col) {
-                    uint8_t cov = g->bitmap.buffer[row * (unsigned)g->bitmap.pitch + col];
-                    if (cov > 0)
-                        blend_pixel(rgba, buf_w, buf_h, gx + (int)col, gy + (int)row, red, grn, blu, cov);
-                }
-            }
-            pen_x += adv;
-        }
-        return pen_x - x;
+    if (ctx->ft_loaded_size != px_size) {
+        FT_Set_Pixel_Sizes(ctx->ft_face, 0, (FT_UInt)px_size);
+        ctx->ft_loaded_size = px_size;
     }
-#else
-    (void)ctx;
-#endif
-
-    /* Crisp built-in 5x7 bitmap font fallback. */
-    int scale = px_size >= 20 ? 2 : 1;
-    int cell_w = 6 * scale;
     int pen_x = x;
-    int y_off = (px_size - 7 * scale) / 2;
-    if (y_off < 0)
-        y_off = 0;
+    int baseline = y + (px_size * 4) / 5;
     for (const char *p = text; *p; ++p) {
-        unsigned char c = (unsigned char)*p;
-        if (max_width > 0 && (pen_x - x) + cell_w > max_width)
+        unsigned char ch = (unsigned char)*p;
+        if (FT_Load_Char(ctx->ft_face, ch, FT_LOAD_RENDER) != 0)
+            continue;
+        FT_GlyphSlot g = ctx->ft_face->glyph;
+        int adv = (int)(g->advance.x >> 6);
+        if (max_width > 0 && (pen_x - x) + adv > max_width)
             break;
-        if (c < 32 || c > 126)
-            c = '?';
-        const uint8_t *rows = k_font5x7[c - 32];
-        for (int row = 0; row < 7; ++row) {
-            uint8_t bits = rows[row];
-            for (int col = 0; col < 5; ++col) {
-                if (bits & (1u << (4 - col))) {
-                    for (int sy = 0; sy < scale; ++sy) {
-                        for (int sx = 0; sx < scale; ++sx) {
-                            blend_pixel(rgba, buf_w, buf_h,
-                                        pen_x + col * scale + sx,
-                                        y + y_off + row * scale + sy,
-                                        red, grn, blu, 255);
-                        }
-                    }
-                }
+        int gx = pen_x + g->bitmap_left;
+        int gy = baseline - g->bitmap_top;
+        for (unsigned row = 0; row < g->bitmap.rows; ++row) {
+            for (unsigned col = 0; col < g->bitmap.width; ++col) {
+                uint8_t cov = g->bitmap.buffer[row * (unsigned)g->bitmap.pitch + col];
+                if (cov > 0)
+                    blend_pixel(rgba, buf_w, buf_h, gx + (int)col, gy + (int)row, red, grn, blu, cov);
             }
         }
-        pen_x += cell_w;
+        pen_x += adv;
     }
     return pen_x - x;
 }

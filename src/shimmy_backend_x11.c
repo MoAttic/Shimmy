@@ -1,10 +1,13 @@
 /* SPDX-License-Identifier: MIT */
-/* Optional X11 backend plugin (shimmy_backend_x11.so). The core loads it with dlopen only
- * after the built in Wayland backend fails, so only this module links libX11. */
+/* X11 backend. It runs only after native Wayland could not open a window. libX11.so.6 is opened
+ * with dlopen at that moment and every Xlib call goes through the resolved table, so no Shimmy
+ * binary links an X11 library. The Xlib headers are needed to build, never to run. */
 #define _POSIX_C_SOURCE 200809L
 
 #include "shimmy/linux_backend.h"
+#include "shimmy_linux_internal.h"
 
+#include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,11 +18,43 @@
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 
-#if defined(__GNUC__)
-#define SHIMMY_PLUGIN_EXPORT __attribute__((visibility("default")))
-#else
-#define SHIMMY_PLUGIN_EXPORT
-#endif
+/* Every Xlib function the backend calls. The table carries the header's own prototypes. */
+#define SHIMMY_XLIB_FUNCS(F)  \
+    F(XOpenDisplay)           \
+    F(XCloseDisplay)          \
+    F(XCreateSimpleWindow)    \
+    F(XDestroyWindow)         \
+    F(XStoreName)             \
+    F(XAllocClassHint)        \
+    F(XSetClassHint)          \
+    F(XAllocSizeHints)        \
+    F(XSetWMNormalHints)      \
+    F(XFree)                  \
+    F(XInternAtom)            \
+    F(XSetWMProtocols)        \
+    F(XSelectInput)           \
+    F(XMapWindow)             \
+    F(XCreateGC)              \
+    F(XFreeGC)                \
+    F(XCreateImage)           \
+    F(XPutImage)              \
+    F(XFlush)                 \
+    F(XPending)               \
+    F(XNextEvent)             \
+    F(XLookupString)          \
+    F(XChangeProperty)        \
+    F(XSendEvent)             \
+    F(XSetSelectionOwner)     \
+    F(XGetSelectionOwner)
+
+typedef struct {
+#define SHIMMY_XLIB_FIELD(fn) __typeof__(fn) *fn;
+    SHIMMY_XLIB_FUNCS(SHIMMY_XLIB_FIELD)
+#undef SHIMMY_XLIB_FIELD
+} ShimmyXlib;
+
+static void *g_xlib_handle;
+static ShimmyXlib X;
 
 struct ShimmyLinuxWindow {
     ShimmyLinuxEventFn on_event;
@@ -55,10 +90,10 @@ static void x11_close(ShimmyLinuxWindow *w)
     free(w->xbuf);
     if (w->dpy) {
         if (w->gc)
-            XFreeGC(w->dpy, w->gc);
+            X.XFreeGC(w->dpy, w->gc);
         if (w->win)
-            XDestroyWindow(w->dpy, w->win);
-        XCloseDisplay(w->dpy);
+            X.XDestroyWindow(w->dpy, w->win);
+        X.XCloseDisplay(w->dpy);
     }
     free(w);
 }
@@ -75,7 +110,7 @@ static ShimmyLinuxWindow *x11_open(const ShimmyLinuxWindowConfig *cfg, char *err
     w->width = cfg->width;
     w->height = cfg->height;
 
-    w->dpy = XOpenDisplay(NULL);
+    w->dpy = X.XOpenDisplay(NULL);
     if (!w->dpy) {
         const char *name = getenv("DISPLAY");
         snprintf(err, err_cap, "cannot open X display %s", (name && name[0]) ? name : "(DISPLAY is unset)");
@@ -84,56 +119,56 @@ static ShimmyLinuxWindow *x11_open(const ShimmyLinuxWindowConfig *cfg, char *err
     }
 
     int screen = DefaultScreen(w->dpy);
-    w->win = XCreateSimpleWindow(w->dpy, RootWindow(w->dpy, screen), 80, 80, (unsigned)w->width,
-                                 (unsigned)w->height, 0, BlackPixel(w->dpy, screen), WhitePixel(w->dpy, screen));
-    XStoreName(w->dpy, w->win, cfg->title ? cfg->title : "Setup");
+    w->win = X.XCreateSimpleWindow(w->dpy, RootWindow(w->dpy, screen), 80, 80, (unsigned)w->width,
+                                   (unsigned)w->height, 0, BlackPixel(w->dpy, screen), WhitePixel(w->dpy, screen));
+    X.XStoreName(w->dpy, w->win, cfg->title ? cfg->title : "Setup");
 
-    XClassHint *klass = XAllocClassHint();
+    XClassHint *klass = X.XAllocClassHint();
     if (klass) {
         klass->res_name = (char *)(cfg->app_id ? cfg->app_id : "game-setup");
         klass->res_class = (char *)(cfg->app_id ? cfg->app_id : "game-setup");
-        XSetClassHint(w->dpy, w->win, klass);
-        XFree(klass);
+        X.XSetClassHint(w->dpy, w->win, klass);
+        X.XFree(klass);
     }
 
-    XSizeHints *hints = XAllocSizeHints();
+    XSizeHints *hints = X.XAllocSizeHints();
     if (hints) {
         hints->flags = PMinSize | PMaxSize;
         hints->min_width = w->width;
         hints->max_width = w->width;
         hints->min_height = w->height;
         hints->max_height = w->height;
-        XSetWMNormalHints(w->dpy, w->win, hints);
-        XFree(hints);
+        X.XSetWMNormalHints(w->dpy, w->win, hints);
+        X.XFree(hints);
     }
 
-    w->wm_delete = XInternAtom(w->dpy, "WM_DELETE_WINDOW", False);
-    w->a_clipboard = XInternAtom(w->dpy, "CLIPBOARD", False);
-    w->a_targets = XInternAtom(w->dpy, "TARGETS", False);
-    w->a_utf8 = XInternAtom(w->dpy, "UTF8_STRING", False);
-    w->a_text_plain_utf8 = XInternAtom(w->dpy, "text/plain;charset=utf-8", False);
-    w->a_text_plain = XInternAtom(w->dpy, "text/plain", False);
-    XSetWMProtocols(w->dpy, w->win, &w->wm_delete, 1);
-    XSelectInput(w->dpy, w->win,
-                 ExposureMask | ButtonPressMask | PointerMotionMask | KeyPressMask | StructureNotifyMask |
-                     LeaveWindowMask);
-    XMapWindow(w->dpy, w->win);
+    w->wm_delete = X.XInternAtom(w->dpy, "WM_DELETE_WINDOW", False);
+    w->a_clipboard = X.XInternAtom(w->dpy, "CLIPBOARD", False);
+    w->a_targets = X.XInternAtom(w->dpy, "TARGETS", False);
+    w->a_utf8 = X.XInternAtom(w->dpy, "UTF8_STRING", False);
+    w->a_text_plain_utf8 = X.XInternAtom(w->dpy, "text/plain;charset=utf-8", False);
+    w->a_text_plain = X.XInternAtom(w->dpy, "text/plain", False);
+    X.XSetWMProtocols(w->dpy, w->win, &w->wm_delete, 1);
+    X.XSelectInput(w->dpy, w->win,
+                   ExposureMask | ButtonPressMask | PointerMotionMask | KeyPressMask | StructureNotifyMask |
+                       LeaveWindowMask);
+    X.XMapWindow(w->dpy, w->win);
 
-    w->gc = XCreateGC(w->dpy, w->win, 0, NULL);
+    w->gc = X.XCreateGC(w->dpy, w->win, 0, NULL);
     w->xbuf = (uint8_t *)calloc((size_t)w->width * (size_t)w->height * 4u, 1);
     if (!w->xbuf) {
         snprintf(err, err_cap, "out of memory");
         x11_close(w);
         return NULL;
     }
-    w->ximg = XCreateImage(w->dpy, DefaultVisual(w->dpy, screen), (unsigned)DefaultDepth(w->dpy, screen), ZPixmap,
-                           0, (char *)w->xbuf, (unsigned)w->width, (unsigned)w->height, 32, 0);
+    w->ximg = X.XCreateImage(w->dpy, DefaultVisual(w->dpy, screen), (unsigned)DefaultDepth(w->dpy, screen), ZPixmap,
+                             0, (char *)w->xbuf, (unsigned)w->width, (unsigned)w->height, 32, 0);
     if (!w->ximg) {
         snprintf(err, err_cap, "XCreateImage failed for the default visual");
         x11_close(w);
         return NULL;
     }
-    XFlush(w->dpy);
+    X.XFlush(w->dpy);
     return w;
 }
 
@@ -144,8 +179,8 @@ static int x11_wait_fd(ShimmyLinuxWindow *w)
 
 static ShimmyLinuxWait x11_prepare_wait(ShimmyLinuxWindow *w)
 {
-    XFlush(w->dpy);
-    return XPending(w->dpy) > 0 ? SHIMMY_WAIT_READY : SHIMMY_WAIT_POLL;
+    X.XFlush(w->dpy);
+    return X.XPending(w->dpy) > 0 ? SHIMMY_WAIT_READY : SHIMMY_WAIT_POLL;
 }
 
 static void emit(ShimmyLinuxWindow *w, ShimmyLinuxEvent *ev)
@@ -158,7 +193,7 @@ static void translate_key(ShimmyLinuxWindow *w, XKeyEvent *kev)
 {
     char buf[16];
     KeySym ks = NoSymbol;
-    int len = XLookupString(kev, buf, (int)sizeof buf - 1, &ks, NULL);
+    int len = X.XLookupString(kev, buf, (int)sizeof buf - 1, &ks, NULL);
     ShimmyLinuxEvent ev;
     memset(&ev, 0, sizeof ev);
     switch (ks) {
@@ -216,18 +251,18 @@ static void answer_selection(ShimmyLinuxWindow *w, const XSelectionRequestEvent 
     if (req->selection == w->a_clipboard && w->clip_text) {
         if (req->target == w->a_targets) {
             Atom offered[] = {w->a_targets, w->a_utf8, w->a_text_plain_utf8, w->a_text_plain, XA_STRING};
-            XChangeProperty(w->dpy, req->requestor, prop, XA_ATOM, 32, PropModeReplace, (unsigned char *)offered,
-                            (int)(sizeof offered / sizeof offered[0]));
+            X.XChangeProperty(w->dpy, req->requestor, prop, XA_ATOM, 32, PropModeReplace, (unsigned char *)offered,
+                              (int)(sizeof offered / sizeof offered[0]));
             reply.property = prop;
         } else if (req->target == w->a_utf8 || req->target == w->a_text_plain_utf8 ||
                    req->target == w->a_text_plain || req->target == XA_STRING) {
-            XChangeProperty(w->dpy, req->requestor, prop, req->target, 8, PropModeReplace,
-                            (const unsigned char *)w->clip_text, (int)w->clip_len);
+            X.XChangeProperty(w->dpy, req->requestor, prop, req->target, 8, PropModeReplace,
+                              (const unsigned char *)w->clip_text, (int)w->clip_len);
             reply.property = prop;
         }
     }
-    XSendEvent(w->dpy, req->requestor, False, NoEventMask, (XEvent *)&reply);
-    XFlush(w->dpy);
+    X.XSendEvent(w->dpy, req->requestor, False, NoEventMask, (XEvent *)&reply);
+    X.XFlush(w->dpy);
 }
 
 static bool x11_set_clipboard(ShimmyLinuxWindow *w, const char *text, char *err, size_t err_cap)
@@ -242,20 +277,20 @@ static bool x11_set_clipboard(ShimmyLinuxWindow *w, const char *text, char *err,
     free(w->clip_text);
     w->clip_text = copy;
     w->clip_len = len;
-    XSetSelectionOwner(w->dpy, w->a_clipboard, w->win, w->last_input_time ? w->last_input_time : CurrentTime);
-    if (XGetSelectionOwner(w->dpy, w->a_clipboard) != w->win) {
+    X.XSetSelectionOwner(w->dpy, w->a_clipboard, w->win, w->last_input_time ? w->last_input_time : CurrentTime);
+    if (X.XGetSelectionOwner(w->dpy, w->a_clipboard) != w->win) {
         snprintf(err, err_cap, "the X server did not grant the CLIPBOARD selection");
         return false;
     }
-    XFlush(w->dpy);
+    X.XFlush(w->dpy);
     return true;
 }
 
 static bool x11_dispatch(ShimmyLinuxWindow *w)
 {
-    while (XPending(w->dpy) > 0) {
+    while (X.XPending(w->dpy) > 0) {
         XEvent xe;
-        XNextEvent(w->dpy, &xe);
+        X.XNextEvent(w->dpy, &xe);
         ShimmyLinuxEvent ev;
         memset(&ev, 0, sizeof ev);
         switch (xe.type) {
@@ -328,8 +363,8 @@ static bool x11_present(ShimmyLinuxWindow *w, const uint8_t *rgba, int width, in
         w->xbuf[i * 4 + 2] = rgba[i * 4 + 0];
         w->xbuf[i * 4 + 3] = 0xFF;
     }
-    XPutImage(w->dpy, w->win, w->gc, w->ximg, 0, 0, 0, 0, (unsigned)width, (unsigned)height);
-    XFlush(w->dpy);
+    X.XPutImage(w->dpy, w->win, w->gc, w->ximg, 0, 0, 0, 0, (unsigned)width, (unsigned)height);
+    X.XFlush(w->dpy);
     return true;
 }
 
@@ -340,20 +375,47 @@ static bool x11_parent_handle(ShimmyLinuxWindow *w, char *out, size_t out_cap)
 }
 
 static const ShimmyLinuxBackend g_x11_backend = {
-    SHIMMY_LINUX_BACKEND_ABI,
-    "x11",
-    x11_open,
-    x11_wait_fd,
-    x11_prepare_wait,
-    x11_dispatch,
-    x11_present,
-    NULL,
-    x11_parent_handle,
-    x11_close,
-    x11_set_clipboard,
+    .name = "x11",
+    .open = x11_open,
+    .wait_fd = x11_wait_fd,
+    .prepare_wait = x11_prepare_wait,
+    .dispatch = x11_dispatch,
+    .present = x11_present,
+    .begin_move = NULL,
+    .parent_handle = x11_parent_handle,
+    .close = x11_close,
+    .set_clipboard = x11_set_clipboard,
 };
 
-SHIMMY_PLUGIN_EXPORT const ShimmyLinuxBackend *shimmy_linux_backend_entry(uint32_t abi)
+void shimmy_linux_x11_release(void)
 {
-    return abi == SHIMMY_LINUX_BACKEND_ABI ? &g_x11_backend : NULL;
+    if (g_xlib_handle)
+        dlclose(g_xlib_handle);
+    g_xlib_handle = NULL;
+    memset(&X, 0, sizeof X);
+}
+
+const ShimmyLinuxBackend *shimmy_linux_x11_acquire(const char *soname, char *err, size_t err_cap)
+{
+    shimmy_linux_x11_release();
+    void *h = dlopen(soname, RTLD_LAZY | RTLD_LOCAL);
+    if (!h) {
+        const char *e = dlerror();
+        snprintf(err, err_cap, "cannot load %s: %s", soname, e ? e : "unknown dlopen error");
+        return NULL;
+    }
+    void *sym;
+#define SHIMMY_XLIB_RESOLVE(fn)                                       \
+    sym = dlsym(h, #fn);                                              \
+    if (!sym) {                                                       \
+        snprintf(err, err_cap, "%s lacks the symbol %s", soname, #fn); \
+        dlclose(h);                                                   \
+        memset(&X, 0, sizeof X);                                      \
+        return NULL;                                                  \
+    }                                                                 \
+    memcpy(&X.fn, &sym, sizeof X.fn);
+    SHIMMY_XLIB_FUNCS(SHIMMY_XLIB_RESOLVE)
+#undef SHIMMY_XLIB_RESOLVE
+    g_xlib_handle = h;
+    return &g_x11_backend;
 }

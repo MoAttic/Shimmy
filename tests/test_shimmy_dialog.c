@@ -16,7 +16,7 @@
 #include "shimmy_uninstall_ui.h"
 #include "test_shimmy_png_fixtures.h"
 
-#if defined(SHIMMY_TEST_LINUX_DIALOG)
+#if defined(SHIMMY_TEST_LINUX_GUI)
 #include "shimmy/linux_backend.h"
 #include "shimmy_linux_internal.h"
 #endif
@@ -298,6 +298,9 @@ static void test_uninstall_dialog(const char *scratch)
     free(d);
 }
 
+#if defined(SHIMMY_TEST_LINUX_GUI)
+
+/* The Linux renderer draws the shared dialog. Windows draws it with native controls. */
 static void test_render_layout(void)
 {
     ShimmyCrashBundle b;
@@ -313,7 +316,11 @@ static void test_render_layout(void)
     int w = SHIMMY_DEFAULT_WIDTH;
     int h = SHIMMY_DEFAULT_HEIGHT;
     uint8_t *rgba = (uint8_t *)calloc((size_t)w * (size_t)h * 4u, 1);
-    ShimmyRenderContext *ctx = shimmy_render_create();
+    char rerr[256] = {0};
+    ShimmyRenderContext *ctx = shimmy_render_create(rerr, sizeof rerr);
+    check(ctx != NULL, "the renderer loads the Fontconfig sans-serif face");
+    if (!ctx)
+        fprintf(stderr, "%s\n", rerr);
     ShimmyDialogLayout layout;
     check(shimmy_render_dialog(ctx, &m, NULL, 0, rgba, w, h, &layout), "dialog renders");
     check(layout.body_total_lines == 60, "body counts 60 lines");
@@ -417,8 +424,6 @@ static void test_render_layout(void)
     free(d);
 }
 
-#if defined(SHIMMY_TEST_LINUX_DIALOG)
-
 /* A fake display backend that plays a script of input events into the real dialog session. */
 typedef struct {
     ShimmyLinuxEvent events[8];
@@ -503,8 +508,14 @@ static bool script_clipboard(ShimmyLinuxWindow *w, const char *text, char *err, 
 }
 
 static const ShimmyLinuxBackend g_script_backend = {
-    SHIMMY_LINUX_BACKEND_ABI, "script", script_open, script_wait_fd, script_prepare, script_dispatch, script_present,
-    NULL, NULL, script_close, script_clipboard,
+    .name = "script",
+    .open = script_open,
+    .wait_fd = script_wait_fd,
+    .prepare_wait = script_prepare,
+    .dispatch = script_dispatch,
+    .present = script_present,
+    .close = script_close,
+    .set_clipboard = script_clipboard,
 };
 
 static const ShimmyLinuxBackend *acquire_script(void *ctx, char *err, size_t err_cap)
@@ -580,7 +591,7 @@ static ShimmyRect hit_rect(const ShimmyDialogModel *m, int kind, int index)
     int h = SHIMMY_DEFAULT_HEIGHT;
     uint8_t *rgba = (uint8_t *)calloc((size_t)w * (size_t)h * 4u, 1);
     /* The session draws with a real context, so text placed rects match only with one here. */
-    ShimmyRenderContext *ctx = shimmy_render_create();
+    ShimmyRenderContext *ctx = shimmy_render_create(NULL, 0);
     shimmy_render_dialog(ctx, m, NULL, 0, rgba, w, h, &layout);
     shimmy_render_destroy(ctx);
     free(rgba);
@@ -681,8 +692,8 @@ int main(int argc, char **argv)
     }
     test_crash_dialog();
     test_uninstall_dialog(scratch);
+#if defined(SHIMMY_TEST_LINUX_GUI)
     test_render_layout();
-#if defined(SHIMMY_TEST_LINUX_DIALOG)
     test_linux_session(scratch);
 #endif
     printf("test_shimmy_dialog: %d checks, %d failures\n", g_checks, g_failures);

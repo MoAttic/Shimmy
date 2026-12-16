@@ -2,6 +2,12 @@
 #ifndef SHIMMY_RENDER_H
 #define SHIMMY_RENDER_H
 
+/* PNG and brand icon helpers for every platform, and the Linux software renderer.
+ *
+ * The PNG and brand icon helpers build everywhere. The renderer (shimmy_render_*, shimmy_draw_*)
+ * builds only with the Linux GUI, where text is drawn with FreeType and a Fontconfig sans-serif
+ * face. Windows draws with native controls and Segoe UI. */
+
 #include "shimmy/wizard.h"
 
 #include <stdbool.h>
@@ -15,6 +21,29 @@ extern "C" {
 #define SHIMMY_DEFAULT_WIDTH 860
 #define SHIMMY_DEFAULT_HEIGHT 560
 #define SHIMMY_MAX_HIT_REGIONS 24
+
+/* Web link text colors shared by every platform. */
+#define SHIMMY_LINK_RGB 0x2563EBu
+#define SHIMMY_LINK_HOVER_RGB 0x1D4ED8u
+
+/* ---- PNG and brand icon helpers (every platform) ---- */
+
+/* Decodes a PNG into an RGBA8888 buffer the caller frees with free(). Answers false for a damaged,
+ * interlaced or oversized image. */
+bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int *out_w, int *out_h);
+
+/* Scales RGBA8888 by area averaging with premultiplied alpha. dst holds dst_w * dst_h * 4 bytes. */
+void shimmy_rgba_scale(const uint8_t *src, int src_w, int src_h, uint8_t *dst, int dst_w, int dst_h);
+
+/* Answers the header icon PNG of a descriptor. prefer_game picks game_icon_png before
+ * installer_icon_png, otherwise installer_icon_png comes first. NULL when it carries neither. */
+const uint8_t *shimmy_brand_icon_png(const ShimmyGameDescriptor *desc, bool prefer_game, size_t *out_size);
+
+/* Decodes the header icon and scales it into out_rgba, size * size * 4 bytes. Answers false when the
+ * descriptor has no icon or it does not decode. */
+bool shimmy_brand_icon_rgba(const ShimmyGameDescriptor *desc, bool prefer_game, int size, uint8_t *out_rgba);
+
+/* ---- Linux software renderer (Linux GUI builds only) ---- */
 
 typedef struct {
     int x;
@@ -38,10 +67,6 @@ typedef enum {
     SHIMMY_CTRL_SUPPORT_LINK = 11
 } ShimmyControlId;
 
-/* Web link text colors shared by every renderer. */
-#define SHIMMY_LINK_RGB 0x2563EBu
-#define SHIMMY_LINK_HOVER_RGB 0x1D4ED8u
-
 typedef struct {
     ShimmyControlId id;
     ShimmyRect rect;
@@ -64,7 +89,9 @@ typedef struct {
 
 typedef struct ShimmyRenderContext ShimmyRenderContext;
 
-ShimmyRenderContext *shimmy_render_create(void);
+/* Loads the Fontconfig sans-serif face into FreeType. Answers NULL with the cause in err when no
+ * face loads. */
+ShimmyRenderContext *shimmy_render_create(char *err, size_t err_cap);
 void shimmy_render_destroy(ShimmyRenderContext *ctx);
 
 /* Renders the unified 2-pane wizard into an RGBA8888 buffer (width * height * 4 bytes). */
@@ -83,6 +110,8 @@ ShimmyControlId shimmy_render_hit_test(const ShimmyRenderLayout *layout, int x, 
 void shimmy_draw_fill_rect(uint8_t *rgba, int buf_w, int buf_h, ShimmyRect r, uint32_t argb);
 void shimmy_draw_rounded_rect(uint8_t *rgba, int buf_w, int buf_h, ShimmyRect r, int radius, uint32_t argb);
 void shimmy_draw_stroke_rect(uint8_t *rgba, int buf_w, int buf_h, ShimmyRect r, uint32_t argb);
+
+/* Draws anti-aliased text and answers its advance in pixels. Draws nothing for a NULL ctx. */
 int shimmy_draw_text(ShimmyRenderContext *ctx,
                      uint8_t *rgba,
                      int buf_w,
@@ -93,21 +122,6 @@ int shimmy_draw_text(ShimmyRenderContext *ctx,
                      uint32_t rgb,
                      const char *text,
                      int max_width);
-
-/* Decodes a PNG into an RGBA8888 buffer the caller frees with free(). Answers false for a damaged,
- * interlaced or oversized image. */
-bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int *out_w, int *out_h);
-
-/* Scales RGBA8888 by area averaging with premultiplied alpha. dst holds dst_w * dst_h * 4 bytes. */
-void shimmy_rgba_scale(const uint8_t *src, int src_w, int src_h, uint8_t *dst, int dst_w, int dst_h);
-
-/* Answers the header icon PNG of a descriptor. prefer_game picks game_icon_png before
- * installer_icon_png, otherwise installer_icon_png comes first. NULL when it carries neither. */
-const uint8_t *shimmy_brand_icon_png(const ShimmyGameDescriptor *desc, bool prefer_game, size_t *out_size);
-
-/* Decodes the header icon and scales it into out_rgba, size * size * 4 bytes. Answers false when the
- * descriptor has no icon or it does not decode. */
-bool shimmy_brand_icon_rgba(const ShimmyGameDescriptor *desc, bool prefer_game, int size, uint8_t *out_rgba);
 
 /* Draws the descriptor's header icon into box, or an accent square with the title's first letter
  * when it has none. Answers true when a PNG icon was drawn. */
