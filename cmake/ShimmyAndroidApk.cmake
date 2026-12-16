@@ -18,14 +18,15 @@
 #     [ACCENT_RGB 0x2563EB] [MEDIA_LABEL "Disc image"] [MEDIA_EXTENSIONS iso bin chd] [MULTI_MEDIA]
 #     [LOGO_PNG <png>] [GAME_ICON_PNG <png>] [INSTALLER_ICON_PNG <png>]
 #     [GENERATED_APK_NAME DutyFree2000.apk] [SIGNING_NAME "..."] [ISSUE_URL <url>] [SUPPORT_URL <url>]
-#     INSTALLER_NATIVE_LIBRARY dfinstaller  INSTALLER_NATIVE_LIBS <libdfinstaller.so> ...
-#     GAME_ACTIVITY NATIVE|SDL  GAME_NATIVE_LIBS <libgame.so> ...
+#     INSTALLER_NATIVE_LIBRARY dfinstaller  INSTALLER_NATIVE_LIBS [<abi>=]<libdfinstaller.so> ...
+#     GAME_ACTIVITY NATIVE|SDL  GAME_NATIVE_LIBS [<abi>=]<libgame.so> ...
 #     [GAME_NATIVE_LIBRARY dutyfree2000]        # required for NATIVE, the android.app.lib_name
 #     [SDL_JAVA_DIR <SDL3>/android-project/app/src/main/java]   # required for SDL
 #     [CAPTURE_STDERR_LOG] [UNPACK_ASSET_DIR edition] [UNPACK_MARKER_FILE disc.bin]
 #     [GAME_ASSET_DIRS <prefix>=<dir> ...] [INSTALLER_ASSETS <name>=<file> ...]
 #     [GAME_FEATURES_XML "<uses-feature .../>"]
-#     [KEYSTORE <file> KEYSTORE_PASSWORD_ENV <VAR> [KEY_ALIAS <alias>] [KEY_PASSWORD_ENV <VAR>]]
+#     [KEYSTORE <file> (KEYSTORE_PASSWORD_ENV <VAR> | KEYSTORE_PASSWORD_FILE <file>)
+#       [KEY_ALIAS <alias>] [KEY_PASSWORD_ENV <VAR> | KEY_PASSWORD_FILE <file>]]
 #     [GENERATED_KEY]                           # throwaway key, for tests
 #     [ABI arm64-v8a] [MIN_SDK 26] [TARGET_SDK 35]
 #     [ANDROID_SDK <dir>] [BUILD_TOOLS <dir>] [ANDROID_JAR <file>])
@@ -185,7 +186,8 @@ function(shimmy_android_apk)
         INSTALLER_PACKAGE_ID GAME_PACKAGE_ID ACCENT_RGB MEDIA_LABEL LOGO_PNG GAME_ICON_PNG
         INSTALLER_ICON_PNG GENERATED_APK_NAME SIGNING_NAME ISSUE_URL SUPPORT_URL
         INSTALLER_NATIVE_LIBRARY GAME_ACTIVITY GAME_NATIVE_LIBRARY SDL_JAVA_DIR UNPACK_ASSET_DIR
-        UNPACK_MARKER_FILE GAME_FEATURES_XML KEYSTORE KEYSTORE_PASSWORD_ENV KEY_ALIAS KEY_PASSWORD_ENV
+        UNPACK_MARKER_FILE GAME_FEATURES_XML KEYSTORE KEYSTORE_PASSWORD_ENV KEYSTORE_PASSWORD_FILE
+        KEY_ALIAS KEY_PASSWORD_ENV KEY_PASSWORD_FILE
         ABI MIN_SDK TARGET_SDK ANDROID_SDK BUILD_TOOLS ANDROID_JAR INSTALLER_ACTIVITY UNINSTALL_ACTIVITY)
     set(multi MEDIA_EXTENSIONS INSTALLER_NATIVE_LIBS GAME_NATIVE_LIBS GAME_ASSET_DIRS INSTALLER_ASSETS)
     cmake_parse_arguments(A "${options}" "${one}" "${multi}" ${ARGN})
@@ -227,7 +229,9 @@ function(shimmy_android_apk)
         message(FATAL_ERROR "shimmy_android_apk: set KEYSTORE with KEYSTORE_PASSWORD_ENV, or GENERATED_KEY")
     endif()
     if(A_KEYSTORE)
-        _shimmy_apk_require(A KEYSTORE_PASSWORD_ENV)
+        if(NOT A_KEYSTORE_PASSWORD_ENV AND NOT A_KEYSTORE_PASSWORD_FILE)
+            message(FATAL_ERROR "shimmy_android_apk: KEYSTORE needs KEYSTORE_PASSWORD_ENV or KEYSTORE_PASSWORD_FILE")
+        endif()
     endif()
     if(A_UNPACK_MARKER_FILE AND NOT A_UNPACK_ASSET_DIR)
         message(FATAL_ERROR "shimmy_android_apk: UNPACK_MARKER_FILE needs UNPACK_ASSET_DIR")
@@ -342,13 +346,25 @@ function(shimmy_android_apk)
     set(game_args --base "${gdir}/base.apk" --out "${gdir}/game-template.apk" --dex "${gdir}/dex/classes.dex"
         --asset "shimmy-game.properties=${gdir}/assets/shimmy-game.properties")
     set(game_entries --entry classes.dex --entry assets/shimmy-game.properties)
+    set(game_abis "")
     foreach(lib IN LISTS A_GAME_NATIVE_LIBS)
-        get_filename_component(name "${lib}" NAME)
-        list(APPEND game_args --lib "${A_ABI}=${lib}")
-        list(APPEND game_entries --entry "lib/${A_ABI}/${name}")
+        if(lib MATCHES "^([A-Za-z0-9_-]+)=(.+)$")
+            set(lib_abi "${CMAKE_MATCH_1}")
+            set(lib_path "${CMAKE_MATCH_2}")
+        else()
+            set(lib_abi "${A_ABI}")
+            set(lib_path "${lib}")
+        endif()
+        get_filename_component(name "${lib_path}" NAME)
+        list(APPEND game_args --lib "${lib_abi}=${lib_path}")
+        list(APPEND game_entries --entry "lib/${lib_abi}/${name}")
+        list(APPEND game_abis "${lib_abi}")
     endforeach()
+    list(REMOVE_DUPLICATES game_abis)
     if(A_GAME_ACTIVITY STREQUAL "NATIVE")
-        list(APPEND game_entries --entry "lib/${A_ABI}/lib${A_GAME_NATIVE_LIBRARY}.so")
+        foreach(abi IN LISTS game_abis)
+            list(APPEND game_entries --entry "lib/${abi}/lib${A_GAME_NATIVE_LIBRARY}.so")
+        endforeach()
     endif()
     foreach(dir IN LISTS A_GAME_ASSET_DIRS)
         list(APPEND game_args --asset-dir "${dir}")
@@ -363,8 +379,7 @@ function(shimmy_android_apk)
         --asset "game-template.apk=${gdir}/game-template.apk"
         --asset "shimmy-installer.properties=${idir}/assets/shimmy-installer.properties")
     set(inst_entries --entry classes.dex --entry assets/game-template.apk
-        --entry assets/shimmy-installer.properties
-        --entry "lib/${A_ABI}/lib${A_INSTALLER_NATIVE_LIBRARY}.so")
+        --entry assets/shimmy-installer.properties)
     if(A_LOGO_PNG)
         list(APPEND inst_args --asset "${logo_asset}=${idir}/assets/${logo_asset}")
         list(APPEND inst_entries --entry "assets/${logo_asset}")
@@ -376,18 +391,38 @@ function(shimmy_android_apk)
     foreach(asset IN LISTS A_INSTALLER_ASSETS)
         list(APPEND inst_args --asset "${asset}")
     endforeach()
+    set(inst_abis "")
     foreach(lib IN LISTS A_INSTALLER_NATIVE_LIBS)
-        list(APPEND inst_args --lib "${A_ABI}=${lib}")
+        if(lib MATCHES "^([A-Za-z0-9_-]+)=(.+)$")
+            set(lib_abi "${CMAKE_MATCH_1}")
+            set(lib_path "${CMAKE_MATCH_2}")
+        else()
+            set(lib_abi "${A_ABI}")
+            set(lib_path "${lib}")
+        endif()
+        list(APPEND inst_args --lib "${lib_abi}=${lib_path}")
+        list(APPEND inst_abis "${lib_abi}")
+    endforeach()
+    list(REMOVE_DUPLICATES inst_abis)
+    foreach(abi IN LISTS inst_abis)
+        list(APPEND inst_entries --entry "lib/${abi}/lib${A_INSTALLER_NATIVE_LIBRARY}.so")
     endforeach()
     _shimmy_apk_run(${pack} assemble ${inst_args})
     if(A_GENERATED_KEY)
         set(sign_args --generate-key "${A_TITLE} Test")
     else()
-        set(sign_args --keystore "${A_KEYSTORE}" --storepass-env "${A_KEYSTORE_PASSWORD_ENV}")
+        set(sign_args --keystore "${A_KEYSTORE}")
+        if(A_KEYSTORE_PASSWORD_FILE)
+            list(APPEND sign_args --storepass-file "${A_KEYSTORE_PASSWORD_FILE}")
+        else()
+            list(APPEND sign_args --storepass-env "${A_KEYSTORE_PASSWORD_ENV}")
+        endif()
         if(A_KEY_ALIAS)
             list(APPEND sign_args --alias "${A_KEY_ALIAS}")
         endif()
-        if(A_KEY_PASSWORD_ENV)
+        if(A_KEY_PASSWORD_FILE)
+            list(APPEND sign_args --keypass-file "${A_KEY_PASSWORD_FILE}")
+        elseif(A_KEY_PASSWORD_ENV)
             list(APPEND sign_args --keypass-env "${A_KEY_PASSWORD_ENV}")
         endif()
     endif()

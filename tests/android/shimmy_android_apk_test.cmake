@@ -100,9 +100,11 @@ shimmy_android_apk(
     ACCENT_RGB 0xC76B12 MEDIA_LABEL "N64 ROM" MEDIA_EXTENSIONS .z64 .n64 .v64 .zip MULTI_MEDIA
     GAME_ICON_PNG "${icon}" GENERATED_APK_NAME MonkeyWars.apk SIGNING_NAME "MonkeyWars Local Installer"
     SUPPORT_URL "https://example.org/support"
-    INSTALLER_NATIVE_LIBRARY mwinstaller INSTALLER_NATIVE_LIBS "${WORK}/libs/libmwinstaller.so"
+    INSTALLER_NATIVE_LIBRARY mwinstaller
+    INSTALLER_NATIVE_LIBS "arm64-v8a=${WORK}/libs/libmwinstaller.so" "x86_64=${WORK}/libs/libmwinstaller.so"
     GAME_ACTIVITY SDL SDL_JAVA_DIR "${SHIMMY}/android/tests/stubs/sdl"
-    GAME_NATIVE_LIBS "${WORK}/libs/libSDL3.so" "${WORK}/libs/libmain.so"
+    GAME_NATIVE_LIBS "arm64-v8a=${WORK}/libs/libSDL3.so" "arm64-v8a=${WORK}/libs/libmain.so"
+        "x86_64=${WORK}/libs/libSDL3.so" "x86_64=${WORK}/libs/libmain.so"
     GAME_ASSET_DIRS "docs=${WORK}/docs"
     GAME_FEATURES_XML "<uses-feature android:glEsVersion=\"0x00030000\" android:required=\"true\" />"
     KEYSTORE "${WORK}/release.p12" KEYSTORE_PASSWORD_ENV SHIMMY_TEST_STOREPASS KEY_ALIAS release)
@@ -175,8 +177,14 @@ expect_lacks("${mw}/game/assets/shimmy-game.properties" "unpackAssetDir" "mw: no
 expect_contains("${mw}/game.manifest.txt" "io.shimmy.installer.ShimmySdlGameActivity" "mw: SDL Activity")
 expect_contains("${mw}/game.manifest.txt" "glEsVersion" "mw: GLES feature")
 expect_lacks("${mw}/game.manifest.txt" "android.app.lib_name" "mw: no NativeActivity library")
-expect("mw: SDL libraries and extra assets ship" EXISTS "${mw}/game/lib/arm64-v8a/libSDL3.so"
-    AND EXISTS "${mw}/game/lib/arm64-v8a/libmain.so" AND EXISTS "${mw}/game/assets/docs/readme.txt")
+expect("mw: SDL libraries and extra assets ship across both ABIs"
+    EXISTS "${mw}/installer/lib/arm64-v8a/libmwinstaller.so"
+    AND EXISTS "${mw}/installer/lib/x86_64/libmwinstaller.so"
+    AND EXISTS "${mw}/game/lib/arm64-v8a/libSDL3.so"
+    AND EXISTS "${mw}/game/lib/arm64-v8a/libmain.so"
+    AND EXISTS "${mw}/game/lib/x86_64/libSDL3.so"
+    AND EXISTS "${mw}/game/lib/x86_64/libmain.so"
+    AND EXISTS "${mw}/game/assets/docs/readme.txt")
 expect("mw: launcher icon resource ships" EXISTS "${mw}/game/res/mipmap-xxxhdpi-v4/ic_launcher.png")
 dex_has("${mw}/game/classes.dex" "Lio/shimmy/installer/ShimmySdlGameActivity;" mw_sdl)
 dex_has("${mw}/game/classes.dex" "Lorg/libsdl/app/SDLActivity;" mw_sdl_base)
