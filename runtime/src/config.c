@@ -1,0 +1,104 @@
+/* SPDX-License-Identifier: MIT */
+
+#include "shimmy/runtime/config.h"
+
+#include <string.h>
+#include <stdlib.h>
+#include <limits.h>
+#include <errno.h>
+#include <math.h>
+#include <float.h>
+
+static bool parse(ShimmySetting *s, const char *text) {
+    char *end;
+    errno = 0;
+    switch (s->type) {
+    case SHIMMY_BOOL:
+        if (strcmp(text, "true") && strcmp(text, "false"))
+            return false;
+        s->value.boolean = !strcmp(text, "true");
+        return true;
+    case SHIMMY_INT: {
+        long v = strtol(text, &end, 10);
+        if (errno || end == text || *end || v < INT_MIN || v > INT_MAX)
+            return false;
+        s->value.integer = (int)v;
+        return true;
+    }
+    case SHIMMY_FLOAT:
+        s->value.number = strtof(text, &end);
+        return end != text && !*end && isfinite(s->value.number) &&
+               !(errno && s->value.number == 0);
+    case SHIMMY_STRING:
+        if (strlen(text) >= sizeof s->value.string)
+            return false;
+        strcpy(s->value.string, text);
+        return true;
+    }
+    return false;
+}
+
+bool shimmy_config_load(FILE *file, ShimmySetting *settings, size_t count) {
+    ShimmySetting *copy = calloc(count, sizeof *copy);
+    if (!copy)
+        return false;
+    memcpy(copy, settings, count * sizeof *copy);
+    char line[512];
+    bool ok = false;
+    while (fgets(line, sizeof line, file)) {
+        size_t n = strcspn(line, "\r\n");
+        if (!line[n] && !feof(file))
+            goto done;
+        line[n] = 0;
+        if (!n)
+            continue;
+        char *value = strchr(line, '=');
+        if (!value || value == line)
+            goto done;
+        *value++ = 0;
+        for (size_t i = 0; i < count; i++) {
+            if (!strcmp(copy[i].name, line) && !parse(copy + i, value))
+                goto done;
+        }
+    }
+    ok = !ferror(file);
+    if (ok)
+        memcpy(settings, copy, count * sizeof *copy);
+done:
+    free(copy);
+    return ok;
+}
+
+bool shimmy_config_save(FILE *file, const ShimmySetting *settings, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        const ShimmySetting *s = settings + i;
+        if (!*s->name || strlen(s->name) > 200 || strpbrk(s->name, "=\r\n"))
+            return false;
+        const char *text = s->value.string;
+        char buf[64];
+        switch (s->type) {
+        case SHIMMY_BOOL:
+            text = s->value.boolean ? "true" : "false";
+            break;
+        case SHIMMY_INT:
+            snprintf(buf, sizeof buf, "%d", s->value.integer);
+            text = buf;
+            break;
+        case SHIMMY_FLOAT:
+            if (!isfinite(s->value.number))
+                return false;
+            snprintf(buf, sizeof buf, "%.*g", FLT_DECIMAL_DIG, s->value.number);
+            text = buf;
+            break;
+        case SHIMMY_STRING:
+            if (!memchr(text, 0, sizeof s->value.string) || strpbrk(text, "\r\n"))
+                return false;
+            break;
+        default:
+            return false;
+        }
+        if (fprintf(file, "%s=%s\n", s->name, text) < 0)
+            return false;
+    }
+    return fflush(file) == 0;
+}

@@ -7,6 +7,27 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
+option(SHIMMY_BUILD_RUNTIME "Build shared SDL3 game services" OFF)
+if(SHIMMY_BUILD_RUNTIME)
+    if(NOT TARGET SDL3::SDL3 AND NOT TARGET SDL3::SDL3-static)
+        find_package(SDL3 REQUIRED)
+    endif()
+    add_library(shimmy_runtime STATIC
+        runtime/src/video.c runtime/src/audio.c runtime/src/input.c
+        runtime/src/clock.c runtime/src/files.c runtime/src/config.c)
+    target_include_directories(shimmy_runtime PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>)
+    if(TARGET SDL3::SDL3)
+        target_link_libraries(shimmy_runtime PUBLIC SDL3::SDL3)
+    else()
+        target_link_libraries(shimmy_runtime PUBLIC SDL3::SDL3-static)
+    endif()
+    if(NOT MSVC)
+        target_compile_options(shimmy_runtime PRIVATE -Wall -Wextra -Werror)
+    endif()
+endif()
+
 option(SHIMMY_BUILD_GUI "Build the native desktop GUI (Wayland first on Linux, Win32 on Windows)" ON)
 option(SHIMMY_BUILD_EXAMPLES "Build minimal example consumer targets" ON)
 option(SHIMMY_BUILD_ANDROID_TESTS "Build and run pure-JVM Android helper unit tests when javac/java are found" ON)
@@ -196,6 +217,20 @@ if(BUILD_TESTING)
 
     # Each engine test writes only under its own scratch folder in the build tree.
     set(SHIMMY_TEST_SCRATCH "${CMAKE_CURRENT_BINARY_DIR}/test-scratch")
+    if(UNIX AND CMAKE_NM)
+        add_test(NAME test_shimmy_no_sdl COMMAND ${CMAKE_COMMAND}
+            -DNM=${CMAKE_NM} -DARCHIVE=$<TARGET_FILE:shimmy>
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyCheckNoSDL.cmake")
+    endif()
+    if(SHIMMY_BUILD_RUNTIME)
+        add_executable(test_shimmy_runtime tests/test_shimmy_runtime.c)
+        target_link_libraries(test_shimmy_runtime PRIVATE shimmy_runtime)
+        file(MAKE_DIRECTORY "${SHIMMY_TEST_SCRATCH}/runtime")
+        add_test(NAME test_shimmy_runtime COMMAND test_shimmy_runtime)
+        set_tests_properties(test_shimmy_runtime PROPERTIES
+            WORKING_DIRECTORY "${SHIMMY_TEST_SCRATCH}/runtime"
+            ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+    endif()
     shimmy_add_c_test(test_shimmy_paths tests/test_shimmy_paths.c "${SHIMMY_TEST_SCRATCH}/paths")
     shimmy_add_c_test(test_shimmy_crash tests/test_shimmy_crash.c "${SHIMMY_TEST_SCRATCH}/crash")
     shimmy_add_c_test(test_shimmy_uninstall tests/test_shimmy_uninstall.c "${SHIMMY_TEST_SCRATCH}/uninstall")

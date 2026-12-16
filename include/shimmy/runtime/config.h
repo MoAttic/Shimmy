@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef SHIMMY_RUNTIME_CONFIG_H
+#define SHIMMY_RUNTIME_CONFIG_H
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef enum { SHIMMY_BOOL, SHIMMY_INT, SHIMMY_FLOAT, SHIMMY_STRING } ShimmyType;
+
+typedef struct {
+    const char *name;
+    ShimmyType type;
+
+    union {
+        bool boolean;
+        int integer;
+        float number;
+        char string[256];
+    } value;
+} ShimmySetting;
+
+/* Caller supplies the schema and defaults. Names are unique identifiers.
+ * Load applies known keys together, preserving missing defaults.
+ * Streams use key=value lines and the current numeric locale. */
+bool shimmy_config_load(FILE *file, ShimmySetting *settings, size_t count);
+bool shimmy_config_save(FILE *file, const ShimmySetting *settings, size_t count);
+#ifdef __cplusplus
+}
+#endif
+#endif
