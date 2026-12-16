@@ -130,6 +130,10 @@ foreach(port df mw)
         "${port}: installer manifest names ShimmyInstallerActivity")
     expect_contains("${x}/installer.manifest.txt" "io.shimmy.installer.ShimmyUninstallActivity"
         "${port}: installer manifest names ShimmyUninstallActivity")
+    expect_contains("${x}/installer.manifest.txt" "io.shimmy.installer.action.UNINSTALL"
+        "${port}: uninstall Activity answers the installer's Uninstall button")
+    dex_has("${x}/installer/classes.dex" "io\\.shimmy\\.installer\\.action\\.UNINSTALL" inst_uninstall_action)
+    expect("${port}: installer DEX starts the uninstall action" inst_uninstall_action)
     expect_contains("${x}/installer.manifest.txt" "REQUEST_INSTALL_PACKAGES" "${port}: installer may install")
     expect_contains("${x}/game.manifest.txt" "io.shimmy.installer.ShimmyLaunchActivity"
         "${port}: game launcher is ShimmyLaunchActivity")

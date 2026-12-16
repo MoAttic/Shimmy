@@ -409,6 +409,49 @@ public final class ShimmyAndroidTests {
         check(ShimmyAndroidConfig.DEFAULT_SUPPORT_URL.equals(st.getSupportLink()), "FINISH success shows the ko-fi link");
     }
 
+    private static void testUninstallButtonOffer() {
+        ShimmyWizardState st = new ShimmyWizardState(makeSampleConfig());
+        check(!st.isUninstallOffered() && !st.isUninstallEnabled(), "no game package, no Uninstall button");
+
+        st.setInstalledVersion("1.0.0");
+        st.setGameInstalled(true);
+        check(st.isUninstallOffered() && st.isUninstallEnabled(), "game package present shows Uninstall");
+
+        st.setInstalledVersion(null);
+        check(st.isUninstallOffered(), "a game package with no versionName still shows Uninstall");
+
+        st.setMediaValidation("game_us.z64", ShimmyMediaExtractor.ValidationResult.ok("us", "US"));
+        st.beginBuild();
+        check(st.isUninstallOffered() && !st.isUninstallEnabled(), "Uninstall shows but waits while a build runs");
+        st.finishBuildSuccess("/tmp/sample.apk");
+        check(st.isUninstallEnabled(), "Uninstall takes a tap once the build ends");
+
+        st.setGameInstalled(false);
+        check(!st.isUninstallOffered() && !st.isUninstallEnabled(), "game package gone hides Uninstall");
+    }
+
+    /**
+     * The installer starts the uninstall Activity with ShimmyUninstallPlan.ACTION_OPEN scoped to its
+     * own package. The manifest template must give that Activity the same action, unexported.
+     */
+    private static void testUninstallIntentMatchesManifest() throws IOException {
+        String path = System.getProperty("shimmy.installer.manifest");
+        check(path != null && new File(path).isFile(), "shimmy.installer.manifest names the installer template");
+        String xml = new String(Files.readAllBytes(new File(path).toPath()), StandardCharsets.UTF_8);
+        int start = xml.indexOf("android:name=\"@SHIMMY_UNINSTALL_ACTIVITY@\"");
+        check(start >= 0, "manifest template declares the uninstall Activity");
+        int end = xml.indexOf("</activity>", start);
+        int nextActivity = xml.indexOf("<activity", start);
+        check(end > start && (nextActivity < 0 || end < nextActivity), "uninstall Activity carries a body");
+        String block = xml.substring(start, end);
+        check(ShimmyUninstallPlan.ACTION_OPEN.equals("io.shimmy.installer.action.UNINSTALL"), "uninstall action name");
+        check(block.contains("<action android:name=\"" + ShimmyUninstallPlan.ACTION_OPEN + "\" />"),
+              "uninstall Activity answers ACTION_OPEN");
+        check(block.contains("android.intent.category.DEFAULT"), "uninstall filter takes startActivity");
+        check(block.contains("android:exported=\"false\""), "uninstall Activity stays unexported");
+        check(!block.contains("android.intent.category.LAUNCHER"), "uninstall Activity adds no launcher icon");
+    }
+
     private static void testApkZipBuilder16KAndV2Signer() throws Exception {
         File tmpDir = Files.createTempDirectory("shimmy_android_test_").toFile();
         try {
@@ -697,6 +740,8 @@ public final class ShimmyAndroidTests {
         testCrashReportFormat();
         testCrashStoreHandoff();
         testUninstallPlan();
+        testUninstallButtonOffer();
+        testUninstallIntentMatchesManifest();
         testConfigFromPropertiesSingleMedia();
         testConfigFromPropertiesMultiMedia();
         testConfigFromAssets();

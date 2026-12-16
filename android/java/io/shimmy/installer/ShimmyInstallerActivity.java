@@ -68,6 +68,7 @@ public class ShimmyInstallerActivity extends Activity {
     private TextView progressStageView;
     private Button installApkButton;
     private Button launchGameButton;
+    private Button uninstallGameButton;
     private View supportPanel;
 
     /** The port's installer config. The default reads assets/shimmy-installer.properties. */
@@ -338,6 +339,15 @@ public class ShimmyInstallerActivity extends Activity {
         launchGameButton.setOnClickListener(v -> launchInstalledGame());
         card.addView(launchGameButton);
 
+        uninstallGameButton = styledButton("Uninstall " + config.getTitle(), cardColor(),
+            darkMode ? Color.rgb(248, 113, 113) : Color.rgb(185, 28, 28));
+        uninstallGameButton.setBackground(roundedBox(cardColor(), cardStrokeColor(), 10));
+        uninstallGameButton.setOnClickListener(v -> openUninstaller());
+        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        uLp.topMargin = dp(10);
+        card.addView(uninstallGameButton, uLp);
+
         supportPanel = new ShimmyUi(this).supportPanel(config.getSupportUrl(), config.getAccentArgb());
         LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -381,8 +391,10 @@ public class ShimmyInstallerActivity extends Activity {
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(config.getGamePackageId(), 0);
             state.setInstalledVersion(pi.versionName);
+            state.setGameInstalled(true);
         } catch (PackageManager.NameNotFoundException e) {
             state.setInstalledVersion(null);
+            state.setGameInstalled(false);
         }
     }
 
@@ -433,6 +445,8 @@ public class ShimmyInstallerActivity extends Activity {
         installApkButton.setEnabled(state.isBuildSucceeded() && !state.getOutputApkPath().isEmpty());
         Intent launch = getPackageManager().getLaunchIntentForPackage(config.getGamePackageId());
         launchGameButton.setEnabled(launch != null);
+        uninstallGameButton.setVisibility(state.isUninstallOffered() ? View.VISIBLE : View.GONE);
+        uninstallGameButton.setEnabled(state.isUninstallEnabled());
         supportPanel.setVisibility(state.getSupportLink() != null ? View.VISIBLE : View.GONE);
     }
 
@@ -584,6 +598,13 @@ public class ShimmyInstallerActivity extends Activity {
         if (launch != null) {
             startActivity(launch);
         }
+    }
+
+    /** Opens this installer's uninstall Activity, the one the manifest gives ACTION_OPEN. */
+    private void openUninstaller() {
+        Intent open = new Intent(ShimmyUninstallPlan.ACTION_OPEN);
+        open.setPackage(getPackageName());
+        startActivity(open);
     }
 
     private String queryDisplayName(Uri uri) {

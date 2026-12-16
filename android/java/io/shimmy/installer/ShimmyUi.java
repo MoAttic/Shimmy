@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.util.TypedValue;
@@ -185,6 +186,15 @@ final class ShimmyUi {
      * that does not decode leaves a plain accent square.
      */
     View header(String title, String version, int accentArgb, String caption, String iconAsset) {
+        return header(title, version, accentArgb, caption, null, iconAsset);
+    }
+
+    /**
+     * The header with iconDrawable, such as the launcher icon of the game package on the device.
+     * A null iconDrawable falls back to iconAsset.
+     */
+    View header(String title, String version, int accentArgb, String caption, Drawable iconDrawable,
+                String iconAsset) {
         LinearLayout c = cardLayout();
         View bar = new View(activity);
         bar.setBackground(box(accentArgb, 0, 3));
@@ -195,8 +205,11 @@ final class ShimmyUi {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         ImageView icon = new ImageView(activity);
-        Bitmap bmp = loadIcon(iconAsset);
-        if (bmp != null) {
+        Bitmap bmp = iconDrawable == null ? loadIcon(iconAsset) : null;
+        if (iconDrawable != null) {
+            icon.setImageDrawable(iconDrawable);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        } else if (bmp != null) {
             icon.setImageBitmap(bmp);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         } else {

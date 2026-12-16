@@ -23,6 +23,13 @@ import java.util.List;
 public final class ShimmyUninstallPlan {
     public enum Choice { KEEP_USER_DATA, REMOVE_EVERYTHING }
 
+    /**
+     * The action the installer manifest gives the uninstall Activity. The installer starts it with
+     * this action scoped to its own package, so a port that subclasses the Activity still resolves
+     * while the Activity stays unexported.
+     */
+    public static final String ACTION_OPEN = "io.shimmy.installer.action.UNINSTALL";
+
     /** Installer side folder names under getFilesDir() and getCacheDir() that Shimmy creates. */
     public static final String SIGNING_DIR = "shimmy_signing";
     public static final String STAGE_DIR = "shimmy_stage";

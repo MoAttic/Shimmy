@@ -354,7 +354,9 @@ if(BUILD_TESTING)
             endif()
             add_test(
                 NAME test_shimmy_android_jvm
-                COMMAND "${SHIMMY_JAVA}" ${SHIMMY_JVM_ARGS} -cp "${SHIMMY_ANDROID_CLASSES_DIR}" ShimmyAndroidTests
+                COMMAND "${SHIMMY_JAVA}" ${SHIMMY_JVM_ARGS}
+                    "-Dshimmy.installer.manifest=${CMAKE_CURRENT_SOURCE_DIR}/android/templates/AndroidManifest.installer.xml.in"
+                    -cp "${SHIMMY_ANDROID_CLASSES_DIR}" ShimmyAndroidTests
             )
 
             # Full packaging through cmake/ShimmyAndroidApk.cmake when an Android SDK is present.

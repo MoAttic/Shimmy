@@ -4,7 +4,9 @@ package io.shimmy.installer;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -41,7 +43,10 @@ public class ShimmyUninstallActivity extends Activity {
     private TextView planView;
     private TextView status;
     private Button uninstall;
+    private Button cancel;
     private View supportPanel;
+    private boolean systemDialogOpen;
+    private int failedFiles;
 
     /** The port's installer config. The default reads assets/shimmy-installer.properties. */
     protected ShimmyAndroidConfig createShimmyConfig() {
@@ -63,7 +68,7 @@ public class ShimmyUninstallActivity extends Activity {
         scroll.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(ui.header(config.getTitle(), config.getTargetVersion(), config.getAccentArgb(), "Uninstall",
-            config.headerIconAsset(true)), ui.cardParams());
+            gameIcon(), config.headerIconAsset(true)), ui.cardParams());
 
         LinearLayout card = ui.cardLayout();
         card.addView(ui.text("Uninstall " + config.getTitle(), 19, ui.primaryText(), true));
@@ -110,7 +115,7 @@ public class ShimmyUninstallActivity extends Activity {
 
         uninstall = ui.button("Uninstall", true, config.getAccentArgb());
         uninstall.setOnClickListener(v -> runUninstall());
-        Button cancel = ui.button("Cancel", false, config.getAccentArgb());
+        cancel = ui.button("Cancel", false, config.getAccentArgb());
         cancel.setOnClickListener(v -> finish());
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -122,9 +127,58 @@ public class ShimmyUninstallActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (!systemDialogOpen) {
+            return;
+        }
+        systemDialogOpen = false;
+        if (gamePresent()) {
+            uninstall.setEnabled(true);
+            status.setText(config.getTitle() + " is still on this device.");
+            status.setTextColor(ui.secondaryText());
+        } else {
+            showRemoved();
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
         worker.shutdownNow();
+    }
+
+    /** The launcher icon of the game package on the device, or null when it is not there. */
+    private Drawable gameIcon() {
+        try {
+            return getPackageManager().getApplicationIcon(config.getGamePackageId());
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
+    }
+
+    private boolean gamePresent() {
+        try {
+            getPackageManager().getPackageInfo(config.getGamePackageId(), 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    private void showRemoved() {
+        uninstall.setVisibility(View.GONE);
+        cancel.setText("Done");
+        if (failedFiles > 0) {
+            status.setText(config.getTitle() + " is uninstalled. " + failedFiles
+                + " installer files could not be removed.");
+            status.setTextColor(ui.errorText());
+        } else {
+            status.setText(config.getTitle() + " is uninstalled.");
+            status.setTextColor(ui.successText());
+        }
+        supportPanel.setVisibility(config.supportLinkAfterUninstall(failedFiles) != null
+            ? View.VISIBLE : View.GONE);
     }
 
     private ShimmyUninstallPlan plan() {
@@ -151,25 +205,21 @@ public class ShimmyUninstallActivity extends Activity {
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
-                if (failed > 0) {
-                    status.setText(failed + " installer files could not be removed.");
-                    status.setTextColor(ui.errorText());
+                failedFiles = failed;
+                refreshPlan();
+                if (!gamePresent()) {
+                    showRemoved();
+                    return;
                 }
                 try {
+                    systemDialogOpen = true;
                     startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse(p.packageUri())));
-                    status.setText(p.systemDialogHint());
                 } catch (ActivityNotFoundException e) {
+                    systemDialogOpen = false;
+                    uninstall.setEnabled(true);
                     status.setText("The system uninstaller is not available.");
                     status.setTextColor(ui.errorText());
                 }
-                uninstall.setEnabled(true);
-                refreshPlan();
-                if (failed > 0) {
-                    status.setText(failed + " installer files could not be removed.");
-                    status.setTextColor(ui.errorText());
-                }
-                supportPanel.setVisibility(config.supportLinkAfterUninstall(failed) != null
-                    ? View.VISIBLE : View.GONE);
             });
         });
     }

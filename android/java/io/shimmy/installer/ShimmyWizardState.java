@@ -32,6 +32,7 @@ public final class ShimmyWizardState {
     private String mediaStatus = "";
 
     private String installedVersion = "";
+    private boolean gameInstalled;
     private ShimmyVersion.Summary versionSummary;
 
     private int progressPercent;
@@ -110,6 +111,28 @@ public final class ShimmyWizardState {
             this.installedVersion.isEmpty() ? null : this.installedVersion,
             config.getTargetVersion()
         );
+    }
+
+    /**
+     * Records whether the game package is on the device. A package with no versionName still
+     * counts, so this is kept apart from {@link #setInstalledVersion(String)}.
+     */
+    public void setGameInstalled(boolean gameInstalled) {
+        this.gameInstalled = gameInstalled;
+    }
+
+    public boolean isGameInstalled() {
+        return gameInstalled;
+    }
+
+    /** Step 3 shows Uninstall only while the game package is on the device. */
+    public boolean isUninstallOffered() {
+        return gameInstalled;
+    }
+
+    /** Uninstall takes a tap while it is offered and no build is running. */
+    public boolean isUninstallEnabled() {
+        return gameInstalled && step != Step.INSTALLING;
     }
 
     public void setMediaValidation(String displayName, ShimmyMediaExtractor.ValidationResult result) {
