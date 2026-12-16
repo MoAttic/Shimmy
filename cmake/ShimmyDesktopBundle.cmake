@@ -6,12 +6,6 @@
 #       and 11 support, long paths, UTF-8 code page) and a resource script holding that manifest,
 #       the optional .ico and a VERSIONINFO block, in the build tree, and compiles it into <tgt>.
 #       A port keeps no .rc or .manifest file. Does nothing when the target platform is not Windows.
-#
-#   shimmy_add_portable_archive(TARGET <tgt> OUTPUT <path> FORMAT <zip|tar.gz> FILES <file|target>...
-#                               [ROOT_DIR <name>])
-#       Packs a portable archive whose one top folder (ROOT_DIR, default the OUTPUT name without its
-#       extension) holds every FILES entry and the portable.txt marker that selects Portable mode.
-#       A FILES entry that names a target packs that target's binary.
 
 include_guard(GLOBAL)
 include(CMakeParseArguments)
@@ -138,73 +132,4 @@ END
         # The resource carries the manifest, so the linker must not embed a second one.
         target_link_options(${SW_TARGET} PRIVATE /MANIFEST:NO)
     endif()
-endfunction()
-
-function(shimmy_add_portable_archive)
-    cmake_parse_arguments(SP "" "TARGET;OUTPUT;FORMAT;ROOT_DIR" "FILES" ${ARGN})
-    if(NOT SP_TARGET OR NOT SP_OUTPUT OR NOT SP_FORMAT OR NOT SP_FILES)
-        message(FATAL_ERROR "shimmy_add_portable_archive: TARGET, OUTPUT, FORMAT and FILES are required.")
-    endif()
-    get_filename_component(output "${SP_OUTPUT}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
-    get_filename_component(output_name "${output}" NAME)
-
-    if(SP_FORMAT STREQUAL "zip")
-        set(tar_args cf "${output}" --format=zip)
-        string(REGEX REPLACE "\\.zip$" "" default_root "${output_name}")
-    elseif(SP_FORMAT STREQUAL "tar.gz")
-        set(tar_args czf "${output}")
-        string(REGEX REPLACE "\\.tar\\.gz$|\\.tgz$" "" default_root "${output_name}")
-    else()
-        message(FATAL_ERROR "shimmy_add_portable_archive: FORMAT ${SP_FORMAT} is not zip or tar.gz.")
-    endif()
-    set(root "${default_root}")
-    if(SP_ROOT_DIR)
-        set(root "${SP_ROOT_DIR}")
-    endif()
-
-    # The stage folder is the archive command's working folder, so it exists from configure on and
-    # only its root folder is rebuilt per pack.
-    set(stage "${CMAKE_CURRENT_BINARY_DIR}/shimmy-portable/${SP_TARGET}")
-    file(MAKE_DIRECTORY "${stage}")
-    set(marker "${CMAKE_CURRENT_BINARY_DIR}/shimmy-portable/${SP_TARGET}.portable.txt")
-    # The text matches shimmy_paths_write_portable_marker.
-    file(WRITE "${marker}.tmp"
-"This file selects Portable mode.
-Every save, setting and crash report stays in the user folder beside the game.
-Delete this file to use the Standard per-user folders instead.
-")
-    configure_file("${marker}.tmp" "${marker}" COPYONLY)
-
-    set(copy_cmds)
-    set(deps "${marker}")
-    foreach(f IN LISTS SP_FILES)
-        if(TARGET ${f})
-            list(APPEND copy_cmds COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:${f}>" "${stage}/${root}/")
-            list(APPEND deps ${f})
-        else()
-            get_filename_component(abs "${f}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-            if(IS_DIRECTORY "${abs}")
-                get_filename_component(dir_name "${abs}" NAME)
-                list(APPEND copy_cmds COMMAND ${CMAKE_COMMAND} -E copy_directory "${abs}" "${stage}/${root}/${dir_name}")
-            else()
-                list(APPEND copy_cmds COMMAND ${CMAKE_COMMAND} -E copy "${abs}" "${stage}/${root}/")
-            endif()
-            list(APPEND deps "${abs}")
-        endif()
-    endforeach()
-
-    add_custom_command(
-        OUTPUT "${output}"
-        COMMAND ${CMAKE_COMMAND} -E remove_directory "${stage}/${root}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${stage}/${root}"
-        ${copy_cmds}
-        COMMAND ${CMAKE_COMMAND} -E copy "${marker}" "${stage}/${root}/portable.txt"
-        COMMAND ${CMAKE_COMMAND} -E remove -f "${output}"
-        COMMAND ${CMAKE_COMMAND} -E tar ${tar_args} "${root}"
-        WORKING_DIRECTORY "${stage}"
-        DEPENDS ${deps}
-        COMMENT "Packing Shimmy portable archive: ${output}"
-        VERBATIM
-    )
-    add_custom_target(${SP_TARGET} ALL DEPENDS "${output}")
 endfunction()

@@ -166,7 +166,7 @@ elseif(SHIMMY_LINUX_GUI)
     )
 endif()
 
-# Win32 manifest and resources, and portable archives, for every port that adds Shimmy.
+# Win32 manifest and resources for every port that adds Shimmy.
 include(cmake/ShimmyDesktopBundle.cmake)
 
 if(UNIX AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
@@ -201,20 +201,6 @@ if(SHIMMY_BUILD_EXAMPLES)
             )
         endif()
     endif()
-
-    if(WIN32)
-        set(SHIMMY_EXAMPLE_PORTABLE "${CMAKE_CURRENT_BINARY_DIR}/minimal-game-1.0.0-windows-portable.zip")
-        set(SHIMMY_EXAMPLE_PORTABLE_FORMAT zip)
-    else()
-        set(SHIMMY_EXAMPLE_PORTABLE "${CMAKE_CURRENT_BINARY_DIR}/minimal-game-1.0.0-linux-portable.tar.gz")
-        set(SHIMMY_EXAMPLE_PORTABLE_FORMAT tar.gz)
-    endif()
-    shimmy_add_portable_archive(
-        TARGET minimal_game_portable
-        OUTPUT "${SHIMMY_EXAMPLE_PORTABLE}"
-        FORMAT ${SHIMMY_EXAMPLE_PORTABLE_FORMAT}
-        FILES minimal_game LICENSE
-    )
 endif()
 
 include(CTest)
@@ -276,19 +262,6 @@ if(BUILD_TESTING)
             COMMAND ${CMAKE_COMMAND}
                 "-DBINARIES=${SHIMMY_NO_X11_BINARIES}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyCheckNoX11.cmake"
-        )
-    endif()
-
-    if(TARGET minimal_game_portable)
-        string(REGEX REPLACE "\\.(zip|tar\\.gz)$" "" SHIMMY_EXAMPLE_PORTABLE_ROOT "${SHIMMY_EXAMPLE_PORTABLE}")
-        get_filename_component(SHIMMY_EXAMPLE_PORTABLE_ROOT "${SHIMMY_EXAMPLE_PORTABLE_ROOT}" NAME)
-        add_test(NAME test_shimmy_portable_archive
-            COMMAND ${CMAKE_COMMAND}
-                "-DARCHIVE=${SHIMMY_EXAMPLE_PORTABLE}"
-                "-DSCRATCH=${SHIMMY_TEST_SCRATCH}/portable"
-                "-DROOT=${SHIMMY_EXAMPLE_PORTABLE_ROOT}"
-                "-DEXPECT=$<TARGET_FILE_NAME:minimal_game>;LICENSE"
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_portable_archive.cmake"
         )
     endif()
 

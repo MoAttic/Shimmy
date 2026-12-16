@@ -5,6 +5,7 @@
 
 #include "shimmy/wizard.h"
 #include "shimmy/desktop.h"
+#include "shimmy/paths.h"
 #include "shimmy/uninstall.h"
 #include "shimmy_wizard_internal.h"
 
@@ -72,7 +73,7 @@ const char *shimmy_wizard_step_subtitle(ShimmyWizardStep step)
     case SHIMMY_STEP_SELECT_MEDIA:
         return "Choose your original game media to extract assets.";
     case SHIMMY_STEP_DESTINATION:
-        return "Choose an install folder and desktop shortcut options.";
+        return "Choose an install folder and installation options.";
     case SHIMMY_STEP_READY:
         return "Review your settings before installation begins.";
     case SHIMMY_STEP_INSTALLING:
@@ -682,8 +683,17 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
         }
     }
 
-    report_progress(&bridge, 95, "Registering shortcuts...");
-    if (state->create_desktop_shortcut || state->create_menu_shortcut) {
+    if (state->portable_mode) {
+        report_progress(&bridge, 95, "Writing portable marker...");
+        if (!shimmy_paths_write_portable_marker(state->install_dir, err, sizeof err)) {
+            snprintf(state->error_message, sizeof state->error_message,
+                     "Failed to write portable.txt: %s", err[0] ? err : "unknown error");
+            state->install_running = false;
+            state->step = SHIMMY_STEP_FINISH;
+            return false;
+        }
+    } else if (state->create_desktop_shortcut || state->create_menu_shortcut) {
+        report_progress(&bridge, 95, "Registering shortcuts...");
         bool shortcuts_ok = true;
         if (desc->register_shortcuts) {
             shortcuts_ok = desc->register_shortcuts(desc,

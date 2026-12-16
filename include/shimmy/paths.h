@@ -10,7 +10,7 @@
  *            upgrades in place and offers the uninstaller. User data lives in the per-user OS
  *            data folder, crash reports in the per-user state folder.
  *
- *  PORTABLE  Manual archive. The player extracts the archive anywhere. A file named portable.txt
+ *  PORTABLE  The wizard writes portable.txt in the chosen install folder. This marker
  *            beside the game binary selects this mode. Every writable file stays inside the
  *            user/ folder beside the binary. Nothing is written to the OS profile, no shortcut
  *            is made and no elevation is ever asked for.
@@ -86,7 +86,7 @@ bool shimmy_paths_binary_path(char *out, size_t out_cap);
 /* Creates user_dir and crash_dir when missing. */
 bool shimmy_paths_ensure(const ShimmyPaths *paths, char *err, size_t err_cap);
 
-/* Writes the portable.txt marker into dir. Archive packagers call this once per portable build. */
+/* Writes the portable.txt marker into dir. The wizard calls this for Portable installs. */
 bool shimmy_paths_write_portable_marker(const char *dir, char *err, size_t err_cap);
 
 #ifdef __cplusplus

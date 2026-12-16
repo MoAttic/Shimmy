@@ -530,8 +530,22 @@ static void test_installer_main(const char *tmp_root)
 
     /* A portable folder uninstalls with --uninstall implied by the silent flags. */
     join2(dir, sizeof dir, tmp_root, "route_portable");
-    check(shimmy_desktop_mkdir_p(dir, err, sizeof err), "mkdir portable folder");
-    check(shimmy_paths_write_portable_marker(dir, err, sizeof err), "write portable marker");
+    MockCtx ctx = {0};
+    desc.userdata = &ctx;
+    desc.validate_media = mock_validate;
+    desc.extract_media = mock_extract;
+    desc.install_binary = mock_install_bin;
+    desc.register_shortcuts = mock_register_shortcuts;
+    ShimmyWizardState st;
+    shimmy_wizard_init(&st, &desc);
+    check(shimmy_wizard_set_media(&st, "/tmp/game_us.z64"), "portable media accepted");
+    shimmy_wizard_set_destination(&st, dir);
+    st.portable_mode = true;
+    check(shimmy_wizard_execute_install(&st, NULL, NULL), "portable install succeeds");
+    check(shimmy_paths_detect_mode(dir) == SHIMMY_INSTALL_PORTABLE, "wizard wrote portable.txt");
+    check(st.create_desktop_shortcut && st.create_menu_shortcut && ctx.shortcut_calls == 0,
+          "portable ignores both default shortcut requests");
+    shimmy_wizard_destroy(&st);
     char everything[] = "--remove-everything";
     char *implied_args[] = {prog, silent, everything, install_dir, dir, NULL};
     check(shimmy_installer_main(&desc, 5, implied_args) == 0 && g_gui_calls == 1,
@@ -630,9 +644,10 @@ int main(void)
     check(shimmy_wizard_go_next(&st), "advance to Ready");
     check(st.step == SHIMMY_STEP_READY, "step is Ready");
 
-    /* Execute full install */
+    check(!st.portable_mode, "standard mode by default");
     check(shimmy_wizard_execute_install(&st, on_prog, &mctx), "execute install succeeds");
     check(st.step == SHIMMY_STEP_FINISH, "step transitioned to Finish");
+    check(shimmy_paths_detect_mode(tmp_root) == SHIMMY_INSTALL_STANDARD, "standard skips portable.txt");
     check(st.install_succeeded, "install_succeeded is true");
     check(mctx.extract_calls == 1 && mctx.install_bin_calls == 1 && mctx.shortcut_calls == 1,
           "all install callbacks invoked");

@@ -134,12 +134,24 @@ int main(void)
             check(found_browse, "Select Media exposes Browse hit region");
         }
         if (st.step == SHIMMY_STEP_DESTINATION) {
-            bool found_desk = false;
+            ShimmyRect desk = {0}, menu = {0}, portable = {0};
             for (size_t r = 0; r < layout.region_count; ++r) {
-                if (layout.regions[r].id == SHIMMY_CTRL_TOGGLE_DESKTOP)
-                    found_desk = true;
+                const ShimmyHitRegion *hit = &layout.regions[r];
+                if (hit->id == SHIMMY_CTRL_TOGGLE_DESKTOP) desk = hit->rect;
+                if (hit->id == SHIMMY_CTRL_TOGGLE_MENU) menu = hit->rect;
+                if (hit->id == SHIMMY_CTRL_TOGGLE_PORTABLE) portable = hit->rect;
             }
-            check(found_desk, "Destination exposes Desktop shortcut checkbox");
+            check(desk.h && menu.h && portable.h && desk.y + desk.h <= menu.y &&
+                  menu.y + menu.h <= portable.y && portable.y + portable.h <= h,
+                  "three distinct option rows fit in Destination");
+            check(shimmy_render_hit_test(&layout, portable.x + 5, portable.y + 5) == SHIMMY_CTRL_TOGGLE_PORTABLE,
+                  "portable checkbox is clickable");
+            st.portable_mode = true;
+            check(shimmy_render_wizard(ctx, &st, &opts, rgba, w, h, &layout), "render portable options");
+            check(shimmy_render_hit_test(&layout, desk.x + 5, desk.y + 5) == SHIMMY_CTRL_NONE &&
+                  shimmy_render_hit_test(&layout, menu.x + 5, menu.y + 5) == SHIMMY_CTRL_NONE,
+                  "portable disables both shortcuts");
+            st.portable_mode = false;
         }
     }
 

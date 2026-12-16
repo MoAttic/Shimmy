@@ -721,14 +721,19 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
         }
 
         ShimmyRect chk_desk = {cx, opt_y, cw, 28};
-        draw_checkbox(ctx, rgba_out, width, height, chk_desk, state->create_desktop_shortcut, accent,
+        draw_checkbox(ctx, rgba_out, width, height, chk_desk, !state->portable_mode && state->create_desktop_shortcut, accent,
                       "Create Desktop shortcut");
-        add_hit(layout_out, SHIMMY_CTRL_TOGGLE_DESKTOP, chk_desk, true);
+        add_hit(layout_out, SHIMMY_CTRL_TOGGLE_DESKTOP, chk_desk, !state->portable_mode);
 
         ShimmyRect chk_menu = {cx, opt_y + 34, cw, 28};
-        draw_checkbox(ctx, rgba_out, width, height, chk_menu, state->create_menu_shortcut, accent,
+        draw_checkbox(ctx, rgba_out, width, height, chk_menu, !state->portable_mode && state->create_menu_shortcut, accent,
                       "Create Application Menu shortcut");
-        add_hit(layout_out, SHIMMY_CTRL_TOGGLE_MENU, chk_menu, true);
+        add_hit(layout_out, SHIMMY_CTRL_TOGGLE_MENU, chk_menu, !state->portable_mode);
+
+        ShimmyRect chk_portable = {cx, opt_y + 68, cw, 28};
+        draw_checkbox(ctx, rgba_out, width, height, chk_portable, state->portable_mode, accent,
+                      "Install portable mode");
+        add_hit(layout_out, SHIMMY_CTRL_TOGGLE_PORTABLE, chk_portable, true);
     } else if (state->step == SHIMMY_STEP_READY) {
         ShimmyRect card = {cx, body_y, cw, 236};
         shimmy_draw_rounded_rect(rgba_out, width, height, card, 8, 0xFFFFFFFFu);
@@ -767,9 +772,12 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
         shimmy_draw_text(ctx, rgba_out, width, height, cx + 16, ry, 13, 0x0F172Au, line, cw - 32);
         ry += 28;
 
+        shimmy_draw_text(ctx, rgba_out, width, height, cx + 16, ry, 13, 0x0F172Au,
+                         state->portable_mode ? "Mode: Portable" : "Mode: Standard", cw - 32);
+        ry += 28;
         snprintf(line, sizeof line, "Shortcuts: Desktop=%s, Menu=%s (zero arguments)",
-                 state->create_desktop_shortcut ? "Yes" : "No",
-                 state->create_menu_shortcut ? "Yes" : "No");
+                 !state->portable_mode && state->create_desktop_shortcut ? "Yes" : "No",
+                 !state->portable_mode && state->create_menu_shortcut ? "Yes" : "No");
         shimmy_draw_text(ctx, rgba_out, width, height, cx + 16, ry, 13, 0x475569u, line, cw - 32);
         ry += 34;
 

@@ -569,6 +569,9 @@ static void on_click(Session *s, int x, int y)
     case SHIMMY_CTRL_CLEAR_MEDIA:
         shimmy_wizard_clear_media(&s->state);
         break;
+    case SHIMMY_CTRL_TOGGLE_PORTABLE:
+        s->state.portable_mode = !s->state.portable_mode;
+        break;
     case SHIMMY_CTRL_TOGGLE_DESKTOP:
         s->state.create_desktop_shortcut = !s->state.create_desktop_shortcut;
         break;

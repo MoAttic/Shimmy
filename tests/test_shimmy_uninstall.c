@@ -275,8 +275,8 @@ static void build_portable(char *dir, size_t cap, const char *scratch, char *out
     check(shimmy_paths_write_portable_marker(dir, NULL, 0), "portable marker written");
     put(dir, "user/settings.cfg", "cfg");
     put(dir, "user/crashes/20261216-000000-1/report.txt", "report");
-    join(outside, outside_cap, parent, "sibling-download.zip");
-    put(parent, "sibling-download.zip", "keep me");
+    join(outside, outside_cap, parent, "sibling.txt");
+    put(parent, "sibling.txt", "keep me");
 }
 
 static void test_portable(const char *scratch)

@@ -11,7 +11,7 @@
  *  Standard  Removes the install folder (except preserved_user_paths when keeping user data),
  *            the Desktop and menu shortcuts and the menu icon. Keep User Data leaves the per-user
  *            data and crash folders. Remove Everything deletes them too.
- *  Portable  Removes the extracted folder (except user/ and preserved_user_paths when keeping user
+ *  Portable  Removes the install folder (except user/ and preserved_user_paths when keeping user
  *            data). Nothing outside that folder is ever touched, because Portable never wrote there.
  *
  * Refusals. The plan refuses an install folder that is a root, the home folder, an OS data base

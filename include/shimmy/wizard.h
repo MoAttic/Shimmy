@@ -42,6 +42,7 @@ typedef struct {
     char media_status[256];
 
     char install_dir[SHIMMY_PATH_MAX];
+    bool portable_mode;
     bool create_desktop_shortcut;
     bool create_menu_shortcut;
     bool launch_on_finish;

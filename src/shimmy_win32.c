@@ -52,6 +52,7 @@
 #define IDC_SUPPORT_LINK 1013
 #define IDC_LIST_MEDIA 1014
 #define IDC_BTN_CLEAR_MEDIA 1015
+#define IDC_CHK_PORTABLE 1016
 
 /* Support panel on the Finish screen, under the launch checkbox. */
 #define SUPPORT_PANEL_Y 252
@@ -85,6 +86,7 @@ typedef struct {
     HWND btn_browse_dir;
     HWND chk_desktop;
     HWND chk_menu;
+    HWND chk_portable;
     HWND chk_launch;
     HWND progress_bar;
     HWND support_caption;
@@ -220,6 +222,10 @@ static void sync_controls_visibility(Win32Wizard *w)
     ShowWindow(w->btn_browse_dir, step == SHIMMY_STEP_DESTINATION ? SW_SHOW : SW_HIDE);
     ShowWindow(w->chk_desktop, step == SHIMMY_STEP_DESTINATION ? SW_SHOW : SW_HIDE);
     ShowWindow(w->chk_menu, step == SHIMMY_STEP_DESTINATION ? SW_SHOW : SW_HIDE);
+    ShowWindow(w->chk_portable, step == SHIMMY_STEP_DESTINATION ? SW_SHOW : SW_HIDE);
+    EnableWindow(w->chk_desktop, !w->state.portable_mode);
+    EnableWindow(w->chk_menu, !w->state.portable_mode);
+    SendMessageW(w->chk_portable, BM_SETCHECK, w->state.portable_mode ? BST_CHECKED : BST_UNCHECKED, 0);
 
     ShowWindow(w->progress_bar, step == SHIMMY_STEP_INSTALLING ? SW_SHOW : SW_HIDE);
     ShowWindow(w->chk_launch,
@@ -237,8 +243,8 @@ static void sync_controls_visibility(Win32Wizard *w)
     else
         SetWindowTextW(w->btn_next, L"Next");
 
-    SendMessageW(w->chk_desktop, BM_SETCHECK, w->state.create_desktop_shortcut ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(w->chk_menu, BM_SETCHECK, w->state.create_menu_shortcut ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(w->chk_desktop, BM_SETCHECK, !w->state.portable_mode && w->state.create_desktop_shortcut ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(w->chk_menu, BM_SETCHECK, !w->state.portable_mode && w->state.create_menu_shortcut ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(w->chk_launch, BM_SETCHECK, w->state.launch_on_finish ? BST_CHECKED : BST_UNCHECKED, 0);
 
     wchar_t wbuf[SHIMMY_PATH_MAX];
@@ -547,11 +553,12 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
             snprintf(media, sizeof media, "%s", w->state.media_path);
         char sum[SHIMMY_PATH_MAX * 2 + 256];
         snprintf(sum, sizeof sum,
-                 "Media: %s\nDestination: %s\nShortcuts: Desktop=%s, Start Menu=%s (zero arguments)",
+                 "Media: %s\nDestination: %s\nMode: %s\nShortcuts: Desktop=%s, Start Menu=%s (zero arguments)",
                  media,
                  w->state.install_dir,
-                 w->state.create_desktop_shortcut ? "Yes" : "No",
-                 w->state.create_menu_shortcut ? "Yes" : "No");
+                 w->state.portable_mode ? "Portable" : "Standard",
+                 !w->state.portable_mode && w->state.create_desktop_shortcut ? "Yes" : "No",
+                 !w->state.portable_mode && w->state.create_menu_shortcut ? "Yes" : "No");
         wchar_t wsum[SHIMMY_PATH_MAX * 2 + 256];
         utf8_to_wide_buf(sum, wsum, (int)(sizeof wsum / sizeof wsum[0]));
         SetTextColor(hdc, RGB(0x0F, 0x17, 0x2A));
@@ -666,6 +673,9 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         w->chk_menu = CreateWindowW(L"BUTTON", L"Create Start Menu shortcut",
                                     WS_CHILD | BS_AUTOCHECKBOX,
                                     cx, 288, cw, 24, hwnd, (HMENU)IDC_CHK_MENU, NULL, NULL);
+        w->chk_portable = CreateWindowW(L"BUTTON", L"Install portable mode",
+                                        WS_CHILD | BS_AUTOCHECKBOX,
+                                        cx, 320, cw, 24, hwnd, (HMENU)IDC_CHK_PORTABLE, NULL, NULL);
 
         w->progress_bar = CreateWindowExW(0, PROGRESS_CLASSW, NULL,
                                           WS_CHILD | PBS_SMOOTH,
@@ -698,7 +708,7 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 
         HWND ctrls[] = {
             w->edit_media, w->btn_browse_media, w->list_media, w->btn_clear_media, w->edit_dir, w->btn_browse_dir,
-            w->chk_desktop, w->chk_menu, w->chk_launch,
+            w->chk_desktop, w->chk_menu, w->chk_portable, w->chk_launch,
             w->btn_cancel, w->btn_back, w->btn_next
         };
         for (size_t i = 0; i < sizeof ctrls / sizeof ctrls[0]; ++i)
@@ -753,6 +763,9 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             shimmy_wizard_set_destination(&w->state, udir);
             EnableWindow(w->btn_next, shimmy_wizard_can_go_next(&w->state));
             InvalidateRect(hwnd, NULL, FALSE);
+        } else if (id == IDC_CHK_PORTABLE) {
+            w->state.portable_mode = (SendMessageW(w->chk_portable, BM_GETCHECK, 0, 0) == BST_CHECKED);
+            sync_controls_visibility(w);
         } else if (id == IDC_CHK_DESKTOP) {
             w->state.create_desktop_shortcut = (SendMessageW(w->chk_desktop, BM_GETCHECK, 0, 0) == BST_CHECKED);
         } else if (id == IDC_CHK_MENU) {
