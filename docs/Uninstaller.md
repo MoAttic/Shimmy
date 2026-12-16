@@ -6,14 +6,8 @@ and one command line.
 
 ## Choices
 
-| | Keep User Data | Remove Everything |
-|---|---|---|
-| Game files in the install folder | Removed | Removed |
-| `preserved_user_paths` in the install folder | Kept | Removed |
-| Portable `user/` folder | Kept | Removed |
-| Standard per-user data folder | Kept | Removed |
-| Standard crash reports | Kept | Removed |
-| Desktop and menu shortcuts, menu icon | Removed | Removed |
+- **Keep User Data.** Removes game files in the install folder plus desktop and menu shortcuts and menu icon. Keeps `preserved_user_paths`, portable `user/`, standard per-user data, and standard crash reports.
+- **Remove Everything.** Removes game files, `preserved_user_paths`, portable `user/`, standard per-user data, standard crash reports, and all shortcuts and menu icons.
 
 A Portable plan never touches anything outside its own folder, even when the OS profile holds a
 shortcut with the same game id.
@@ -69,11 +63,9 @@ already requests `REQUEST_DELETE_PACKAGES`.
 
 ## API
 
-| Call | Purpose |
-|---|---|
-| `shimmy_uninstall_plan(desc, &paths, choice, &env, &plan, err, cap)` | Build and check a plan |
-| `shimmy_uninstall_format_plan(&plan, out, cap)` | Plan as readable lines |
-| `shimmy_uninstall_execute(&plan, &result)` | Carry the plan out |
-| `shimmy_uninstall_parse_args(argc, argv, &args, err, cap)` | Parse the flags above |
-| `shimmy_uninstall_main(desc, argc, argv)` | Command line entry |
-| `shimmy_uninstall_run_gui(desc, &paths)` | Dialog for a resolved install |
+- `shimmy_uninstall_plan(desc, &paths, choice, &env, &plan, err, cap)`: builds and validates an uninstall plan.
+- `shimmy_uninstall_format_plan(&plan, out, cap)`: formats a plan as readable lines.
+- `shimmy_uninstall_execute(&plan, &result)`: carries out a validated plan.
+- `shimmy_uninstall_parse_args(argc, argv, &args, err, cap)`: parses `--uninstall` command line flags.
+- `shimmy_uninstall_main(desc, argc, argv)`: command line entry point.
+- `shimmy_uninstall_run_gui(desc, &paths)`: runs the interactive dialog for a resolved install.

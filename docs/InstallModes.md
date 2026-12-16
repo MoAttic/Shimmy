@@ -54,13 +54,11 @@ if (!shimmy_paths_resolve(&game, &paths, err, sizeof err) || !shimmy_paths_ensur
 `shimmy_paths_resolve_with` takes the folder and a `ShimmyPathEnv` by hand, which is how the tests
 cover every OS location without touching the real profile.
 
-| Call | Purpose |
-|---|---|
-| `shimmy_paths_detect_mode(dir)` | `PORTABLE` when `dir/portable.txt` is a file |
-| `shimmy_paths_resolve(desc, &paths, err, cap)` | Resolve for the running binary |
-| `shimmy_paths_resolve_with(desc, dir, &env, &paths, err, cap)` | Resolve with explicit locations |
-| `shimmy_paths_ensure(&paths, err, cap)` | Create `user_dir` and `crash_dir` |
-| `shimmy_paths_binary_dir(out, cap)` | Folder of the running executable |
-| `shimmy_paths_write_portable_marker(dir, err, cap)` | Write `portable.txt` for a portable build |
+- `shimmy_paths_detect_mode(dir)`: returns `PORTABLE` when `dir/portable.txt` is a regular file.
+- `shimmy_paths_resolve(desc, &paths, err, cap)`: resolves paths for the running binary.
+- `shimmy_paths_resolve_with(desc, dir, &env, &paths, err, cap)`: resolves paths using explicit locations.
+- `shimmy_paths_ensure(&paths, err, cap)`: creates `user_dir` and `crash_dir`.
+- `shimmy_paths_binary_dir(out, cap)`: returns the folder of the running executable.
+- `shimmy_paths_write_portable_marker(dir, err, cap)`: writes `portable.txt` for a portable archive.
 
 Relative `XDG_*` values are ignored, as the XDG Base Directory specification requires.

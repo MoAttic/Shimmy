@@ -23,10 +23,8 @@ every game shares. The descriptor brands it: `title`, `version`, `accent_rgb` an
 
 ## Showing the report
 
-| `present` | When the dialog shows |
-|---|---|
-| `SHIMMY_CRASH_PRESENT_NEXT_START` | The next start calls `shimmy_crash_check_pending` |
-| `SHIMMY_CRASH_PRESENT_HELPER` | Install spawns a helper copy of the game binary. It blocks until the game process ends (pipe end of file on POSIX, process handle on Windows), then shows any pending record. No timer is involved. |
+- `SHIMMY_CRASH_PRESENT_NEXT_START`: the next start calls `shimmy_crash_check_pending`.
+- `SHIMMY_CRASH_PRESENT_HELPER`: install spawns a helper copy of the game binary that blocks until the game process ends (pipe EOF on POSIX, process handle on Windows), then shows any pending record with no timer.
 
 Even with the helper, call `shimmy_crash_check_pending` at start. It catches any record the helper
 could not show, for example after the helper itself was killed.
@@ -41,14 +39,12 @@ Each crash becomes `<crash_dir>/<YYYYMMDD-HHMMSS>-<pid>/` with:
 
 Call `shimmy_crash_check_pending` before the game opens its log, so the tail is from the crashed run.
 
-## The dialog
+## Dialog actions
 
-| Button | Desktop | Android |
-|---|---|---|
-| Copy Report | Wayland `wl_data_device`, X11 `CLIPBOARD`, Win32 clipboard | `ClipboardManager` |
-| Open Folder | Portal `OpenDirectory`, then `xdg-open`, or the Explorer folder | Share Report: app storage is private, so the report goes to an app the player picks |
-| Report Issue | Opens `issue_url` with the title and a short body filled in, and copies the full report | Same |
-| Close | Closes | Closes |
+- **Copy Report.** Uses Wayland `wl_data_device`, X11 `CLIPBOARD`, Win32 clipboard, or Android `ClipboardManager`.
+- **Open Folder / Share Report.** Uses portal `OpenDirectory`, `xdg-open`, or Explorer on desktop. On Android, opens a share sheet because app storage is private.
+- **Report Issue.** Copies the full report and opens `issue_url` with title and short body populated on both desktop and Android.
+- **Close.** Closes the dialog.
 
 Report Issue appears only when `issue_url` is set. Nothing leaves the machine unless the player
 presses it.

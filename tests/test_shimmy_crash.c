@@ -139,7 +139,7 @@ static void sample_record(ShimmyCrashRecord *r)
     snprintf(r->os, sizeof r->os, "Linux 6.8.0");
     snprintf(r->arch, sizeof r->arch, "x86_64");
     snprintf(r->executable, sizeof r->executable, "/opt/game/example-game");
-    snprintf(r->shimmy_version, sizeof r->shimmy_version, "0.2.0");
+    snprintf(r->shimmy_version, sizeof r->shimmy_version, "0.1.0-unstable.1");
     r->pid = 1234;
     r->time_unix = 86400;
     r->signal = 11;

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.16)
-project(Shimmy VERSION 0.2.0 LANGUAGES C)
+project(Shimmy VERSION 0.1.0 LANGUAGES C)
+set(SHIMMY_VERSION_STRING "${PROJECT_VERSION}-unstable.1")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -106,7 +107,7 @@ target_include_directories(shimmy PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
-target_compile_definitions(shimmy PRIVATE SHIMMY_LIBRARY_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(shimmy PRIVATE SHIMMY_LIBRARY_VERSION="${SHIMMY_VERSION_STRING}")
 if(WIN32)
     # Windows 10 APIs: process handle lists for the crash helper and thread stack guarantees.
     target_compile_definitions(shimmy PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)

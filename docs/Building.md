@@ -36,22 +36,18 @@ ctest --test-dir build-win -C Release --output-on-failure
 
 ## Options
 
-| Option | Default | Effect |
-|---|---|---|
-| `SHIMMY_BUILD_GUI` | ON | Wizard and dialogs. OFF keeps the engines and prints instead of drawing. |
-| `SHIMMY_LINUX_X11_PLUGIN` | ON | Builds `shimmy_backend_x11.so` |
-| `SHIMMY_ENABLE_FREETYPE` | ON | Anti-aliased text when FreeType and Fontconfig are found |
-| `SHIMMY_BUILD_EXAMPLES` | ON | `minimal_game`, `minimal_installer` and the `.run` bundle |
-| `SHIMMY_BUILD_ANDROID_TESTS` | ON | Pure JVM tests when `javac` and `java` are found |
+- `SHIMMY_BUILD_GUI` (default `ON`): builds wizard and dialogs. `OFF` keeps the engines and prints instead of drawing.
+- `SHIMMY_LINUX_X11_PLUGIN` (default `ON`): builds `shimmy_backend_x11.so`.
+- `SHIMMY_ENABLE_FREETYPE` (default `ON`): uses FreeType and Fontconfig for anti-aliased text when found.
+- `SHIMMY_BUILD_EXAMPLES` (default `ON`): builds `minimal_game`, `minimal_installer`, and the `.run` bundle.
+- `SHIMMY_BUILD_ANDROID_TESTS` (default `ON`): builds pure JVM tests when `javac` and `java` are found.
 
 ## Tests
 
-| Test | Covers |
-|---|---|
-| `test_shimmy_paths` | Standard and Portable detection and every OS location |
-| `test_shimmy_crash` | Record composition and parsing, report text, issue links, bundles, the headless flag, real `SIGSEGV` and `abort` crashes, handler chaining and the pre-spawned helper |
-| `test_shimmy_uninstall` | Keep User Data and Remove Everything for both modes, refusals, symlinks, command line |
-| `test_shimmy_dialog` | Crash and uninstall dialog buttons, the RGBA layout, and the Linux session on a scripted backend |
-| `test_shimmy_android_jvm` | Android helpers, crash record handoff and the Android uninstall plan |
+- `test_shimmy_paths`: Standard and Portable detection and every OS location.
+- `test_shimmy_crash`: record composition and parsing, report text, issue links, bundles, explicit headless flag, real `SIGSEGV` and `abort` crashes, handler chaining, and pre-spawned helper.
+- `test_shimmy_uninstall`: Keep User Data and Remove Everything for both modes, safety refusals, symlinks, and CLI flags.
+- `test_shimmy_dialog`: crash and uninstall dialog buttons, RGBA layout, and Linux session on a scripted backend.
+- `test_shimmy_android_jvm`: Android helpers, crash record handoff, and Android uninstall plan.
 
 Every engine test writes only under `<build>/test-scratch`.

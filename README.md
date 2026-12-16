@@ -1,36 +1,28 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Shimmy
 
-A small installer, uninstaller and crash reporter kit for game preservation ports.
+Installer, uninstaller, and crash reporter library for game preservation ports on Windows, Linux, and Android.
 
-Fill in one `ShimmyGameDescriptor` with a name, icons, an accent color and a media extractor. Every port then gets the same setup, launch, crash report and uninstall flow on Windows, Linux and Android.
+Each port provides one `ShimmyGameDescriptor` (identifier, title, version, icons, accent color, issue tracker URL, and media extractor) and shares the same setup, launch, crash report, and uninstall flows.
 
 ## Install modes
 
-| | Standard | Portable |
-|---|---|---|
-| How | Guided setup wizard | Extract the archive anywhere |
-| Marker | `version.txt` in the install folder | `portable.txt` beside the game binary |
-| User data | Per-user OS folders | `user/` beside the game binary |
-| Shortcuts | Desktop and menu, argument free | None |
-| Upgrades | In place, user data kept | Extract over the old copy |
-| Elevation | Never | Never |
+- **Standard.** Guided setup wizard using `version.txt` in the install folder, per-user OS data folders, argument-free desktop and menu shortcuts, in-place upgrades that keep user data, and zero elevation.
+- **Portable.** Extract an archive anywhere with `portable.txt` beside the binary. User data and crash reports stay in `user/` beside the binary with no shortcuts, no OS profile footprint, and zero elevation.
 
 Details: [docs/InstallModes.md](docs/InstallModes.md).
 
-## What every port gets
+## Components
 
-- **Installer.** A 2-pane wizard on Win32 and native Wayland (with an optional X11 plugin), and a Material 3 DayNight Activity on Android. Assets come straight from the player's own ROM or disc image.
-- **Uninstaller.** The same engine on every platform. Players choose **Keep User Data** or **Remove Everything**. Silent mode serves scripts: `game --uninstall --silent --keep-user-data`.
-- **Crash reporter.** Capture is async-signal-safe and never shows UI while the game is crashing. The report opens on the next start or in a pre-spawned helper. It offers **Copy Report**, **Open Folder** and **Report Issue**.
+- **Installer.** Two-pane native wizard on Win32 and Wayland (with an optional X11 plugin), plus a Material 3 DayNight Activity on Android. Assets extract directly from the player's own ROM or disc image.
+- **Uninstaller.** Shared plan and dialog engine offering Keep User Data or Remove Everything, plus scripted execution via `game --uninstall --silent --keep-user-data`.
+- **Crash reporter.** Async-signal-safe capture that never opens UI inside a crashing process. Reports display on next start or from a pre-spawned helper with Copy Report, Open Folder, and Report Issue actions.
 
-## In action
-
-<!-- One 3x3 matrix image goes here: installer, crash report and uninstaller on Windows, Linux and Android.
+<!-- Pending 3x3 matrix image (installer, crash report, uninstaller across Windows, Linux, Android):
 ![Shimmy installer, crash report and uninstaller on Windows, Linux and Android](docs/assets/shimmy-matrix.png)
 -->
 
-## Quick start
+## Usage
 
 ```c
 #include "shimmy/shimmy.h"
@@ -38,14 +30,14 @@ Details: [docs/InstallModes.md](docs/InstallModes.md).
 static const ShimmyGameDescriptor game = {
     .id = "minimal-game",
     .title = "Minimal Game",
-    .version = "1.0.0",
+    .version = "0.1.0-unstable.1",
     .accent_rgb = 0x2563EBu,
     .issue_url = "https://example.org/owner/minimal-game/issues/new",
     /* media, preserved paths and callbacks: see docs/Integration.md */
 };
 ```
 
-[`examples/minimal_game`](examples/minimal_game) shows the installer and the game start order.
+See [`examples/minimal_game`](examples/minimal_game) for a complete installer and startup example.
 
 ## Documentation
 
