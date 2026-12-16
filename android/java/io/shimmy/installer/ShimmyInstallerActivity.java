@@ -2,6 +2,7 @@
 package io.shimmy.installer;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -32,29 +33,36 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
  * Pure Android SDK Material 3 DayNight installer Activity.
- * Subclasses supply one ShimmyAndroidConfig via createShimmyConfig().
+ *
+ * <p>The manifest names this class directly. It reads {@code assets/shimmy-installer.properties}
+ * through {@link ShimmyAndroidConfig#fromAssets}. A port that needs Java may still subclass it and
+ * override {@link #createShimmyConfig()}.
  */
-public abstract class ShimmyInstallerActivity extends Activity {
+public class ShimmyInstallerActivity extends Activity {
     private static final int REQ_PICK_MEDIA = 4101;
 
     private ShimmyAndroidConfig config;
     private ShimmyWizardState state;
+    private ShimmyMediaSelection selection;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
 
-    private File stagedMediaFile;
     private boolean darkMode;
+    private boolean validating;
 
     private TextView versionBadgeView;
     private TextView mediaStatusView;
     private Button pickMediaButton;
+    private Button clearMediaButton;
     private Button buildButton;
     private ProgressBar progressBar;
     private TextView progressStageView;
@@ -62,7 +70,10 @@ public abstract class ShimmyInstallerActivity extends Activity {
     private Button launchGameButton;
     private View supportPanel;
 
-    protected abstract ShimmyAndroidConfig createShimmyConfig();
+    /** The port's installer config. The default reads assets/shimmy-installer.properties. */
+    protected ShimmyAndroidConfig createShimmyConfig() {
+        return ShimmyAndroidConfig.fromAssets(this);
+    }
 
     /**
      * Supplies launcher icon PNGs that replace the template APK's icons in the generated game APK.
@@ -75,15 +86,17 @@ public abstract class ShimmyInstallerActivity extends Activity {
      * already carries; {@link ShimmyApkZipBuilder#overrideLauncherIcons(Map)} replaces it in place
      * before signing and fails the build, naming the key, when the template lacks it.
      *
-     * <p>Runs on the build worker thread after {@code extractMedia} has filled {@code stageDir}, so an
-     * implementation may read files the extractor staged. The default supplies no icons.
+     * <p>Runs on the build worker thread after {@code extractMediaSet} has filled {@code stageDir}, so
+     * an implementation may read files the extractor staged. These keys apply after the extractor's
+     * own icon, which already replaces every {@code mipmap-*}{@code /ic_launcher*.png}. The default
+     * supplies no icons.
      *
-     * @param mediaFile the validated media the player selected
+     * @param mediaFiles the validated media the player selected, in pick order
      * @param stageDir the directory the extractor filled, later packed under {@code assets/}
      * @return resource key to PNG bytes, or an empty map to keep the template icons
      * @throws IOException when the icons cannot be read
      */
-    protected Map<String, byte[]> provideLauncherIcons(File mediaFile, File stageDir) throws IOException {
+    protected Map<String, byte[]> provideLauncherIcons(List<File> mediaFiles, File stageDir) throws IOException {
         return Collections.emptyMap();
     }
 
@@ -92,6 +105,7 @@ public abstract class ShimmyInstallerActivity extends Activity {
         super.onCreate(savedInstanceState);
         this.config = createShimmyConfig();
         this.state = new ShimmyWizardState(config);
+        this.selection = new ShimmyMediaSelection(config.isMultiMedia());
         this.darkMode = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
 
@@ -253,9 +267,19 @@ public abstract class ShimmyInstallerActivity extends Activity {
         stLp.bottomMargin = dp(12);
         card.addView(mediaStatusView, stLp);
 
-        pickMediaButton = styledButton("Choose Media File", config.getAccentArgb(), Color.WHITE);
+        pickMediaButton = styledButton(config.isMultiMedia() ? "Add " + config.getMediaLabel() + " Files"
+            : "Choose Media File", config.getAccentArgb(), Color.WHITE);
         pickMediaButton.setOnClickListener(v -> openMediaPicker());
         card.addView(pickMediaButton);
+
+        clearMediaButton = styledButton("Clear",
+            darkMode ? Color.rgb(38, 46, 64) : Color.rgb(226, 232, 240), primaryTextColor());
+        clearMediaButton.setOnClickListener(v -> clearMedia());
+        LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clLp.topMargin = dp(10);
+        card.addView(clearMediaButton, clLp);
+        clearMediaButton.setVisibility(config.isMultiMedia() ? View.VISIBLE : View.GONE);
         return card;
     }
 
@@ -385,15 +409,20 @@ public abstract class ShimmyInstallerActivity extends Activity {
             versionBadgeView.setText(vs.label + ": " + config.getTargetVersion());
         }
 
-        if (state.getMediaDisplayName().isEmpty()) {
+        if (validating) {
+            mediaStatusView.setText("Validating " + config.getMediaLabel() + "...");
+        } else if (selection.isEmpty()) {
             mediaStatusView.setText("Supported: " + String.join(", ", config.getMediaExtensions()));
+        } else if (selection.isMulti()) {
+            mediaStatusView.setText(selection.describe());
         } else {
             mediaStatusView.setText(state.getMediaDisplayName() + " - " + state.getMediaStatus());
         }
 
         boolean building = state.getStep() == ShimmyWizardState.Step.INSTALLING;
-        pickMediaButton.setEnabled(!building);
-        buildButton.setEnabled(state.isMediaValid() && !building);
+        pickMediaButton.setEnabled(!building && !validating);
+        clearMediaButton.setEnabled(!building && !validating && !selection.isEmpty());
+        buildButton.setEnabled(state.isMediaValid() && selection.isValid() && !building && !validating);
         progressBar.setProgress(state.getProgressPercent());
         if (!state.getErrorMessage().isEmpty()) {
             progressStageView.setText("Error: " + state.getErrorMessage());
@@ -411,47 +440,84 @@ public abstract class ShimmyInstallerActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
+        if (config.isMultiMedia()) {
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
         startActivityForResult(intent, REQ_PICK_MEDIA);
+    }
+
+    private void clearMedia() {
+        for (File f : selection.files()) {
+            if (f != null) {
+                f.delete();
+            }
+        }
+        selection.clear();
+        state.setMediaValidation("", selection.aggregate());
+        refreshUi();
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_PICK_MEDIA || resultCode != RESULT_OK || data == null || data.getData() == null) {
+        if (requestCode != REQ_PICK_MEDIA || resultCode != RESULT_OK || data == null) {
             return;
         }
-        Uri uri = data.getData();
-        String name = queryDisplayName(uri);
-        mediaStatusView.setText("Validating " + name + "...");
-        worker.execute(() -> {
-            try {
-                File cacheFile = new File(getCacheDir(), "shimmy_input_" + sanitizeFileName(name));
-                copyUriToFile(uri, cacheFile);
-                ShimmyMediaExtractor.ValidationResult res = config.getExtractor().validateMedia(cacheFile);
-                mainHandler.post(() -> {
-                    stagedMediaFile = res.valid ? cacheFile : null;
-                    state.setMediaValidation(name, res);
-                    refreshUi();
-                });
-            } catch (IOException e) {
-                mainHandler.post(() -> {
-                    stagedMediaFile = null;
-                    state.setMediaValidation(name, ShimmyMediaExtractor.ValidationResult.error(e.getMessage()));
-                    refreshUi();
-                });
+        final List<Uri> uris = new ArrayList<>();
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) {
+                    uris.add(u);
+                }
             }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) {
+            return;
+        }
+        if (!config.isMultiMedia()) {
+            uris.subList(1, uris.size()).clear();
+        }
+        validating = true;
+        refreshUi();
+        worker.execute(() -> {
+            final List<Object[]> picked = new ArrayList<>();
+            for (Uri uri : uris) {
+                String name = queryDisplayName(uri);
+                File cacheFile = new File(getCacheDir(), "shimmy_input_"
+                    + Integer.toHexString(name.hashCode()) + "_" + sanitizeFileName(name));
+                ShimmyMediaExtractor.ValidationResult res;
+                try {
+                    copyUriToFile(uri, cacheFile);
+                    res = config.getExtractor().validateMedia(cacheFile);
+                } catch (IOException | RuntimeException e) {
+                    res = ShimmyMediaExtractor.ValidationResult.error(e.getMessage());
+                }
+                picked.add(new Object[] {name, cacheFile, res});
+            }
+            mainHandler.post(() -> {
+                validating = false;
+                for (Object[] p : picked) {
+                    selection.add((String) p[0], (File) p[1], (ShimmyMediaExtractor.ValidationResult) p[2]);
+                }
+                state.setMediaValidation(selection.displayName(), selection.aggregate());
+                refreshUi();
+            });
         });
     }
 
     private void startApkBuild() {
-        if (!state.isMediaValid() || stagedMediaFile == null) {
+        if (!state.isMediaValid() || !selection.isValid()) {
             return;
         }
         state.beginBuild();
         refreshUi();
 
-        File mediaFile = stagedMediaFile;
-        String editionKey = state.getEditionKey();
+        final List<File> mediaFiles = selection.files();
+        final String editionKey = state.getEditionKey();
         worker.execute(() -> {
             File stageDir = new File(getCacheDir(), "shimmy_stage");
             deleteRecursive(stageDir);
@@ -459,39 +525,26 @@ public abstract class ShimmyInstallerActivity extends Activity {
 
             File unsignedApk = new File(getCacheDir(), config.getGameId() + "_unsigned.apk");
             File outDir = ShimmyApkFileProvider.getOutputDirectory(this);
-            File signedApk = new File(outDir, config.getGameId() + ".apk");
+            File signedApk = new File(outDir, config.getGeneratedApkName());
 
             try {
                 postProgress(5, "Extracting game assets...");
-                config.getExtractor().extractMedia(mediaFile, stageDir, editionKey,
-                    (pct, stage) -> postProgress(5 + (pct * 55) / 100, stage));
+                ShimmyMediaExtractor extractor = config.getExtractor();
+                extractor.extractMediaSet(mediaFiles, stageDir, editionKey,
+                    (pct, stage) -> postProgress(5 + (Math.max(0, Math.min(100, pct)) * 55) / 100, stage));
 
-                postProgress(65, "Assembling 16 KiB aligned APK...");
-                ShimmyApkZipBuilder builder = new ShimmyApkZipBuilder();
-                try (InputStream tpl = getAssets().open(config.getTemplateApkAsset())) {
-                    builder.importTemplateApk(tpl);
-                }
-                builder.addDirectory("assets", stageDir, true);
+                postProgress(62, "Reading the game icon...");
+                byte[] iconPng = extractor.extractIconPng(mediaFiles, stageDir);
+                Map<String, byte[]> launcherIcons = provideLauncherIcons(mediaFiles, stageDir);
 
-                byte[] iconPng = config.getExtractor().extractAdaptiveIconPng(mediaFile);
-                if (iconPng != null && iconPng.length >= 8) {
-                    builder.addStoredEntry("assets/shimmy_game_icon.png", iconPng, ShimmyApkZipBuilder.ALIGN_16K);
-                }
-                Map<String, byte[]> launcherIcons = provideLauncherIcons(mediaFile, stageDir);
-                if (launcherIcons != null && !launcherIcons.isEmpty()) {
-                    postProgress(80, "Applying game launcher icons...");
-                    builder.overrideLauncherIcons(launcherIcons);
-                }
-                builder.writeTo(unsignedApk);
-
-                postProgress(85, "Signing APK (v2)...");
+                postProgress(70, "Assembling and signing the game APK...");
                 File keyDir = new File(getFilesDir(), "shimmy_signing");
-                ShimmyLocalSigningKey key = ShimmyLocalSigningKey.loadOrCreate(keyDir, config.getTitle());
-                ShimmyApkV2Signer.sign(unsignedApk, signedApk, key);
+                ShimmyLocalSigningKey key = ShimmyLocalSigningKey.loadOrCreate(keyDir, config.getSigningName());
+                try (InputStream tpl = getAssets().open(config.getTemplateApkAsset())) {
+                    ShimmyGameApk.build(tpl, stageDir, iconPng, launcherIcons, key, unsignedApk, signedApk);
+                }
 
                 deleteRecursive(stageDir);
-                unsignedApk.delete();
-
                 mainHandler.post(() -> {
                     state.finishBuildSuccess(signedApk.getAbsolutePath());
                     refreshUi();

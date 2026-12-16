@@ -301,24 +301,26 @@ if(BUILD_TESTING)
         find_program(SHIMMY_JAVA java)
         if(SHIMMY_JAVAC AND SHIMMY_JAVA)
             set(SHIMMY_ANDROID_CLASSES_DIR "${CMAKE_CURRENT_BINARY_DIR}/android_jvm_classes")
-            set(SHIMMY_ANDROID_JVM_SOURCES
-                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyAndroidConfig.java"
-                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyVersion.java"
-                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyWizardState.java"
-                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyMediaExtractor.java"
-                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyNativeExtractor.java"
-                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyApkZipBuilder.java"
-                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyLocalSigningKey.java"
-                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyApkV2Signer.java"
-                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyCrashReport.java"
-                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyCrashStore.java"
-                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyUninstallPlan.java"
+            set(SHIMMY_ANDROID_JAVA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer")
+            set(SHIMMY_ANDROID_JVM_SOURCES)
+            # The pure Java helpers. android/tests/stubs/jvm stands in for the four android.content
+            # types the config readers touch.
+            foreach(name ShimmyAndroidConfig ShimmyGameConfig ShimmyVersion ShimmyWizardState
+                         ShimmyMediaExtractor ShimmyMediaSelection ShimmyNativeExtractor ShimmyApkZipBuilder
+                         ShimmyGameApk ShimmyLocalSigningKey ShimmyApkV2Signer ShimmyCrashReport
+                         ShimmyCrashStore ShimmyUninstallPlan)
+                list(APPEND SHIMMY_ANDROID_JVM_SOURCES "${SHIMMY_ANDROID_JAVA_DIR}/${name}.java")
+            endforeach()
+            file(GLOB_RECURSE SHIMMY_ANDROID_JVM_STUBS "${CMAKE_CURRENT_SOURCE_DIR}/android/tests/stubs/jvm/*.java")
+            list(APPEND SHIMMY_ANDROID_JVM_SOURCES ${SHIMMY_ANDROID_JVM_STUBS}
+                "${CMAKE_CURRENT_SOURCE_DIR}/android/tools/ShimmyApkPack.java"
                 "${CMAKE_CURRENT_SOURCE_DIR}/android/tests/ShimmyAndroidTests.java"
             )
             add_custom_command(
                 OUTPUT "${SHIMMY_ANDROID_CLASSES_DIR}/ShimmyAndroidTests.class"
                 COMMAND ${CMAKE_COMMAND} -E make_directory "${SHIMMY_ANDROID_CLASSES_DIR}"
-                COMMAND "${SHIMMY_JAVAC}" --release 11 -d "${SHIMMY_ANDROID_CLASSES_DIR}" ${SHIMMY_ANDROID_JVM_SOURCES}
+                COMMAND "${SHIMMY_JAVAC}" --release 11 -Xlint:all -Xlint:-serial -Werror
+                    -d "${SHIMMY_ANDROID_CLASSES_DIR}" ${SHIMMY_ANDROID_JVM_SOURCES}
                 DEPENDS ${SHIMMY_ANDROID_JVM_SOURCES}
                 COMMENT "Compiling Shimmy Android pure-JVM helper tests"
                 VERBATIM
@@ -326,10 +328,54 @@ if(BUILD_TESTING)
             add_custom_target(shimmy_android_jvm_tests ALL
                 DEPENDS "${SHIMMY_ANDROID_CLASSES_DIR}/ShimmyAndroidTests.class"
             )
+
+            # The JNI header runs for real: a fixture library built on android_jni.h is loaded by
+            # ShimmyNativeExtractor on this JVM. The JDK that holds javac holds jni.h.
+            get_filename_component(SHIMMY_JDK_BIN "${SHIMMY_JAVAC}" REALPATH)
+            get_filename_component(SHIMMY_JDK_BIN "${SHIMMY_JDK_BIN}" DIRECTORY)
+            find_path(SHIMMY_JNI_INCLUDE_DIR jni.h
+                HINTS "$ENV{JAVA_HOME}/include" "${SHIMMY_JDK_BIN}/../include" NO_DEFAULT_PATH)
+            set(SHIMMY_JVM_ARGS)
+            if(SHIMMY_JNI_INCLUDE_DIR)
+                if(WIN32)
+                    set(SHIMMY_JNI_MD_DIR "${SHIMMY_JNI_INCLUDE_DIR}/win32")
+                elseif(APPLE)
+                    set(SHIMMY_JNI_MD_DIR "${SHIMMY_JNI_INCLUDE_DIR}/darwin")
+                else()
+                    set(SHIMMY_JNI_MD_DIR "${SHIMMY_JNI_INCLUDE_DIR}/linux")
+                endif()
+                add_library(shimmy_jni_fixture SHARED tests/android/shimmy_jni_fixture.c)
+                target_include_directories(shimmy_jni_fixture PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/include" "${SHIMMY_JNI_INCLUDE_DIR}" "${SHIMMY_JNI_MD_DIR}")
+                if(NOT MSVC)
+                    target_compile_options(shimmy_jni_fixture PRIVATE -Wall -Wextra -Werror)
+                else()
+                    target_compile_options(shimmy_jni_fixture PRIVATE /W4 /D_CRT_SECURE_NO_WARNINGS)
+                endif()
+                add_dependencies(shimmy_android_jvm_tests shimmy_jni_fixture)
+                set(SHIMMY_JVM_ARGS "-Djava.library.path=$<TARGET_FILE_DIR:shimmy_jni_fixture>"
+                    -Dshimmy.jni.fixture=1)
+            endif()
             add_test(
                 NAME test_shimmy_android_jvm
-                COMMAND "${SHIMMY_JAVA}" -cp "${SHIMMY_ANDROID_CLASSES_DIR}" ShimmyAndroidTests
+                COMMAND "${SHIMMY_JAVA}" ${SHIMMY_JVM_ARGS} -cp "${SHIMMY_ANDROID_CLASSES_DIR}" ShimmyAndroidTests
             )
+
+            # Full packaging through cmake/ShimmyAndroidApk.cmake when an Android SDK is present.
+            set(SHIMMY_TEST_ANDROID_SDK "$ENV{ANDROID_HOME}")
+            if(SHIMMY_TEST_ANDROID_SDK STREQUAL "")
+                set(SHIMMY_TEST_ANDROID_SDK "$ENV{ANDROID_SDK_ROOT}")
+            endif()
+            file(GLOB SHIMMY_TEST_AAPT2 "${SHIMMY_TEST_ANDROID_SDK}/build-tools/*/aapt2")
+            if(NOT SHIMMY_TEST_ANDROID_SDK STREQUAL ""
+               AND EXISTS "${SHIMMY_TEST_ANDROID_SDK}/platforms/android-35/android.jar" AND SHIMMY_TEST_AAPT2)
+                add_test(
+                    NAME test_shimmy_android_apk
+                    COMMAND ${CMAKE_COMMAND} "-DANDROID_SDK=${SHIMMY_TEST_ANDROID_SDK}"
+                        "-DWORK=${SHIMMY_TEST_SCRATCH}/android-apk"
+                        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/android/shimmy_android_apk_test.cmake"
+                )
+            endif()
         endif()
     endif()
 endif()

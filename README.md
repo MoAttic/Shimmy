@@ -11,6 +11,7 @@ Native installer, uninstaller, and crash reporter library for game ports on Wind
 - **Uninstaller**: `game --uninstall` GUI or `--silent` (`--keep-user-data` / `--remove-everything`).
 - **Crash reporter**: async-signal-safe capture, shown on next start or via pre-spawned helper.
 - **Multi-media**: set `multi_media` and Select Media keeps a list of up to 16 validated discs or ROMs with Add and Clear. `extract_media_set` extracts them in one call.
+- **Android**: a port ships no Java. It writes plain C extractor callbacks with [`shimmy/android_jni.h`](include/shimmy/android_jni.h) and packages with [`cmake/ShimmyAndroidApk.cmake`](cmake/ShimmyAndroidApk.cmake), which writes `shimmy-installer.properties` and `shimmy-game.properties` for the stock installer, uninstaller, launcher, NativeActivity and SDL3 Activities.
 
 ## Port installer
 

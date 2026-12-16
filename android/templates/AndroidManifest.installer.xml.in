@@ -1,22 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MIT -->
-<!-- Parameterized Shimmy Installer APK AndroidManifest template (zero Gradle).
-     Substitute:
+<!-- Shimmy installer APK manifest (zero Gradle). cmake/ShimmyAndroidApk.cmake renders it:
        @SHIMMY_INSTALLER_PACKAGE_ID@  Distinct installer package ID (e.g. io.example.game.installer)
        @SHIMMY_GAME_PACKAGE_ID@       Standalone game package ID (e.g. io.example.game)
        @SHIMMY_TITLE@                 Game display name
        @SHIMMY_VERSION_CODE@          Integer versionCode
        @SHIMMY_VERSION_NAME@          Target version string
-       @SHIMMY_INSTALLER_ACTIVITY@    Fully-qualified ShimmyInstallerActivity subclass
-       @SHIMMY_UNINSTALL_ACTIVITY@    Fully-qualified ShimmyUninstallActivity subclass
-       @SHIMMY_CRASH_PROCESS_BLOCK@   Optional crash handler service/activity XML (or empty)
+       @SHIMMY_MIN_SDK@ @SHIMMY_TARGET_SDK@
+       @SHIMMY_ICON_ATTRIBUTE@        android:icon="@mipmap/ic_launcher" when the port has an icon
+       @SHIMMY_INSTALLER_ACTIVITY@    io.shimmy.installer.ShimmyInstallerActivity by default
+       @SHIMMY_UNINSTALL_ACTIVITY@    io.shimmy.installer.ShimmyUninstallActivity by default
+       @SHIMMY_CRASH_PROCESS_BLOCK@   Optional extra application XML (or empty)
+     Both activities read assets/shimmy-installer.properties.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="@SHIMMY_INSTALLER_PACKAGE_ID@"
     android:versionCode="@SHIMMY_VERSION_CODE@"
     android:versionName="@SHIMMY_VERSION_NAME@">
 
-    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
+    <uses-sdk android:minSdkVersion="@SHIMMY_MIN_SDK@" android:targetSdkVersion="@SHIMMY_TARGET_SDK@" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
@@ -26,7 +28,9 @@
 
     <application
         android:label="@SHIMMY_TITLE@ Setup"
+        @SHIMMY_ICON_ATTRIBUTE@
         android:allowBackup="false"
+        android:extractNativeLibs="false"
         android:theme="@style/Theme.Shimmy.DayNight">
 
         <profileable android:shell="true" />
@@ -34,7 +38,7 @@
         <activity
             android:name="@SHIMMY_INSTALLER_ACTIVITY@"
             android:exported="true"
-            android:configChanges="orientation|screenSize|uiMode">
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -45,7 +49,7 @@
             android:name="@SHIMMY_UNINSTALL_ACTIVITY@"
             android:label="Uninstall @SHIMMY_TITLE@"
             android:exported="false"
-            android:configChanges="orientation|screenSize|uiMode" />
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
 
         <provider
             android:name="io.shimmy.installer.ShimmyApkFileProvider"

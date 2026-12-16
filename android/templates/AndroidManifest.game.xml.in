@@ -1,40 +1,62 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MIT -->
-<!-- Parameterized standalone Game APK AndroidManifest template (separate from installer package ID).
-     Substitute:
+<!-- Shimmy game template APK manifest, separate from the installer package ID.
+     cmake/ShimmyAndroidApk.cmake renders it:
        @SHIMMY_GAME_PACKAGE_ID@       Standalone game package ID (e.g. io.example.game)
        @SHIMMY_TITLE@                 Game display name
        @SHIMMY_VERSION_CODE@          Integer versionCode
        @SHIMMY_VERSION_NAME@          Target version string
-       @SHIMMY_GAME_ACTIVITY@         Fully-qualified game Activity class
+       @SHIMMY_MIN_SDK@ @SHIMMY_TARGET_SDK@
+       @SHIMMY_ICON_ATTRIBUTE@        android:icon="@mipmap/ic_launcher" when the port has an icon
+       @SHIMMY_GAME_FEATURES@         Optional uses-feature lines (or empty)
+       @SHIMMY_GAME_ACTIVITY@         io.shimmy.installer.ShimmyNativeGameActivity or
+                                      io.shimmy.installer.ShimmySdlGameActivity
+       @SHIMMY_GAME_ACTIVITY_META@    The android.app.lib_name meta-data of a NativeActivity (or empty)
+     ShimmyLaunchActivity is the launcher. It reads assets/shimmy-game.properties, shows a pending
+     crash report, unpacks assets when asked, then starts the game Activity.
      hasFragileUserData lets the system uninstaller offer Keep app data, which the Shimmy
-     uninstaller's Keep User Data choice relies on.
+     uninstaller's Keep User Data choice relies on. The game asks for no permission.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="@SHIMMY_GAME_PACKAGE_ID@"
     android:versionCode="@SHIMMY_VERSION_CODE@"
     android:versionName="@SHIMMY_VERSION_NAME@">
 
-    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
+    <uses-sdk android:minSdkVersion="@SHIMMY_MIN_SDK@" android:targetSdkVersion="@SHIMMY_TARGET_SDK@" />
+    @SHIMMY_GAME_FEATURES@
 
     <application
         android:label="@SHIMMY_TITLE@"
-        android:allowBackup="true"
+        @SHIMMY_ICON_ATTRIBUTE@
+        android:allowBackup="false"
         android:hasFragileUserData="true"
         android:extractNativeLibs="false"
+        android:hasCode="true"
         android:isGame="true">
 
         <profileable android:shell="true" />
 
         <activity
-            android:name="@SHIMMY_GAME_ACTIVITY@"
+            android:name="io.shimmy.installer.ShimmyLaunchActivity"
             android:exported="true"
             android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|uiMode">
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|keyboardHidden|keyboard|navigation|touchscreen">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <activity
+            android:name="@SHIMMY_GAME_ACTIVITY@"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:alwaysRetainTaskState="true"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode">
+            @SHIMMY_GAME_ACTIVITY_META@
         </activity>
 
         <!-- Shared crash report, started by ShimmyCrash.showPendingIfAny on the next start. -->

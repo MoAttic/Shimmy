@@ -231,6 +231,42 @@ public final class ShimmyApkZipBuilder {
         return replaced;
     }
 
+    /**
+     * Puts one PNG in place of every launcher icon PNG the template carries: each
+     * {@code res/mipmap-<qualifiers>/ic_launcher*.png} entry, with or without an aapt2 version
+     * qualifier. Entries keep their position and compression, and nothing is added.
+     *
+     * @return the APK entry names replaced, in APK order; empty when the template has none
+     * @throws IllegalArgumentException when png is not a PNG
+     */
+    public List<String> replaceAllLauncherIcons(byte[] png) {
+        if (!isPng(png)) {
+            throw new IllegalArgumentException("Launcher icon is not a PNG. Supply PNG bytes that start with"
+                + " the PNG signature.");
+        }
+        List<String> replaced = new ArrayList<>();
+        for (Map.Entry<String, EntrySpec> e : entries.entrySet()) {
+            if (isLauncherIconEntry(e.getKey())) {
+                replaced.add(e.getKey());
+            }
+        }
+        for (String name : replaced) {
+            EntrySpec old = entries.get(name);
+            entries.put(name, new EntrySpec(name, png.clone(), null, old.stored, old.alignment));
+        }
+        return replaced;
+    }
+
+    /** True for res/mipmap-<qualifiers>/ic_launcher*.png. */
+    public static boolean isLauncherIconEntry(String entryName) {
+        return entryName != null && entryName.matches("res/mipmap(-[A-Za-z0-9]+)*/ic_launcher[a-z0-9_]*\\.png");
+    }
+
+    /** The entry names queued so far, in APK order. */
+    public List<String> entryNames() {
+        return new ArrayList<>(entries.keySet());
+    }
+
     private static final byte[] PNG_SIGNATURE = {
         (byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'
     };

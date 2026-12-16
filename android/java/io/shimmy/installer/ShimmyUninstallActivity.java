@@ -22,16 +22,16 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Material 3 DayNight uninstaller for the installer app. Subclasses supply the same
- * ShimmyAndroidConfig as the installer and declare the subclass in the installer manifest
- * (the template's {@code @SHIMMY_UNINSTALL_ACTIVITY@}).
+ * Material 3 DayNight uninstaller for the installer app. The installer manifest names this class
+ * directly and it reads the same {@code assets/shimmy-installer.properties} as the installer. A
+ * port may still subclass it and override {@link #createShimmyConfig()}.
  *
  * <p>Keep User Data keeps the local signing key so a later install upgrades in place, and asks the
  * player to tick Keep app data in the system dialog. Remove Everything clears every installer side
  * file and asks the player to leave that box clear. The game package itself is removed by the
  * system uninstaller through {@link Intent#ACTION_DELETE}.
  */
-public abstract class ShimmyUninstallActivity extends Activity {
+public class ShimmyUninstallActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
 
@@ -43,7 +43,10 @@ public abstract class ShimmyUninstallActivity extends Activity {
     private Button uninstall;
     private View supportPanel;
 
-    protected abstract ShimmyAndroidConfig createShimmyConfig();
+    /** The port's installer config. The default reads assets/shimmy-installer.properties. */
+    protected ShimmyAndroidConfig createShimmyConfig() {
+        return ShimmyAndroidConfig.fromAssets(this);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -125,7 +128,8 @@ public abstract class ShimmyUninstallActivity extends Activity {
     }
 
     private ShimmyUninstallPlan plan() {
-        return ShimmyUninstallPlan.build(choice, config.getGameId(), config.getGamePackageId(), getFilesDir(),
+        return ShimmyUninstallPlan.build(choice, config.getGameId(), config.getGamePackageId(),
+            config.getGeneratedApkName(), getFilesDir(),
             getCacheDir(), ShimmyApkFileProvider.getOutputDirectory(this));
     }
 

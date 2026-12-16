@@ -48,6 +48,12 @@ public final class ShimmyCrash {
         }
     }
 
+    /** The report brand of a game APK: its config and installed versionName, never headless. */
+    public static Info info(Context context, ShimmyGameConfig config) {
+        return new Info(config.getGameId(), config.getTitle(), ShimmyGameConfig.versionName(context),
+            config.getAccentRgb(), config.getIssueUrl(), false);
+    }
+
     public static File crashDir(Context context) {
         return new File(context.getFilesDir(), CRASH_DIR);
     }

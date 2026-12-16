@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MIT
 import io.shimmy.installer.ShimmyAndroidConfig;
+import io.shimmy.installer.ShimmyApkPack;
 import io.shimmy.installer.ShimmyApkV2Signer;
 import io.shimmy.installer.ShimmyApkZipBuilder;
 import io.shimmy.installer.ShimmyCrashReport;
 import io.shimmy.installer.ShimmyCrashStore;
+import io.shimmy.installer.ShimmyGameConfig;
+import io.shimmy.installer.ShimmyMediaSelection;
+import io.shimmy.installer.ShimmyNativeExtractor;
 import io.shimmy.installer.ShimmyUninstallPlan;
 import io.shimmy.installer.ShimmyLocalSigningKey;
 import io.shimmy.installer.ShimmyMediaExtractor;
@@ -693,6 +697,20 @@ public final class ShimmyAndroidTests {
         testCrashReportFormat();
         testCrashStoreHandoff();
         testUninstallPlan();
+        testConfigFromPropertiesSingleMedia();
+        testConfigFromPropertiesMultiMedia();
+        testConfigFromAssets();
+        testGameConfig();
+        testMediaSelection();
+        testMultiFileExtractor();
+        testArgbPngEncoder();
+        testReplaceAllLauncherIcons();
+        testGameApkBuild();
+        testApkPackTool();
+        if (System.getProperty("shimmy.jni.fixture") != null) {
+            testNativeExtractorFixture();
+            System.out.println("Native extractor fixture ran through android_jni.h.");
+        }
         System.out.println("ShimmyAndroidTests passed (" + passed + " assertions).");
     }
 
@@ -791,7 +809,7 @@ public final class ShimmyAndroidTests {
         Files.write(new File(out, "example-game.apk").toPath(), new byte[] {1});
 
         ShimmyUninstallPlan keep = ShimmyUninstallPlan.build(ShimmyUninstallPlan.Choice.KEEP_USER_DATA,
-            "example-game", "io.example.game", files, cache, out);
+            "example-game", "io.example.game", "example-game.apk", files, cache, out);
         check(keep.getRemove().size() == 4, "keep removes staged media, input, unsigned and built APKs");
         check(keep.getKeep().size() == 1, "keep keeps the signing key");
         check(keep.packageUri().equals("package:io.example.game"), "package uri names the game package");
@@ -799,12 +817,636 @@ public final class ShimmyAndroidTests {
         check(keep.describe().contains("Keep    ") && keep.describe().contains("Remove  "), "keep plan text");
 
         ShimmyUninstallPlan all = ShimmyUninstallPlan.build(ShimmyUninstallPlan.Choice.REMOVE_EVERYTHING,
-            "example-game", "io.example.game", files, cache, out);
+            "example-game", "io.example.game", "example-game.apk", files, cache, out);
         check(all.getRemove().size() == 5 && all.getKeep().isEmpty(), "everything removes the signing key too");
         check(all.systemDialogHint().contains("leave Keep app data clear"), "everything hint");
         check(all.executeFiles() == 0, "everything removes every installer file");
         check(!new File(files, ShimmyUninstallPlan.SIGNING_DIR).exists(), "signing key is gone");
         check(!new File(cache, "shimmy_stage").exists(), "staged media is gone");
         check(new File(cache, "unrelated.bin").isFile(), "unrelated cache files stay");
+    }
+
+    // ---- Declarative config, game config, multi media, game APK and host tool ----
+
+    private static InputStream text(String s) {
+        return new java.io.ByteArrayInputStream(s.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Records every call a single file extractor gets. */
+    private static final class RecordingExtractor implements ShimmyMediaExtractor {
+        final List<String> calls = new ArrayList<>();
+        final Map<String, byte[]> icons = new LinkedHashMap<>();
+
+        @Override
+        public ValidationResult validateMedia(File sourceFile) {
+            return ValidationResult.ok("k", "Label");
+        }
+
+        @Override
+        public void extractMedia(File sourceFile, File stageDir, String expectedEdition, ProgressListener progress) {
+            calls.add(sourceFile.getName() + "@" + expectedEdition);
+            if (progress != null) {
+                progress.onProgress(0, "start " + sourceFile.getName());
+                progress.onProgress(50, "half " + sourceFile.getName());
+                progress.onProgress(100, "done " + sourceFile.getName());
+            }
+        }
+
+        @Override
+        public byte[] extractAdaptiveIconPng(File sourceFile) {
+            return icons.get(sourceFile.getName());
+        }
+    }
+
+    private static final String DUTYFREE_PROPS = String.join("\n",
+        "# single disc port",
+        "gameId=dutyfree2000",
+        "title=DutyFree2000",
+        "installerPackageId=org.dutyfree2000.installer",
+        "gamePackageId=org.dutyfree2000",
+        "accentRgb=#2563EB",
+        "mediaLabel=TimeSplitters disc image",
+        "mediaExtensions=iso,bin, chd",
+        "logoAsset=dutyfree2000-logo.png",
+        "gameIconAsset=dutyfree2000-game-icon.png",
+        "templateApkAsset=game-template.apk",
+        "nativeLibrary=dfinstaller",
+        "issueUrl=https://example.org/dutyfree2000/issues/new",
+        "");
+
+    private static final String MONKEYWARS_PROPS = String.join("\n",
+        "gameId=monkeywars",
+        "title=MonkeyWars",
+        "installerPackageId=org.monkeywars.installer",
+        "gamePackageId=org.monkeywars.game",
+        "accentRgb=0xC76B12",
+        "mediaLabel=N64 ROM",
+        "mediaExtensions=.z64, .n64,.v64;.zip",
+        "multiMedia=true",
+        "logoAsset=monkeywars_title_logo.png",
+        "gameIconAsset=monkeywars_glow_icon.png",
+        "templateApkAsset=game-template.apk",
+        "generatedApkName=MonkeyWars.apk",
+        "signingName=MonkeyWars Local Installer",
+        "nativeLibrary=mwinstaller",
+        "supportUrl=https://example.org/support",
+        "");
+
+    private static void testConfigFromPropertiesSingleMedia() throws IOException {
+        ShimmyAndroidConfig c = ShimmyAndroidConfig.fromProperties(text(DUTYFREE_PROPS), "1.4.0", null);
+        check(c.getGameId().equals("dutyfree2000") && c.getTitle().equals("DutyFree2000"), "props ids");
+        check(c.getInstallerPackageId().equals("org.dutyfree2000.installer"), "props installer package");
+        check(c.getGamePackageId().equals("org.dutyfree2000"), "props game package");
+        check(c.getTargetVersion().equals("1.4.0"), "props target version comes from the caller");
+        check(c.getAccentRgb() == 0x2563EB, "props #RRGGBB accent");
+        check(c.getMediaLabel().equals("TimeSplitters disc image"), "props media label");
+        check(c.getMediaExtensions().equals(Arrays.asList("iso", "bin", "chd")), "props comma extensions");
+        check(!c.isMultiMedia(), "multiMedia defaults to false");
+        check(c.matchesMediaFilename("Disc.CHD") && !c.matchesMediaFilename("disc.cue"), "props media match");
+        check(c.getLogoAsset().equals("dutyfree2000-logo.png"), "props logo");
+        check(c.getGameIconAsset().equals("dutyfree2000-game-icon.png"), "props game icon");
+        check(c.getTemplateApkAsset().equals("game-template.apk"), "props template");
+        check(c.getGeneratedApkName().equals("dutyfree2000.apk"), "generated APK name defaults to gameId.apk");
+        check(c.getSigningName().equals("DutyFree2000"), "signing name defaults to the title");
+        check(c.getNativeLibrary().equals("dfinstaller"), "props native library");
+        check(c.getExtractor() instanceof io.shimmy.installer.ShimmyNativeExtractor
+                  && ((io.shimmy.installer.ShimmyNativeExtractor) c.getExtractor()).getNativeLibraryName()
+                         .equals("dfinstaller"),
+              "a null extractor binds the native library without loading it");
+        check(c.getIssueUrl().equals("https://example.org/dutyfree2000/issues/new"), "props issue url");
+        check(c.getSupportUrl().equals(ShimmyAndroidConfig.DEFAULT_SUPPORT_URL), "support url default");
+
+        RecordingExtractor given = new RecordingExtractor();
+        check(ShimmyAndroidConfig.fromProperties(text(DUTYFREE_PROPS), "1", given).getExtractor() == given,
+              "a given extractor wins over nativeLibrary");
+    }
+
+    private static void testConfigFromPropertiesMultiMedia() throws IOException {
+        ShimmyAndroidConfig c = ShimmyAndroidConfig.fromProperties(text(MONKEYWARS_PROPS), "2.0.0", null);
+        check(c.isMultiMedia(), "multiMedia=true");
+        check(c.getAccentRgb() == 0xC76B12 && c.getAccentArgb() == 0xFFC76B12, "0x accent");
+        check(c.getMediaExtensions().equals(Arrays.asList(".z64", ".n64", ".v64", ".zip")),
+              "extensions split on commas and semicolons");
+        check(c.getGeneratedApkName().equals("MonkeyWars.apk"), "generated APK name");
+        check(c.getSigningName().equals("MonkeyWars Local Installer"), "signing name");
+        check(c.getSupportUrl().equals("https://example.org/support"), "support url");
+        check(c.getIssueUrl() == null, "no issue url is null");
+        check(c.getFileProviderAuthority().equals("org.monkeywars.installer.shimmy.apkprovider"), "authority");
+
+        check(refusesIo(() -> ShimmyAndroidConfig.fromProperties(
+                  text(MONKEYWARS_PROPS.replace("accentRgb=0xC76B12", "accentRgb=orange")), "1", null), "accentRgb"),
+              "a malformed accent names accentRgb");
+        check(refusesIo(() -> ShimmyAndroidConfig.fromProperties(
+                  text(MONKEYWARS_PROPS.replace("multiMedia=true", "multiMedia=maybe")), "1", null), "multiMedia"),
+              "a malformed boolean names multiMedia");
+        check(refusesIo(() -> ShimmyAndroidConfig.fromProperties(
+                  text(MONKEYWARS_PROPS.replace("gameId=monkeywars", "")), "1", null), "gameId"),
+              "a missing gameId is named");
+        check(refusesIo(() -> ShimmyAndroidConfig.fromProperties(
+                  text(MONKEYWARS_PROPS.replace("nativeLibrary=mwinstaller", "")), "1", null), "extractor"),
+              "no extractor and no nativeLibrary is refused");
+        check(refusesIo(() -> ShimmyAndroidConfig.fromProperties(
+                  text(MONKEYWARS_PROPS.replace("MonkeyWars.apk", "../x.apk")), "1", null), "generatedApkName"),
+              "a generated APK name with a path is refused");
+        check(refusesIo(() -> ShimmyAndroidConfig.fromProperties(text(MONKEYWARS_PROPS), " ", null), "targetVersion"),
+              "a blank target version is refused");
+    }
+
+    private interface IoAction {
+        void run() throws IOException;
+    }
+
+    private static boolean refusesIo(IoAction action, String messagePart) {
+        try {
+            action.run();
+        } catch (IllegalArgumentException expected) {
+            return expected.getMessage() != null && expected.getMessage().contains(messagePart);
+        } catch (IOException unexpected) {
+            return false;
+        }
+        return false;
+    }
+
+    /** A Context whose assets are a map and whose package has one versionName. */
+    private static android.content.Context fakeContext(final Map<String, String> assets, final String pkg,
+                                                       final String versionName) {
+        final android.content.res.AssetManager am = new android.content.res.AssetManager() {
+            @Override
+            public InputStream open(String fileName) throws IOException {
+                String body = assets.get(fileName);
+                if (body == null) {
+                    throw new java.io.FileNotFoundException(fileName);
+                }
+                return text(body);
+            }
+        };
+        final android.content.pm.PackageManager pm = new android.content.pm.PackageManager() {
+            @Override
+            public android.content.pm.PackageInfo getPackageInfo(String packageName, int flags)
+                throws NameNotFoundException {
+                if (!packageName.equals(pkg) || versionName == null) {
+                    throw new NameNotFoundException(packageName);
+                }
+                android.content.pm.PackageInfo info = new android.content.pm.PackageInfo();
+                info.versionName = versionName;
+                return info;
+            }
+        };
+        return new android.content.Context() {
+            @Override
+            public android.content.res.AssetManager getAssets() {
+                return am;
+            }
+
+            @Override
+            public String getPackageName() {
+                return pkg;
+            }
+
+            @Override
+            public android.content.pm.PackageManager getPackageManager() {
+                return pm;
+            }
+        };
+    }
+
+    private static void testConfigFromAssets() {
+        Map<String, String> assets = new LinkedHashMap<>();
+        assets.put(ShimmyAndroidConfig.PROPERTIES_ASSET,
+            MONKEYWARS_PROPS.replace("installerPackageId=org.monkeywars.installer\n", ""));
+        ShimmyAndroidConfig c = ShimmyAndroidConfig.fromAssets(fakeContext(assets, "org.monkeywars.setup", "3.1.0"));
+        check(c.getInstallerPackageId().equals("org.monkeywars.setup"),
+              "fromAssets defaults installerPackageId to the running package");
+        check(c.getTargetVersion().equals("3.1.0"), "fromAssets targets the installer's versionName");
+        check(c.isMultiMedia() && c.getGameId().equals("monkeywars"), "fromAssets reads the asset");
+
+        ShimmyAndroidConfig noVersion = ShimmyAndroidConfig.fromAssets(fakeContext(assets, "org.x", null));
+        check(noVersion.getTargetVersion().equals("0"), "a package with no versionName targets 0");
+
+        boolean missing = false;
+        try {
+            ShimmyAndroidConfig.fromAssets(fakeContext(new LinkedHashMap<>(), "org.x", "1"));
+        } catch (IllegalStateException expected) {
+            missing = expected.getMessage().contains("Reinstall");
+        }
+        check(missing, "a missing installer properties asset asks to reinstall");
+    }
+
+    private static void testGameConfig() throws IOException {
+        ShimmyGameConfig g = ShimmyGameConfig.fromProperties(text(String.join("\n",
+            "gameId=dutyfree2000", "title=DutyFree2000", "accentRgb=0x2563EB",
+            "issueUrl=https://example.org/issues/new", "captureStderrLog=true",
+            "unpackAssetDir=edition/", "unpackMarkerFile=disc.bin", "")));
+        check(g.getGameId().equals("dutyfree2000") && g.getTitle().equals("DutyFree2000"), "game ids");
+        check(g.getAccentRgb() == 0x2563EB, "game accent");
+        check(g.getIssueUrl().equals("https://example.org/issues/new"), "game issue url");
+        check(g.isCaptureStderrLog(), "captureStderrLog=true");
+        check(g.getUnpackAssetDir().equals("edition"), "unpack dir loses its trailing slash");
+        check(g.getUnpackMarkerFile().equals("disc.bin"), "unpack marker");
+        check(g.getTargetActivityClass().equals(ShimmyGameConfig.DEFAULT_TARGET_ACTIVITY)
+                  && g.getTargetActivityClass().equals("io.shimmy.installer.ShimmyNativeGameActivity"),
+              "the target defaults to the native game Activity");
+
+        ShimmyGameConfig sdl = ShimmyGameConfig.fromProperties(text(String.join("\n",
+            "gameId=monkeywars", "title=MonkeyWars", "accentRgb=C76B12",
+            "targetActivityClass=io.shimmy.installer.ShimmySdlGameActivity", "")));
+        check(!sdl.isCaptureStderrLog(), "captureStderrLog defaults to false");
+        check(sdl.getUnpackAssetDir() == null && sdl.getUnpackMarkerFile() == null, "no unpack by default");
+        check(sdl.getIssueUrl() == null, "no issue url is null");
+        check(sdl.getAccentRgb() == 0xC76B12, "bare hex accent");
+        check(sdl.getTargetActivityClass().equals("io.shimmy.installer.ShimmySdlGameActivity"), "SDL target");
+
+        String base = "gameId=a\ntitle=A\n";
+        check(refusesIo(() -> ShimmyGameConfig.fromProperties(text(base + "unpackAssetDir=../up\n")), "unpackAssetDir"),
+              "an unpack dir leaving assets is refused");
+        check(refusesIo(() -> ShimmyGameConfig.fromProperties(text(base + "unpackMarkerFile=x\n")), "unpackAssetDir"),
+              "a marker needs an unpack dir");
+        check(refusesIo(() -> ShimmyGameConfig.fromProperties(
+                  text(base + "unpackAssetDir=e\nunpackMarkerFile=a/b\n")), "unpackMarkerFile"),
+              "a marker is a plain file name");
+        check(refusesIo(() -> ShimmyGameConfig.fromProperties(text(base + "targetActivityClass=Game\n")),
+                  "targetActivityClass"),
+              "a target must be fully qualified");
+        check(refusesIo(() -> ShimmyGameConfig.fromProperties(text("title=A\n")), "gameId"), "game needs gameId");
+        check(refusesIo(() -> ShimmyGameConfig.fromProperties(text(base + "captureStderrLog=sure\n")),
+                  "captureStderrLog"),
+              "a malformed capture flag is named");
+
+        Map<String, String> assets = new LinkedHashMap<>();
+        assets.put(ShimmyGameConfig.PROPERTIES_ASSET, base);
+        android.content.Context ctx = fakeContext(assets, "io.a", "5.0");
+        check(ShimmyGameConfig.fromAssets(ctx).getGameId().equals("a"), "game fromAssets");
+        check(ShimmyGameConfig.versionName(ctx).equals("5.0"), "game versionName");
+        boolean missing = false;
+        try {
+            ShimmyGameConfig.fromAssets(fakeContext(new LinkedHashMap<>(), "io.a", "1"));
+        } catch (IllegalStateException expected) {
+            missing = expected.getMessage().contains("Rebuild");
+        }
+        check(missing, "a missing game properties asset asks for a rebuild");
+    }
+
+    private static void testMediaSelection() {
+        File a = new File("a.z64");
+        File b = new File("b.z64");
+        ShimmyMediaSelection single = new ShimmyMediaSelection(false);
+        check(!single.isValid() && single.aggregate().errorMessage.equals("No media selected."), "empty selection");
+        single.add("a.z64", a, ShimmyMediaExtractor.ValidationResult.ok("us", "US 1.0"));
+        single.add("b.z64", b, ShimmyMediaExtractor.ValidationResult.ok("eu", "EU 1.0"));
+        check(single.items().size() == 1 && single.files().get(0) == b, "single media replaces the pick");
+        check(single.aggregate().editionKey.equals("eu"), "single aggregate is the one verdict");
+
+        ShimmyMediaSelection multi = new ShimmyMediaSelection(true);
+        multi.add("a.z64", a, ShimmyMediaExtractor.ValidationResult.ok("us", "US 1.0"));
+        multi.add("b.z64", b, ShimmyMediaExtractor.ValidationResult.ok("eu", ""));
+        check(multi.items().size() == 2 && multi.isValid(), "multi media appends picks");
+        ShimmyMediaExtractor.ValidationResult agg = multi.aggregate();
+        check(agg.valid && agg.editionKey.equals("us,eu"), "multi aggregate joins keys with commas");
+        check(agg.editionLabel.equals("US 1.0, b.z64"), "multi aggregate joins labels, name for a blank label");
+        check(multi.describe().equals("a.z64 - US 1.0\nb.z64 - verified"), "multi list lines");
+        check(multi.displayName().equals("a.z64, b.z64"), "multi display name");
+
+        multi.add("a.z64", a, ShimmyMediaExtractor.ValidationResult.error("Bad dump."));
+        check(multi.items().size() == 2 && !multi.isValid(), "a re-pick of the same name replaces it");
+        check(multi.aggregate().errorMessage.equals("a.z64: Bad dump."), "the refused pick names itself");
+        check(multi.describe().startsWith("a.z64 - Bad dump."), "the list shows why a pick was refused");
+        multi.clear();
+        check(multi.isEmpty() && !multi.isValid(), "Clear empties the list");
+    }
+
+    private static void testMultiFileExtractor() throws IOException {
+        RecordingExtractor ex = new RecordingExtractor();
+        List<File> files = Arrays.asList(new File("one.z64"), new File("two.z64"), new File("three.z64"));
+        final List<Integer> pcts = new ArrayList<>();
+        final List<String> stages = new ArrayList<>();
+        ex.extractMediaSet(files, new File("stage"), "a,b,c", (pct, stage) -> {
+            pcts.add(pct);
+            stages.add(stage);
+        });
+        check(ex.calls.equals(Arrays.asList("one.z64@a", "two.z64@b", "three.z64@c")),
+              "the default set extraction runs each file with its own edition key");
+        check(pcts.get(0) == 0 && pcts.get(pcts.size() - 1) == 100, "set progress spans 0 to 100");
+        boolean rising = true;
+        for (int i = 1; i < pcts.size(); i++) {
+            rising &= pcts.get(i) >= pcts.get(i - 1);
+        }
+        check(rising, "set progress never goes back");
+        check(pcts.contains(50) && stages.contains("half two.z64"), "the middle file owns the middle third");
+
+        ex.calls.clear();
+        ex.extractMediaSet(Arrays.asList(new File("x.iso"), new File("y.iso")), new File("stage"), "us", null);
+        check(ex.calls.equals(Arrays.asList("x.iso@us", "y.iso@us")),
+              "a single key that does not split per file goes to every file");
+
+        boolean empty = false;
+        try {
+            ex.extractMediaSet(Collections.<File>emptyList(), new File("stage"), "", null);
+        } catch (IOException expected) {
+            empty = expected.getMessage().contains("at least one");
+        }
+        check(empty, "an empty set is refused");
+
+        check(ex.extractIconPng(files, new File("stage")) == null, "no file icon gives no set icon");
+        byte[] png = fakePng(7, 32);
+        ex.icons.put("two.z64", png);
+        check(ex.extractIconPng(files, new File("stage")) == png, "the set icon is the first file icon found");
+    }
+
+    private static void testArgbPngEncoder() throws IOException {
+        int[] px = {0xFFC76B12, 0xFF000000, 0x80FFFFFF, 0x00000000, 0xFF00FF00, 0x7F102030};
+        byte[] png = ShimmyNativeExtractor.encodeArgbPng(px, 3, 2);
+        java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(png));
+        check(img != null && img.getWidth() == 3 && img.getHeight() == 2, "encoded PNG decodes at 3x2");
+        boolean same = true;
+        for (int y = 0; y < 2; y++) {
+            for (int x = 0; x < 3; x++) {
+                same &= img.getRGB(x, y) == px[y * 3 + x];
+            }
+        }
+        check(same, "encoded PNG keeps every ARGB pixel");
+        check(refuses(() -> ShimmyNativeExtractor.encodeArgbPng(new int[3], 2, 2), "2x2"),
+              "too few pixels are refused");
+    }
+
+    private static ShimmyApkZipBuilder gameTemplate() {
+        return new ShimmyApkZipBuilder()
+            .addDeflatedEntry("AndroidManifest.xml", "MANIFEST".getBytes(StandardCharsets.UTF_8))
+            .addDeflatedEntry("classes.dex", "DEX".getBytes(StandardCharsets.UTF_8))
+            .addStoredEntry("resources.arsc", "ARSC".getBytes(StandardCharsets.UTF_8), ShimmyApkZipBuilder.ALIGN_4)
+            .addStoredEntry("lib/arm64-v8a/libgame.so", new byte[3000], ShimmyApkZipBuilder.ALIGN_16K)
+            .addStoredEntry("assets/shimmy-game.properties", "gameId=g\ntitle=G\n".getBytes(StandardCharsets.UTF_8),
+                            ShimmyApkZipBuilder.ALIGN_16K)
+            .addStoredEntry("res/mipmap-mdpi-v4/ic_launcher.png", fakePng(1, 40), ShimmyApkZipBuilder.ALIGN_4)
+            .addStoredEntry("res/mipmap-xxxhdpi/ic_launcher_round.png", fakePng(2, 50), ShimmyApkZipBuilder.ALIGN_4)
+            .addStoredEntry("res/drawable/icon.png", fakePng(3, 60), ShimmyApkZipBuilder.ALIGN_4)
+            .addDeflatedEntry("res/mipmap-anydpi-v26/ic_launcher.xml", "XML".getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void testReplaceAllLauncherIcons() throws Exception {
+        check(ShimmyApkZipBuilder.isLauncherIconEntry("res/mipmap-xxhdpi-v4/ic_launcher.png"), "v4 mipmap icon");
+        check(ShimmyApkZipBuilder.isLauncherIconEntry("res/mipmap/ic_launcher_round.png"), "bare mipmap round icon");
+        check(!ShimmyApkZipBuilder.isLauncherIconEntry("res/drawable/icon.png"), "a drawable is not a launcher icon");
+        check(!ShimmyApkZipBuilder.isLauncherIconEntry("res/mipmap-anydpi-v26/ic_launcher.xml"), "xml is kept");
+        check(!ShimmyApkZipBuilder.isLauncherIconEntry("assets/res/mipmap-hdpi/ic_launcher.png"), "assets are kept");
+
+        File dir = Files.createTempDirectory("shimmy_allicons_").toFile();
+        try {
+            File tpl = new File(dir, "template.apk");
+            gameTemplate().writeTo(tpl);
+            ShimmyApkZipBuilder b = new ShimmyApkZipBuilder();
+            try (InputStream in = new FileInputStream(tpl)) {
+                b.importTemplateApk(in);
+            }
+            byte[] icon = ShimmyNativeExtractor.encodeArgbPng(new int[] {0xFFC76B12}, 1, 1);
+            List<String> replaced = b.replaceAllLauncherIcons(icon);
+            check(replaced.equals(Arrays.asList("res/mipmap-mdpi-v4/ic_launcher.png",
+                      "res/mipmap-xxxhdpi/ic_launcher_round.png")),
+                  "every mipmap ic_launcher PNG is replaced and nothing else: " + replaced);
+            File out = new File(dir, "out.apk");
+            b.writeTo(out);
+            try (ZipFile zf = new ZipFile(out)) {
+                check(Arrays.equals(readEntry(zf, "res/mipmap-mdpi-v4/ic_launcher.png"), icon), "mdpi icon replaced");
+                check(Arrays.equals(readEntry(zf, "res/mipmap-xxxhdpi/ic_launcher_round.png"), icon), "round replaced");
+                check(Arrays.equals(readEntry(zf, "res/drawable/icon.png"), fakePng(3, 60)), "drawable kept");
+            }
+            check(localEntryNames(out).size() == new HashSet<>(localEntryNames(out)).size(),
+                  "icon replacement adds no duplicate entry");
+            check(refuses(() -> b.replaceAllLauncherIcons(new byte[] {1, 2, 3}), "not a PNG"),
+                  "a non PNG icon is refused");
+        } finally {
+            deleteRecursive(dir);
+        }
+    }
+
+    private static void testGameApkBuild() throws Exception {
+        File dir = Files.createTempDirectory("shimmy_gameapk_").toFile();
+        try {
+            File tpl = new File(dir, "template.apk");
+            gameTemplate().writeTo(tpl);
+            File stage = new File(dir, "stage");
+            new File(stage, "edition").mkdirs();
+            byte[] disc = new byte[2100001];
+            new java.util.Random(42).nextBytes(disc);
+            Files.write(new File(stage, "edition/disc.bin").toPath(), disc);
+            Files.write(new File(stage, "edition/version.json").toPath(), "{}".getBytes(StandardCharsets.UTF_8));
+            CRC32 crc = new CRC32();
+            crc.update(disc);
+            byte[] icon = ShimmyNativeExtractor.encodeArgbPng(new int[] {0xFF112233, 0xFF445566, 0, -1}, 2, 2);
+            ShimmyLocalSigningKey key = ShimmyLocalSigningKey.generate("Test");
+            File unsigned = new File(dir, "unsigned.apk");
+            File signed = new File(dir, "out/Game.apk");
+            signed.getParentFile().mkdirs();
+            List<String> replaced;
+            try (InputStream in = new FileInputStream(tpl)) {
+                replaced = io.shimmy.installer.ShimmyGameApk.build(in, stage, icon, null, key, unsigned, signed);
+            }
+            check(replaced.size() == 2, "the extracted icon replaces both template launcher icons");
+            check(signed.isFile() && !unsigned.exists() && !new File(dir, "out/Game.apk.tmp").exists(),
+                  "the game APK is published and the scratch files are gone");
+            check(ShimmyApkV2Signer.verifyV2(signed), "the game APK carries a verifying v2 signature");
+            check(ShimmyApkZipBuilder.verifyEntryAlignment(signed, "lib/arm64-v8a/libgame.so", 16384),
+                  "the game library stays 16 KiB aligned");
+            check(ShimmyApkZipBuilder.verifyEntryAlignment(signed, "assets/edition/disc.bin", 16384),
+                  "extracted media is stored 16 KiB aligned");
+            try (ZipFile zf = new ZipFile(signed)) {
+                check(zf.getEntry("assets/edition/disc.bin").getCrc() == crc.getValue(), "disc bytes survive");
+                check(Arrays.equals(readEntry(zf, io.shimmy.installer.ShimmyGameApk.ICON_ASSET), icon),
+                      "the icon is stored as assets/shimmy_game_icon.png");
+                check(Arrays.equals(readEntry(zf, "res/mipmap-mdpi-v4/ic_launcher.png"), icon), "launcher icon");
+                check(zf.getEntry("assets/shimmy-game.properties") != null, "template assets stay");
+                check(zf.getEntry("res/drawable/icon.png").getSize() == 60, "non launcher drawables stay");
+            }
+
+            Map<String, byte[]> extra = new LinkedHashMap<>();
+            extra.put("drawable/icon.png", icon);
+            try (InputStream in = new FileInputStream(tpl)) {
+                replaced = io.shimmy.installer.ShimmyGameApk.build(in, stage, null, extra, key, unsigned, signed);
+            }
+            check(replaced.equals(Collections.singletonList("res/drawable/icon.png")),
+                  "with no extracted icon only the port's own keys apply");
+            try (ZipFile zf = new ZipFile(signed)) {
+                check(zf.getEntry(io.shimmy.installer.ShimmyGameApk.ICON_ASSET) == null, "no icon, no icon asset");
+                check(Arrays.equals(readEntry(zf, "res/mipmap-mdpi-v4/ic_launcher.png"), fakePng(1, 40)),
+                      "no icon keeps the template launcher icon");
+            }
+        } finally {
+            deleteRecursive(dir);
+        }
+    }
+
+    private static void testApkPackTool() throws Exception {
+        File dir = Files.createTempDirectory("shimmy_pack_").toFile();
+        try {
+            File base = new File(dir, "base.apk");
+            new ShimmyApkZipBuilder()
+                .addDeflatedEntry("AndroidManifest.xml", "MANIFEST".getBytes(StandardCharsets.UTF_8))
+                .addStoredEntry("resources.arsc", "ARSC".getBytes(StandardCharsets.UTF_8), ShimmyApkZipBuilder.ALIGN_4)
+                .writeTo(base);
+            File dex = new File(dir, "classes.dex");
+            Files.write(dex.toPath(), "DEX".getBytes(StandardCharsets.UTF_8));
+            File so = new File(dir, "libgame.so");
+            Files.write(so.toPath(), new byte[5000]);
+            File props = new File(dir, "g.properties");
+            Files.write(props.toPath(), "gameId=g\n".getBytes(StandardCharsets.UTF_8));
+            File edition = new File(dir, "edition");
+            edition.mkdirs();
+            Files.write(new File(edition, "disc.bin").toPath(), new byte[777]);
+            File unsigned = new File(dir, "unsigned.apk");
+
+            ShimmyApkPack.run(new String[] {"assemble", "--base", base.getPath(), "--out", unsigned.getPath(),
+                "--dex", dex.getPath(), "--lib", "arm64-v8a=" + so.getPath(),
+                "--asset", "shimmy-game.properties=" + props.getPath(), "--asset-dir", "edition=" + edition.getPath()});
+            String[] want = {"--entry", "classes.dex", "--entry", "lib/arm64-v8a/libgame.so",
+                "--entry", "assets/shimmy-game.properties", "--entry", "assets/edition/disc.bin"};
+            List<String> v = ShimmyApkPack.run(concat(new String[] {"verify", "--apk", unsigned.getPath()}, want));
+            check(v.get(0).startsWith("verified ") && v.get(0).contains("6 entries"), "assembled APK verifies: " + v);
+            check(packFails(new String[] {"verify", "--apk", unsigned.getPath(), "--signed"}, "v2"),
+                  "an unsigned APK fails --signed");
+            check(packFails(new String[] {"verify", "--apk", unsigned.getPath(), "--entry", "lib/x86/libgame.so"},
+                      "missing lib/x86/libgame.so"),
+                  "a missing entry is named");
+
+            File signed = new File(dir, "signed.apk");
+            ShimmyApkPack.run(new String[] {"sign", "--in", unsigned.getPath(), "--out", signed.getPath(),
+                "--generate-key", "Pack Test"});
+            check(ShimmyApkV2Signer.verifyV2(signed), "generated key signing verifies");
+            ShimmyApkPack.run(concat(new String[] {"verify", "--apk", signed.getPath(), "--signed"}, want));
+
+            ShimmyLocalSigningKey key = ShimmyLocalSigningKey.generate("Release");
+            java.security.KeyStore ks = java.security.KeyStore.getInstance("PKCS12");
+            ks.load(null, null);
+            char[] pass = "store-pass".toCharArray();
+            ks.setKeyEntry("release", key.getPrivateKey(), pass, new java.security.cert.Certificate[] {
+                key.getCertificate()});
+            File store = new File(dir, "release.p12");
+            try (FileOutputStream out = new FileOutputStream(store)) {
+                ks.store(out, pass);
+            }
+            File passFile = new File(dir, "pass.txt");
+            Files.write(passFile.toPath(), "store-pass\n".getBytes(StandardCharsets.UTF_8));
+            File released = new File(dir, "release.apk");
+            List<String> s = ShimmyApkPack.run(new String[] {"sign", "--in", unsigned.getPath(), "--out",
+                released.getPath(), "--keystore", store.getPath(), "--storepass-file", passFile.getPath()});
+            check(s.get(0).contains("CN=Release"), "keystore signing uses the keystore key: " + s);
+            check(ShimmyApkV2Signer.verifyV2(released), "keystore signed APK verifies");
+
+            Files.write(passFile.toPath(), "wrong".getBytes(StandardCharsets.UTF_8));
+            check(packFails(new String[] {"sign", "--in", unsigned.getPath(), "--out", released.getPath(),
+                      "--keystore", store.getPath(), "--storepass-file", passFile.getPath()}, ""),
+                  "a wrong keystore password fails");
+            check(packUsage(new String[] {"sign", "--in", unsigned.getPath(), "--out", released.getPath()}),
+                  "sign without a key is a usage error");
+            check(packUsage(new String[] {"assemble", "--base", base.getPath(), "--out", unsigned.getPath(),
+                      "--lib", "arm64-v8a"}),
+                  "a lib without abi=path is a usage error");
+            check(packUsage(new String[] {"assemble", "--base", base.getPath(), "--out", unsigned.getPath(),
+                      "--asset", "../x=" + props.getPath()}),
+                  "an asset leaving assets/ is a usage error");
+            check(packUsage(new String[] {"frobnicate"}), "an unknown command is a usage error");
+        } finally {
+            deleteRecursive(dir);
+        }
+    }
+
+    private static String[] concat(String[] a, String[] b) {
+        String[] out = Arrays.copyOf(a, a.length + b.length);
+        System.arraycopy(b, 0, out, a.length, b.length);
+        return out;
+    }
+
+    private static boolean packFails(String[] args, String messagePart) {
+        try {
+            ShimmyApkPack.run(args);
+        } catch (IOException | java.security.GeneralSecurityException e) {
+            return e.getMessage() != null && e.getMessage().contains(messagePart);
+        } catch (ShimmyApkPack.UsageException e) {
+            return false;
+        }
+        return false;
+    }
+
+    private static boolean packUsage(String[] args) {
+        try {
+            ShimmyApkPack.run(args);
+        } catch (ShimmyApkPack.UsageException e) {
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+        return false;
+    }
+
+    /** Runs the C fixture built on android_jni.h through ShimmyNativeExtractor. */
+    private static void testNativeExtractorFixture() throws IOException {
+        File dir = Files.createTempDirectory("shimmy_jni_").toFile();
+        try {
+            ShimmyNativeExtractor ex = new ShimmyNativeExtractor("shimmy_jni_fixture");
+            File good1 = new File(dir, "one.z64");
+            File good2 = new File(dir, "two.z64");
+            File bad = new File(dir, "notes.txt");
+            File broken = new File(dir, "broken.z64");
+            Files.write(good1.toPath(), "GOOD:us:US 1.0\n".getBytes(StandardCharsets.UTF_8));
+            Files.write(good2.toPath(), "GOOD:eu:EU 1.1".getBytes(StandardCharsets.UTF_8));
+            Files.write(bad.toPath(), "hello".getBytes(StandardCharsets.UTF_8));
+            Files.write(broken.toPath(), "GOOD:jp:JP FAIL".getBytes(StandardCharsets.UTF_8));
+
+            ShimmyMediaExtractor.ValidationResult ok = ex.validateMedia(good1);
+            check(ok.valid && ok.editionKey.equals("us") && ok.editionLabel.equals("US 1.0"),
+                  "native validate fills the edition");
+            ShimmyMediaExtractor.ValidationResult no = ex.validateMedia(bad);
+            check(!no.valid && no.errorMessage.equals("Not a fixture dump: notes.txt"),
+                  "native validate passes the C error through: " + no.errorMessage);
+            check(!ex.validateMedia(new File(dir, "absent.z64")).valid, "a missing file is refused before C");
+
+            File stage = new File(dir, "stage");
+            stage.mkdirs();
+            final List<Integer> pcts = new ArrayList<>();
+            final List<String> stages = new ArrayList<>();
+            ex.extractMediaSet(Arrays.asList(good1, good2), stage, "us,eu", (pct, s) -> {
+                pcts.add(pct);
+                stages.add(s);
+            });
+            check(new File(stage, "packs/0.bin").isFile() && new File(stage, "packs/1.bin").isFile(),
+                  "native extraction writes every file of the set");
+            String roms = new String(Files.readAllBytes(new File(stage, "packs/ROMS").toPath()), StandardCharsets.UTF_8);
+            check(roms.equals("edition=us,eu\none.z64\ntwo.z64\n"), "native extraction sees paths and edition: " + roms);
+            check(pcts.equals(Arrays.asList(0, 50, 100)) && stages.get(2).equals("Dumps copied"),
+                  "C progress reaches the Java listener: " + pcts);
+
+            boolean failed = false;
+            try {
+                ex.extractMediaSet(Arrays.asList(good1, broken), stage, "", null);
+            } catch (IOException expected) {
+                failed = expected.getMessage().equals("Dump broken.z64 is damaged.");
+            }
+            check(failed, "a C extraction error becomes the IOException message");
+
+            boolean stopped = false;
+            try {
+                ex.extractMediaSet(Collections.singletonList(good1), stage, "", (pct, s) -> {
+                    throw new IllegalStateException("listener gone");
+                });
+            } catch (IllegalStateException expected) {
+                stopped = expected.getMessage().equals("listener gone");
+            }
+            check(stopped, "a throwing listener stops C extraction and the exception reaches Java");
+
+            ex.extractMedia(good2, stage, "eu", null);
+            check(new String(Files.readAllBytes(new File(stage, "packs/ROMS").toPath()), StandardCharsets.UTF_8)
+                      .equals("edition=eu\ntwo.z64\n"),
+                  "single file extraction runs through the set entry point");
+
+            byte[] png = ex.extractIconPng(Collections.singletonList(good1), stage);
+            check(png != null && png.length == 11 && png[0] == (byte) 0x89 && png[8] == 'F',
+                  "C PNG bytes come back as is");
+            check(Arrays.equals(ex.extractAdaptiveIconPng(good1), png), "single file icon matches");
+            byte[] encoded = ex.extractIconPng(Arrays.asList(good1, good2), stage);
+            java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(encoded));
+            check(img.getWidth() == 2 && img.getHeight() == 2 && img.getRGB(0, 0) == 0xFFC76B12
+                      && img.getRGB(0, 1) == 0x80FFFFFF,
+                  "C ARGB pixels are encoded to PNG in Java");
+        } finally {
+            deleteRecursive(dir);
+        }
     }
 }

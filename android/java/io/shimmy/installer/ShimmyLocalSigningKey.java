@@ -95,6 +95,19 @@ public final class ShimmyLocalSigningKey {
         return created;
     }
 
+    /** Wraps an existing RSA key and its certificate, such as a release key from a keystore. */
+    public static ShimmyLocalSigningKey of(PrivateKey privateKey, X509Certificate certificate)
+        throws GeneralSecurityException {
+        if (privateKey == null || certificate == null) {
+            throw new IllegalArgumentException("privateKey and certificate are required");
+        }
+        if (!"RSA".equalsIgnoreCase(privateKey.getAlgorithm())) {
+            throw new GeneralSecurityException("APK signing here takes an RSA key, not " + privateKey.getAlgorithm());
+        }
+        return new ShimmyLocalSigningKey(privateKey, certificate.getPublicKey(), certificate,
+            certificate.getEncoded());
+    }
+
     public static ShimmyLocalSigningKey generate(String commonName) throws GeneralSecurityException {
         String cn = (commonName == null || commonName.trim().isEmpty())
             ? FALLBACK_COMMON_NAME

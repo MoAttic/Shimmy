@@ -43,9 +43,12 @@ public final class ShimmyUninstallPlan {
     /**
      * Builds the plan from the installer's files and cache folders. Paths that do not exist are
      * left out.
+     *
+     * @param generatedApkName the game APK file name, see {@link ShimmyAndroidConfig#getGeneratedApkName()}
      */
-    public static ShimmyUninstallPlan build(Choice choice, String gameId, String gamePackageId, File filesDir,
-                                            File cacheDir, File apkOutDir) {
+    public static ShimmyUninstallPlan build(Choice choice, String gameId, String gamePackageId,
+                                            String generatedApkName, File filesDir, File cacheDir,
+                                            File apkOutDir) {
         List<File> remove = new ArrayList<>();
         List<File> keep = new ArrayList<>();
         addIfExists(remove, new File(cacheDir, STAGE_DIR));
@@ -59,7 +62,8 @@ public final class ShimmyUninstallPlan {
             }
         }
         if (apkOutDir != null) {
-            addIfExists(remove, new File(apkOutDir, gameId + ".apk"));
+            addIfExists(remove, new File(apkOutDir, generatedApkName));
+            addIfExists(remove, new File(apkOutDir, generatedApkName + ".tmp"));
         }
         File signing = new File(filesDir, SIGNING_DIR);
         if (choice == Choice.REMOVE_EVERYTHING) {
