@@ -11,6 +11,7 @@ Plug in a game name, icons, accent color, and media extractor. Get one consisten
 - **Pure Android SDK Material 3 DayNight installer** (zero Gradle, zero AndroidX) with 16 KiB aligned APK packaging and local v2 signing.
 - **Zero local compile:** extracts assets directly from user-supplied ROMs or disc images (`ISO`, `BIN`, `CHD`, `Z64`, etc.), including multi-edition media.
 - **Clean binary separation:** installs the standalone game binary separate from the installer, with argument-free Desktop and Menu shortcuts and zero UAC elevation.
+- **Spec quoted shortcut targets:** `shimmy_desktop_validate_clean_exec` takes a raw install path (spaces, `&`, apostrophes, UTF-8) or one Desktop Entry quoted `Exec` argument, and refuses extra arguments, flags, field codes, unescaped quotes and control characters. `shimmy_desktop_format_exec` writes the matching `Exec` value and `shimmy_desktop_exec_to_path` decodes one back to the raw path.
 - **Safe in-place upgrades and uninstalls:** color-coded installed vs target version comparison while leaving saves, memory cards, mods, and settings untouched.
 
 ## Quick integration

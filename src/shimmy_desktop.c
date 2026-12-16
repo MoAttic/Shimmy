@@ -734,33 +734,314 @@ bool shimmy_desktop_uninstall(const char *install_dir,
                                remove_user_data, &kept, err, err_cap);
 }
 
-bool shimmy_desktop_validate_clean_exec(const char *binary_path, char *err, size_t err_cap)
+/* --- Desktop Entry Exec quoting (freedesktop Desktop Entry Specification, "The Exec key") ---
+ *
+ * A shortcut target reaches these helpers in one of two forms:
+ *
+ *  1. A raw filesystem path to one executable, as the installer resolves it. Spaces, apostrophes,
+ *     ampersands, parentheses, backslashes and UTF-8 text are literal path characters. Characters
+ *     that only make sense as shell syntax or as extra Exec arguments are refused.
+ *
+ *  2. A Desktop Entry Exec value holding exactly one double quoted argument, written as it appears
+ *     after "Exec=" in a .desktop file. The string escape rule (\\ \s \n \t \r) applies first, then
+ *     the quoting rule (\" \` \$ \\ inside the quotes), and a literal percent is written as %%.
+ *     The unambiguous file form of a quote inside the argument is \\" and of a backslash is \\\\.
+ *
+ * Both forms decode to one raw path. Anything after the closing quote, any field code, any unescaped
+ * quote, backtick or dollar sign, any control character and any empty path is refused. */
+
+#define SHIMMY_EXEC_TEXT_MAX 4096
+
+static bool utf8_is_well_formed(const unsigned char *s)
 {
-    if (!binary_path || !binary_path[0]) {
+    while (*s) {
+        unsigned char c = *s;
+        size_t extra;
+        unsigned char lo = 0x80, hi = 0xBF;
+        if (c < 0x80) {
+            ++s;
+            continue;
+        } else if (c >= 0xC2 && c <= 0xDF) {
+            extra = 1;
+        } else if (c >= 0xE0 && c <= 0xEF) {
+            extra = 2;
+            if (c == 0xE0)
+                lo = 0xA0;
+            else if (c == 0xED)
+                hi = 0x9F;
+        } else if (c >= 0xF0 && c <= 0xF4) {
+            extra = 3;
+            if (c == 0xF0)
+                lo = 0x90;
+            else if (c == 0xF4)
+                hi = 0x8F;
+        } else {
+            return false;
+        }
+        ++s;
+        for (size_t k = 0; k < extra; ++k, ++s) {
+            unsigned char lim_lo = k == 0 ? lo : 0x80;
+            unsigned char lim_hi = k == 0 ? hi : 0xBF;
+            if (*s < lim_lo || *s > lim_hi)
+                return false;
+        }
+    }
+    return true;
+}
+
+static bool is_field_code_letter(char c)
+{
+    return c != '\0' && strchr("fFuUdDnNickvm", c) != NULL;
+}
+
+/* Checks a decoded single executable path. from_quoted is true when the path came out of a
+ * Desktop Entry quoted argument, where shell and Exec reserved characters were escaped. */
+static bool check_exec_path_text(const char *path, bool from_quoted, char *err, size_t err_cap)
+{
+    if (!path[0]) {
         set_err(err, err_cap, "binary path is empty");
         return false;
     }
-    for (const char *p = binary_path; *p; ++p) {
-        if (*p == '\n' || *p == '\r' || *p == '\t') {
-            set_err(err, err_cap, "binary path contains control whitespace");
+    if (!utf8_is_well_formed((const unsigned char *)path)) {
+        set_err(err, err_cap, "binary path is not valid UTF-8");
+        return false;
+    }
+    size_t len = strlen(path);
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = (unsigned char)path[i];
+        if (c < 0x20 || c == 0x7F) {
+            set_err(err, err_cap, "binary path contains control characters");
             return false;
         }
+    }
+    if (path[0] == ' ' || path[len - 1] == ' ') {
+        set_err(err, err_cap, "shortcut Exec must hold exactly one argument with zero flags");
+        return false;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        char c = path[i];
         /* Reject embedded command-line flags like " --user-dir" or " -flag". */
-        if (*p == ' ' && p[1] == '-') {
+        if (c == ' ' && path[i + 1] == '-') {
             set_err(err, err_cap, "shortcut Exec must not include command-line arguments");
             return false;
         }
-        if (*p == '"' || *p == '\'' || *p == ';' || *p == '|' || *p == '&' || *p == '`') {
-            set_err(err, err_cap, "binary path contains shell metacharacters");
+        if (c == '=') {
+            set_err(err, err_cap, "Desktop Entry executable path must not contain '='");
+            return false;
+        }
+        if (from_quoted)
+            continue;
+        if (c == '"') {
+            set_err(err, err_cap, "binary path contains an unescaped double quote");
+            return false;
+        }
+        if (c == '`' || c == '$' || c == ';' || c == '|' || c == '<' || c == '>') {
+            set_err(err, err_cap, "binary path contains unquoted shell metacharacters");
+            return false;
+        }
+        if (c == '%' && is_field_code_letter(path[i + 1])) {
+            set_err(err, err_cap, "shortcut Exec must not include field codes");
             return false;
         }
     }
-    /* Reject Desktop Entry field codes (%f, %u, %F, etc.) in Exec. */
-    if (strstr(binary_path, " %") != NULL) {
-        set_err(err, err_cap, "shortcut Exec must not include field codes or arguments");
+    return true;
+}
+
+static bool decode_quoted_exec(const char *exec, char *out, size_t out_cap, char *err, size_t err_cap)
+{
+    /* Layer 1: Desktop Entry string escapes. Unknown escapes pass through for layer 2. */
+    char unescaped[SHIMMY_EXEC_TEXT_MAX];
+    size_t n = 0;
+    for (size_t i = 0; exec[i]; ++i) {
+        char c = exec[i];
+        if (c == '\\' && exec[i + 1]) {
+            char e = exec[++i];
+            char lit;
+            switch (e) {
+            case '\\': lit = '\\'; break;
+            case 's': lit = ' '; break;
+            case 'n': lit = '\n'; break;
+            case 't': lit = '\t'; break;
+            case 'r': lit = '\r'; break;
+            default:
+                if (n + 2 >= sizeof unescaped)
+                    goto too_long;
+                unescaped[n++] = '\\';
+                unescaped[n++] = e;
+                continue;
+            }
+            c = lit;
+        }
+        if (n + 1 >= sizeof unescaped)
+            goto too_long;
+        unescaped[n++] = c;
+    }
+    unescaped[n] = '\0';
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char c = (unsigned char)unescaped[i];
+        if (c < 0x20 || c == 0x7F) {
+            set_err(err, err_cap, "shortcut Exec contains control characters");
+            return false;
+        }
+    }
+
+    /* Layer 2: the quoting rule for one double quoted argument. */
+    size_t j = 0;
+    bool closed = false;
+    for (size_t i = 1; i < n; ++i) {
+        char c = unescaped[i];
+        if (c == '"') {
+            if (i + 1 != n) {
+                set_err(err, err_cap, "shortcut Exec must hold exactly one argument with zero flags");
+                return false;
+            }
+            closed = true;
+            break;
+        }
+        if (c == '\\') {
+            char e = unescaped[i + 1];
+            if (e != '"' && e != '`' && e != '$' && e != '\\') {
+                set_err(err, err_cap, "shortcut Exec quoted argument has an invalid backslash escape");
+                return false;
+            }
+            c = e;
+            ++i;
+        } else if (c == '`' || c == '$') {
+            set_err(err, err_cap, "shortcut Exec quoted argument has an unescaped backtick or dollar sign");
+            return false;
+        } else if (c == '%') {
+            if (unescaped[i + 1] != '%') {
+                set_err(err, err_cap, "shortcut Exec must not include field codes");
+                return false;
+            }
+            ++i;
+        }
+        if (j + 1 >= out_cap)
+            goto too_long;
+        out[j++] = c;
+    }
+    out[j] = '\0';
+    if (!closed) {
+        set_err(err, err_cap, "shortcut Exec quoted argument has no closing double quote");
         return false;
     }
+    return check_exec_path_text(out, true, err, err_cap);
+
+too_long:
+    set_err(err, err_cap, "binary path too long");
+    return false;
+}
+
+bool shimmy_desktop_exec_to_path(const char *exec_or_path,
+                                 char *out_path,
+                                 size_t out_cap,
+                                 char *err,
+                                 size_t err_cap)
+{
+    if (!out_path || out_cap == 0) {
+        set_err(err, err_cap, "invalid output buffer");
+        return false;
+    }
+    out_path[0] = '\0';
+    if (!exec_or_path || !exec_or_path[0]) {
+        set_err(err, err_cap, "binary path is empty");
+        return false;
+    }
+    bool ok;
+    if (exec_or_path[0] == '"') {
+        ok = decode_quoted_exec(exec_or_path, out_path, out_cap, err, err_cap);
+    } else {
+        int wn = snprintf(out_path, out_cap, "%s", exec_or_path);
+        if (wn < 0 || (size_t)wn >= out_cap) {
+            set_err(err, err_cap, "binary path too long");
+            ok = false;
+        } else {
+            ok = check_exec_path_text(out_path, false, err, err_cap);
+        }
+    }
+    if (!ok)
+        out_path[0] = '\0';
+    return ok;
+}
+
+bool shimmy_desktop_validate_clean_exec(const char *exec_or_path, char *err, size_t err_cap)
+{
+    char path[SHIMMY_EXEC_TEXT_MAX];
+    return shimmy_desktop_exec_to_path(exec_or_path, path, sizeof path, err, err_cap);
+}
+
+bool shimmy_desktop_format_exec(const char *exec_or_path,
+                                char *out,
+                                size_t out_cap,
+                                char *err,
+                                size_t err_cap)
+{
+    if (!out || out_cap == 0) {
+        set_err(err, err_cap, "invalid output buffer");
+        return false;
+    }
+    out[0] = '\0';
+    char path[SHIMMY_EXEC_TEXT_MAX];
+    if (!shimmy_desktop_exec_to_path(exec_or_path, path, sizeof path, err, err_cap))
+        return false;
+
+    /* Reserved characters from the spec, plus percent, force the quoted form. */
+    bool needs_quotes = strpbrk(path, " \t\n\"'\\><~|&;$*?#()`%") != NULL;
+    size_t j = 0;
+#define SHIMMY_EXEC_PUT(text)                                   \
+    do {                                                        \
+        const char *put_ = (text);                              \
+        size_t put_len_ = strlen(put_);                         \
+        if (j + put_len_ >= out_cap)                            \
+            goto too_long;                                      \
+        memcpy(out + j, put_, put_len_);                        \
+        j += put_len_;                                          \
+    } while (0)
+    if (!needs_quotes) {
+        SHIMMY_EXEC_PUT(path);
+    } else {
+        SHIMMY_EXEC_PUT("\"");
+        for (const char *p = path; *p; ++p) {
+            char one[2] = {*p, '\0'};
+            switch (*p) {
+            case '"': SHIMMY_EXEC_PUT("\\\\\""); break;
+            case '`': SHIMMY_EXEC_PUT("\\\\`"); break;
+            case '$': SHIMMY_EXEC_PUT("\\\\$"); break;
+            case '\\': SHIMMY_EXEC_PUT("\\\\\\\\"); break;
+            case '%': SHIMMY_EXEC_PUT("%%"); break;
+            default: SHIMMY_EXEC_PUT(one); break;
+            }
+        }
+        SHIMMY_EXEC_PUT("\"");
+    }
+#undef SHIMMY_EXEC_PUT
+    out[j] = '\0';
     return true;
+
+too_long:
+    out[0] = '\0';
+    set_err(err, err_cap, "formatted Exec value too long");
+    return false;
+}
+
+/* Writes a Desktop Entry string value with the spec string escapes. */
+static void write_desktop_string(FILE *f, const char *s)
+{
+    for (const char *p = s; *p; ++p) {
+        switch (*p) {
+        case '\\': fputs("\\\\", f); break;
+        case '\n': fputs("\\n", f); break;
+        case '\t': fputs("\\t", f); break;
+        case '\r': fputs("\\r", f); break;
+        case ' ':
+            if (p == s)
+                fputs("\\s", f);
+            else
+                fputc(' ', f);
+            break;
+        default: fputc(*p, f); break;
+        }
+    }
 }
 
 bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
@@ -775,7 +1056,8 @@ bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
         set_err(err, err_cap, "invalid desktop entry parameters");
         return false;
     }
-    if (!shimmy_desktop_validate_clean_exec(binary_path, err, err_cap))
+    char exec_value[SHIMMY_EXEC_TEXT_MAX];
+    if (!shimmy_desktop_format_exec(binary_path, exec_value, sizeof exec_value, err, err_cap))
         return false;
 
     /* Ensure parent directory exists. */
@@ -794,22 +1076,27 @@ bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
         return false;
     }
 
-    /* Quote Exec only if the binary path itself contains spaces (still zero flags). */
-    bool has_space = strchr(binary_path, ' ') != NULL;
+    /* Exec holds the one executable, quoted and escaped per the spec only when needed. */
     fprintf(f, "[Desktop Entry]\n");
     fprintf(f, "Version=1.0\n");
     fprintf(f, "Type=Application\n");
-    fprintf(f, "Name=%s\n", desc->title);
-    if (has_space)
-        fprintf(f, "Exec=\"%s\"\n", binary_path);
-    else
-        fprintf(f, "Exec=%s\n", binary_path);
-    if (working_dir && working_dir[0])
-        fprintf(f, "Path=%s\n", working_dir);
-    if (icon_name_or_path && icon_name_or_path[0])
-        fprintf(f, "Icon=%s\n", icon_name_or_path);
-    else if (desc->id && desc->id[0])
-        fprintf(f, "Icon=%s\n", desc->id);
+    fputs("Name=", f);
+    write_desktop_string(f, desc->title);
+    fputc('\n', f);
+    fprintf(f, "Exec=%s\n", exec_value);
+    if (working_dir && working_dir[0]) {
+        fputs("Path=", f);
+        write_desktop_string(f, working_dir);
+        fputc('\n', f);
+    }
+    const char *icon_value = (icon_name_or_path && icon_name_or_path[0]) ? icon_name_or_path
+                             : (desc->id && desc->id[0])                  ? desc->id
+                                                                          : NULL;
+    if (icon_value) {
+        fputs("Icon=", f);
+        write_desktop_string(f, icon_value);
+        fputc('\n', f);
+    }
     fprintf(f, "Terminal=false\n");
     fprintf(f, "Categories=Game;\n");
 
@@ -891,8 +1178,10 @@ bool shimmy_desktop_write_windows_lnk(const char *lnk_path,
         set_err(err, err_cap, "invalid shortcut path");
         return false;
     }
-    if (!shimmy_desktop_validate_clean_exec(binary_path, err, err_cap))
+    char raw_binary[SHIMMY_EXEC_TEXT_MAX];
+    if (!shimmy_desktop_exec_to_path(binary_path, raw_binary, sizeof raw_binary, err, err_cap))
         return false;
+    binary_path = raw_binary;
 
     wchar_t w_lnk[MAX_PATH];
     wchar_t w_bin[MAX_PATH];
@@ -1057,8 +1346,10 @@ bool shimmy_desktop_launch_binary(const char *binary_path,
                                   char *err,
                                   size_t err_cap)
 {
-    if (!shimmy_desktop_validate_clean_exec(binary_path, err, err_cap))
+    char raw_binary[SHIMMY_EXEC_TEXT_MAX];
+    if (!shimmy_desktop_exec_to_path(binary_path, raw_binary, sizeof raw_binary, err, err_cap))
         return false;
+    binary_path = raw_binary;
 #if defined(_WIN32)
     wchar_t w_bin[MAX_PATH];
     wchar_t w_dir[MAX_PATH];

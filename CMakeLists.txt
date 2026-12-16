@@ -206,6 +206,7 @@ if(BUILD_TESTING)
 
     shimmy_add_c_test(test_shimmy_version tests/test_shimmy_version.c)
     shimmy_add_c_test(test_shimmy_desktop tests/test_shimmy_desktop.c)
+    shimmy_add_c_test(test_shimmy_exec_quote tests/test_shimmy_exec_quote.c)
     shimmy_add_c_test(test_shimmy_wizard tests/test_shimmy_wizard.c)
     shimmy_add_c_test(test_shimmy_render tests/test_shimmy_render.c)
 

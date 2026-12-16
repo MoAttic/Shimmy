@@ -63,10 +63,37 @@ bool shimmy_desktop_uninstall(const char *install_dir,
                               char *err,
                               size_t err_cap);
 
-/* Checks that a shortcut target binary path contains no command-line arguments or flags. */
-bool shimmy_desktop_validate_clean_exec(const char *binary_path, char *err, size_t err_cap);
+/* Checks that a shortcut target names exactly one executable with zero arguments, flags or
+ * field codes. exec_or_path is either:
+ *  - a raw filesystem path. Spaces, apostrophes, ampersands, parentheses, backslashes and UTF-8
+ *    are literal. A double quote, backtick, dollar sign, ';', '|', '<', '>' or a field code such
+ *    as %f or %u is refused, as is " -" (a flag).
+ *  - a Desktop Entry Exec value (the text after "Exec=" in a .desktop file) holding exactly one
+ *    double quoted argument. String escapes (\\ \s) apply first, then the quoting rule
+ *    (\" \` \$ \\), and a literal percent is %%. Nothing may follow the closing quote.
+ * Control characters, '=', invalid UTF-8, leading or trailing spaces and empty paths are refused
+ * in both forms. */
+bool shimmy_desktop_validate_clean_exec(const char *exec_or_path, char *err, size_t err_cap);
 
-/* Writes a Linux .desktop entry with Exec pointing directly to binary_path and zero arguments. */
+/* Validates exec_or_path like shimmy_desktop_validate_clean_exec and writes the raw executable
+ * path it names into out_path (quotes and escapes removed). */
+bool shimmy_desktop_exec_to_path(const char *exec_or_path,
+                                 char *out_path,
+                                 size_t out_cap,
+                                 char *err,
+                                 size_t err_cap);
+
+/* Validates exec_or_path and writes the Desktop Entry Exec value for it (the text after "Exec=").
+ * A path with no reserved characters is written bare. Any other path is written as one double
+ * quoted argument in the unambiguous file form: \\" \\` \\$ \\\\ and %%. */
+bool shimmy_desktop_format_exec(const char *exec_or_path,
+                                char *out,
+                                size_t out_cap,
+                                char *err,
+                                size_t err_cap);
+
+/* Writes a Linux .desktop entry with Exec naming exactly binary_path (raw path or one quoted
+ * Exec argument) and zero arguments. Name, Path and Icon get the Desktop Entry string escapes. */
 bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
                                               const ShimmyGameDescriptor *desc,
                                               const char *binary_path,
