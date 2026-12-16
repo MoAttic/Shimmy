@@ -311,7 +311,7 @@ static void picker_apply_selection(OverlayPicker *pk, ShimmyWizardState *state)
     }
     if (!join_path(chosen, sizeof chosen, pk->current_dir, ent->name))
         return;
-    shimmy_wizard_set_media(state, chosen);
+    shimmy_wizard_choose_media(state, chosen);
     pk->open = false;
 }
 
@@ -418,7 +418,7 @@ static void portal_finish(Session *s)
         if (job->folder)
             shimmy_wizard_set_destination(&s->state, job->path);
         else
-            shimmy_wizard_set_media(&s->state, job->path);
+            shimmy_wizard_choose_media(&s->state, job->path);
     } else if (job->result == SHIMMY_PORTAL_UNAVAILABLE) {
         fprintf(stderr, "%s. Using the built in file picker.\n", job->err);
         const char *start = job->folder ? s->state.install_dir : s->state.media_path;
@@ -566,6 +566,9 @@ static void on_click(Session *s, int x, int y)
     case SHIMMY_CTRL_BROWSE_DIR:
         browse(s, true);
         break;
+    case SHIMMY_CTRL_CLEAR_MEDIA:
+        shimmy_wizard_clear_media(&s->state);
+        break;
     case SHIMMY_CTRL_TOGGLE_DESKTOP:
         s->state.create_desktop_shortcut = !s->state.create_desktop_shortcut;
         break;
@@ -618,8 +621,13 @@ static void on_key(Session *s, ShimmyLinuxKey key)
     } else if (key == SHIMMY_KEY_BACKSPACE && field && field[0]) {
         erase_last_utf8(field);
         field_edited(s);
+    } else if (key == SHIMMY_KEY_BACKSPACE && !field && s->desc->multi_media &&
+               s->state.step == SHIMMY_STEP_SELECT_MEDIA && s->state.media_count > 0) {
+        /* Backspace on the multi-media list drops the last item added. */
+        shimmy_wizard_remove_media(&s->state, s->state.media_count - 1);
+        s->dirty = true;
     } else if (key == SHIMMY_KEY_TAB) {
-        if (s->state.step == SHIMMY_STEP_SELECT_MEDIA)
+        if (s->state.step == SHIMMY_STEP_SELECT_MEDIA && !s->desc->multi_media)
             s->ropts.focused = SHIMMY_CTRL_MEDIA_FIELD;
         else if (s->state.step == SHIMMY_STEP_DESTINATION)
             s->ropts.focused = SHIMMY_CTRL_DIR_FIELD;

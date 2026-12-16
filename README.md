@@ -10,6 +10,22 @@ Native installer, uninstaller, and crash reporter library for game ports on Wind
 - **Install modes**: Standard (guided wizard, `version.txt`, per-user data, shortcuts) and Portable (`portable.txt` beside binary, `user/` data, no shortcuts). Never elevates.
 - **Uninstaller**: `game --uninstall` GUI or `--silent` (`--keep-user-data` / `--remove-everything`).
 - **Crash reporter**: async-signal-safe capture, shown on next start or via pre-spawned helper.
+- **Multi-media**: set `multi_media` and Select Media keeps a list of up to 16 validated discs or ROMs with Add and Clear. `extract_media_set` extracts them in one call.
+
+## Port installer
+
+A port supplies only its descriptor (media validation, extraction, brand assets). Its installer `main()` is one call:
+
+```c
+int main(int argc, char **argv) { return shimmy_installer_main(&game, argc, argv); }
+```
+
+Packaging needs no `.rc`, `.manifest` or archive script in the port:
+
+```cmake
+shimmy_add_win32_manifest_and_icon(TARGET game_installer TITLE "Game Setup" VERSION 1.0.0 ICON_ICO game.ico)
+shimmy_add_portable_archive(TARGET game_portable OUTPUT game-1.0.0-linux-portable.tar.gz FORMAT tar.gz FILES game)
+```
 
 ## Build
 

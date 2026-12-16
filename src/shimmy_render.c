@@ -394,6 +394,90 @@ static void draw_button(ShimmyRenderContext *ctx,
     shimmy_draw_text(ctx, rgba, w, h, tx, rect.y + (rect.h - 14) / 2, 14, text, label, rect.w - 16);
 }
 
+#define MEDIA_ROW_H 26
+#define MEDIA_ROWS_MAX 5
+
+/* Multi-media Select Media: the validated list on the left, Add and Clear on the right, and the
+ * status banner under them. The list shows as many rows as fit above the action bar. */
+static void draw_media_list_step(ShimmyRenderContext *ctx,
+                                 const ShimmyWizardState *state,
+                                 ShimmyControlId hovered,
+                                 uint8_t *rgba,
+                                 int width,
+                                 int height,
+                                 int cx,
+                                 int cw,
+                                 int body_y,
+                                 ShimmyRenderLayout *layout)
+{
+    const ShimmyGameDescriptor *desc = state->desc;
+    char lbl[160];
+    snprintf(lbl, sizeof lbl, "%s (%s)",
+             desc->media_label ? desc->media_label : "Game media",
+             desc->media_filter ? desc->media_filter : "*");
+    shimmy_draw_text(ctx, rgba, width, height, cx, body_y, 14, 0x1E293Bu, lbl, cw);
+
+    int status_h = 58;
+    int room = (height - 68) - 14 - status_h - 14 - (body_y + 28) - 8;
+    int rows = room / MEDIA_ROW_H;
+    if (rows > MEDIA_ROWS_MAX)
+        rows = MEDIA_ROWS_MAX;
+    if (rows < 2)
+        rows = 2;
+
+    ShimmyRect list = {cx, body_y + 28, cw - 116, rows * MEDIA_ROW_H + 8};
+    shimmy_draw_rounded_rect(rgba, width, height, list, 6, 0xFFFFFFFFu);
+    shimmy_draw_stroke_rect(rgba, width, height, list, 0xFFCBD5E1u);
+    if (state->media_count == 0) {
+        shimmy_draw_text(ctx, rgba, width, height, list.x + 10, list.y + 10, 13, 0x94A3B8u,
+                         "No media added yet.", list.w - 20);
+    }
+    size_t shown = state->media_count;
+    bool more = shown > (size_t)rows;
+    if (more)
+        shown = (size_t)rows - 1;
+    char row[SHIMMY_PATH_MAX + 160];
+    for (size_t i = 0; i < shown; ++i) {
+        int ry = list.y + 4 + (int)i * MEDIA_ROW_H;
+        if (i > 0) {
+            ShimmyRect sep = {list.x + 8, ry, list.w - 16, 1};
+            shimmy_draw_fill_rect(rgba, width, height, sep, 0xFFF1F5F9u);
+        }
+        ShimmyRect dot = {list.x + 10, ry + 9, 8, 8};
+        shimmy_draw_rounded_rect(rgba, width, height, dot, 4, 0xFF16A34Au);
+        shimmy_wizard_media_row_text(&state->media_items[i], row, sizeof row);
+        shimmy_draw_text(ctx, rgba, width, height, list.x + 26, ry + 6, 13, 0x0F172Au, row, list.w - 36);
+    }
+    if (more) {
+        char tail[64];
+        snprintf(tail, sizeof tail, "%zu more media items.", state->media_count - shown);
+        int ry = list.y + 4 + (int)shown * MEDIA_ROW_H;
+        shimmy_draw_text(ctx, rgba, width, height, list.x + 26, ry + 6, 13, 0x475569u, tail, list.w - 36);
+    }
+
+    bool can_add = state->media_count < SHIMMY_MAX_MEDIA_ITEMS;
+    ShimmyRect add = {cx + cw - 106, body_y + 28, 106, 36};
+    draw_button(ctx, rgba, width, height, add, "Add...", 0xFFFFFFu, 0x0F172Au, 0xCBD5E1u,
+                hovered == SHIMMY_CTRL_BROWSE_MEDIA, can_add);
+    add_hit(layout, SHIMMY_CTRL_BROWSE_MEDIA, add, can_add);
+
+    bool can_clear = state->media_count > 0;
+    ShimmyRect clear = {cx + cw - 106, body_y + 72, 106, 36};
+    draw_button(ctx, rgba, width, height, clear, "Clear", 0xFFFFFFu, 0x0F172Au, 0xCBD5E1u,
+                hovered == SHIMMY_CTRL_CLEAR_MEDIA, can_clear);
+    add_hit(layout, SHIMMY_CTRL_CLEAR_MEDIA, clear, can_clear);
+
+    ShimmyRect status_box = {cx, list.y + list.h + 14, cw, status_h};
+    uint32_t s_bg = state->media_error ? 0xFEF2F2u : (state->media_valid ? 0xE7F7EEu : 0xF1F5F9u);
+    uint32_t s_bd = state->media_error ? 0xFCA5A5u : (state->media_valid ? 0x86EFACu : 0xCBD5E1u);
+    uint32_t s_fg = state->media_error ? 0x991B1Bu : (state->media_valid ? 0x14532Du : 0x475569u);
+    shimmy_draw_rounded_rect(rgba, width, height, status_box, 8, 0xFF000000u | s_bg);
+    shimmy_draw_stroke_rect(rgba, width, height, status_box, 0xFF000000u | s_bd);
+    const char *msg = state->media_status[0] ? state->media_status : "Add original game media to continue.";
+    shimmy_draw_text(ctx, rgba, width, height, status_box.x + 14, status_box.y + 20, 14, s_fg, msg,
+                     status_box.w - 28);
+}
+
 static void draw_checkbox(ShimmyRenderContext *ctx,
                           uint8_t *rgba,
                           int w,
@@ -568,7 +652,9 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
     /* Right pane step content */
     int body_y = 114;
 
-    if (state->step == SHIMMY_STEP_SELECT_MEDIA) {
+    if (state->step == SHIMMY_STEP_SELECT_MEDIA && desc->multi_media) {
+        draw_media_list_step(ctx, state, hovered, rgba_out, width, height, cx, cw, body_y, layout_out);
+    } else if (state->step == SHIMMY_STEP_SELECT_MEDIA) {
         char lbl[160];
         snprintf(lbl, sizeof lbl, "%s (%s)",
                  desc->media_label ? desc->media_label : "Game media",
@@ -650,7 +736,18 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
 
         int ry = body_y + 16;
         char line[SHIMMY_PATH_MAX + 64];
-        snprintf(line, sizeof line, "Media: %s", state->media_path);
+        if (desc->multi_media) {
+            char row[SHIMMY_PATH_MAX + 160];
+            snprintf(line, sizeof line, "Media: %zu item%s", state->media_count,
+                     state->media_count == 1 ? "" : "s");
+            for (size_t i = 0; i < state->media_count && strlen(line) + 8 < sizeof line; ++i) {
+                shimmy_wizard_media_row_text(&state->media_items[i], row, sizeof row);
+                strncat(line, i == 0 ? ". " : ", ", sizeof line - strlen(line) - 1);
+                strncat(line, row, sizeof line - strlen(line) - 1);
+            }
+        } else {
+            snprintf(line, sizeof line, "Media: %s", state->media_path);
+        }
         shimmy_draw_text(ctx, rgba_out, width, height, cx + 16, ry, 13, 0x0F172Au, line, cw - 32);
         ry += 28;
         if (state->edition_label[0]) {

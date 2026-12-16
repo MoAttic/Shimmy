@@ -169,10 +169,5 @@ int main(int argc, char **argv)
         .install_binary = example_install_binary
     };
 
-    if (argc >= 2 && strcmp(argv[1], "--version") == 0) {
-        printf("%s installer %s\n", game.title, game.version);
-        return 0;
-    }
-
-    return shimmy_run_gui(&game);
+    return shimmy_installer_main(&game, argc, argv);
 }

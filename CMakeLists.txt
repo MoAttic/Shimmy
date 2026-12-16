@@ -127,6 +127,9 @@ target_include_directories(shimmy PUBLIC
     $<INSTALL_INTERFACE:include>
 )
 target_compile_definitions(shimmy PRIVATE SHIMMY_LIBRARY_VERSION="${SHIMMY_VERSION_STRING}")
+if(SHIMMY_WIN32_GUI OR SHIMMY_LINUX_GUI)
+    target_compile_definitions(shimmy PRIVATE SHIMMY_HAS_GUI=1)
+endif()
 
 if(NOT MSVC)
     target_compile_options(shimmy PRIVATE -Wall -Wextra -Werror)
@@ -163,6 +166,9 @@ elseif(SHIMMY_LINUX_GUI)
     )
 endif()
 
+# Win32 manifest and resources, and portable archives, for every port that adds Shimmy.
+include(cmake/ShimmyDesktopBundle.cmake)
+
 if(UNIX AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
     add_executable(shimmy_pack_run tools/shimmy_pack_run.c)
     target_compile_options(shimmy_pack_run PRIVATE -Wall -Wextra -Werror)
@@ -182,6 +188,7 @@ if(SHIMMY_BUILD_EXAMPLES)
         if(NOT MSVC)
             target_compile_options(minimal_installer PRIVATE -Wall -Wextra -Werror)
         endif()
+        shimmy_add_win32_manifest_and_icon(TARGET minimal_installer TITLE "Minimal Game Setup" VERSION "1.0.0")
 
         if(TARGET shimmy_pack_run)
             shimmy_add_run_bundle(
@@ -194,6 +201,20 @@ if(SHIMMY_BUILD_EXAMPLES)
             )
         endif()
     endif()
+
+    if(WIN32)
+        set(SHIMMY_EXAMPLE_PORTABLE "${CMAKE_CURRENT_BINARY_DIR}/minimal-game-1.0.0-windows-portable.zip")
+        set(SHIMMY_EXAMPLE_PORTABLE_FORMAT zip)
+    else()
+        set(SHIMMY_EXAMPLE_PORTABLE "${CMAKE_CURRENT_BINARY_DIR}/minimal-game-1.0.0-linux-portable.tar.gz")
+        set(SHIMMY_EXAMPLE_PORTABLE_FORMAT tar.gz)
+    endif()
+    shimmy_add_portable_archive(
+        TARGET minimal_game_portable
+        OUTPUT "${SHIMMY_EXAMPLE_PORTABLE}"
+        FORMAT ${SHIMMY_EXAMPLE_PORTABLE_FORMAT}
+        FILES minimal_game LICENSE
+    )
 endif()
 
 include(CTest)
@@ -235,7 +256,7 @@ if(BUILD_TESTING)
     shimmy_add_c_test(test_shimmy_crash tests/test_shimmy_crash.c "${SHIMMY_TEST_SCRATCH}/crash")
     shimmy_add_c_test(test_shimmy_uninstall tests/test_shimmy_uninstall.c "${SHIMMY_TEST_SCRATCH}/uninstall")
     shimmy_add_c_test(test_shimmy_dialog tests/test_shimmy_dialog.c "${SHIMMY_TEST_SCRATCH}/dialog")
-    foreach(t test_shimmy_paths test_shimmy_crash test_shimmy_uninstall test_shimmy_dialog)
+    foreach(t test_shimmy_wizard test_shimmy_paths test_shimmy_crash test_shimmy_uninstall test_shimmy_dialog)
         target_include_directories(${t} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     endforeach()
 
@@ -255,6 +276,19 @@ if(BUILD_TESTING)
             COMMAND ${CMAKE_COMMAND}
                 "-DBINARIES=${SHIMMY_NO_X11_BINARIES}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyCheckNoX11.cmake"
+        )
+    endif()
+
+    if(TARGET minimal_game_portable)
+        string(REGEX REPLACE "\\.(zip|tar\\.gz)$" "" SHIMMY_EXAMPLE_PORTABLE_ROOT "${SHIMMY_EXAMPLE_PORTABLE}")
+        get_filename_component(SHIMMY_EXAMPLE_PORTABLE_ROOT "${SHIMMY_EXAMPLE_PORTABLE_ROOT}" NAME)
+        add_test(NAME test_shimmy_portable_archive
+            COMMAND ${CMAKE_COMMAND}
+                "-DARCHIVE=${SHIMMY_EXAMPLE_PORTABLE}"
+                "-DSCRATCH=${SHIMMY_TEST_SCRATCH}/portable"
+                "-DROOT=${SHIMMY_EXAMPLE_PORTABLE_ROOT}"
+                "-DEXPECT=$<TARGET_FILE_NAME:minimal_game>;LICENSE"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_portable_archive.cmake"
         )
     endif()
 

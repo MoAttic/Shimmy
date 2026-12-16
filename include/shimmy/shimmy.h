@@ -69,6 +69,17 @@ typedef bool (*ShimmyExtractMediaFn)(const char *source_path,
                                      size_t err_cap,
                                      void *userdata);
 
+/* Extracts game assets from every validated media path of a multi-media set into stage_dir.
+ * paths holds path_count entries in the order the player added them. */
+typedef bool (*ShimmyExtractMediaSetFn)(const char *const *paths,
+                                        size_t path_count,
+                                        const char *stage_dir,
+                                        ShimmyProgressFn progress_cb,
+                                        void *progress_userdata,
+                                        char *err,
+                                        size_t err_cap,
+                                        void *userdata);
+
 /* Optional hook to extract an RGBA8888 game icon directly from source media.
  * Caller owns *out_rgba and frees it with free(). */
 typedef bool (*ShimmyExtractIconFn)(const char *source_path,
@@ -145,6 +156,16 @@ struct ShimmyGameDescriptor {
     /* Support page opened from the clickable link at the end of install and uninstall.
      * NULL or empty uses SHIMMY_DEFAULT_SUPPORT_URL. */
     const char *support_url;
+
+    /* Multi-media selection. When true, Select Media keeps a list of up to SHIMMY_MAX_MEDIA_ITEMS
+     * validated paths (one per edition key, else one per normalized path) with Add and Clear.
+     * A multi-media install is single-root: assets, version.txt and the binary go to install_dir,
+     * and the fallback extract_media call for an edition item stages into <edition_key>/. */
+    bool multi_media;
+
+    /* Optional. Extracts the whole set in one call and wins over extract_media when set. A
+     * single-media descriptor gets a one-path set. NULL falls back to extract_media per item. */
+    ShimmyExtractMediaSetFn extract_media_set;
 };
 
 typedef struct {
@@ -180,6 +201,12 @@ ShimmyPlatform shimmy_platform_current(void);
 /* Launches the native 2-pane desktop GUI wizard for the current platform.
  * Returns 0 on success or user cancel, non-zero on initialization failure. */
 int shimmy_run_gui(const ShimmyGameDescriptor *desc);
+
+/* The whole installer main(). --version prints "<title> installer <version>" and answers 0. Any
+ * uninstall flag (--uninstall, --keep-user-data, --remove-everything, --silent) goes to
+ * shimmy_uninstall_main with --uninstall implied when absent. Anything else runs shimmy_run_gui.
+ * Answers the process exit code. A build without a desktop GUI answers 1 for the GUI route. */
+int shimmy_installer_main(const ShimmyGameDescriptor *desc, int argc, char **argv);
 
 #ifdef __cplusplus
 }

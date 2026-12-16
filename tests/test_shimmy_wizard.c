@@ -6,6 +6,8 @@
 #include "shimmy/shimmy.h"
 #include "shimmy/desktop.h"
 #include "shimmy/wizard.h"
+#include "shimmy/paths.h"
+#include "shimmy_wizard_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -242,6 +244,306 @@ static void on_prog(int pct, const char *stage, void *userdata)
     ctx->last_progress = pct;
 }
 
+static bool file_exists(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return false;
+    fclose(f);
+    return true;
+}
+
+static void join2(char *out, size_t cap, const char *a, const char *b)
+{
+    snprintf(out, cap, "%s/%s", a, b);
+}
+
+/* Validator that reports no edition, so duplicates are found by normalized path only. */
+static bool mock_validate_plain(const char *path,
+                                char *out_edition_key,
+                                size_t out_edition_key_cap,
+                                char *out_edition_label,
+                                size_t out_edition_label_cap,
+                                char *err,
+                                size_t err_cap,
+                                void *userdata)
+{
+    (void)out_edition_key;
+    (void)out_edition_key_cap;
+    (void)out_edition_label;
+    (void)out_edition_label_cap;
+    (void)userdata;
+    if (strstr(path, "bad") != NULL) {
+        snprintf(err, err_cap, "Unrecognized media image.");
+        return false;
+    }
+    return true;
+}
+
+typedef struct {
+    int calls;
+    size_t last_count;
+    char paths[SHIMMY_MAX_MEDIA_ITEMS][256];
+} SetCtx;
+
+static SetCtx g_set;
+
+static bool mock_extract_set(const char *const *paths,
+                             size_t path_count,
+                             const char *stage_dir,
+                             ShimmyProgressFn progress_cb,
+                             void *progress_userdata,
+                             char *err,
+                             size_t err_cap,
+                             void *userdata)
+{
+    (void)userdata;
+    g_set.calls++;
+    g_set.last_count = path_count;
+    for (size_t i = 0; i < path_count && i < SHIMMY_MAX_MEDIA_ITEMS; ++i)
+        snprintf(g_set.paths[i], sizeof g_set.paths[i], "%s", paths[i]);
+    if (progress_cb)
+        progress_cb(100, "Set extracted.", progress_userdata);
+    char out[1024];
+    join2(out, sizeof out, stage_dir, "set.pak");
+    FILE *f = fopen(out, "wb");
+    if (!f) {
+        snprintf(err, err_cap, "cannot write set.pak");
+        return false;
+    }
+    fprintf(f, "SET:%zu\n", path_count);
+    fclose(f);
+    return true;
+}
+
+/* Multi-media list: add, deduplicate by edition key, refuse invalid and full, remove and clear. */
+static void test_multi_media_list(void)
+{
+    static const ShimmyEdition editions[] = {{"us", "North America (US)"}, {"eu", "Europe (PAL)"}};
+    MockCtx mctx;
+    memset(&mctx, 0, sizeof mctx);
+    ShimmyGameDescriptor desc;
+    memset(&desc, 0, sizeof desc);
+    desc.id = "multigame";
+    desc.title = "Multi Game";
+    desc.version = "1.0.0";
+    desc.editions = editions;
+    desc.edition_count = 2;
+    desc.userdata = &mctx;
+    desc.validate_media = mock_validate;
+    desc.extract_icon = mock_extract_icon;
+    desc.multi_media = true;
+
+    ShimmyWizardState st;
+    shimmy_wizard_init(&st, &desc);
+    check(st.media_count == 0 && !shimmy_wizard_can_go_next(&st), "empty list keeps Next disabled");
+
+    check(shimmy_wizard_add_media(&st, "/tmp/disc_us.iso"), "first item added");
+    check(st.media_count == 1 && st.media_valid && !st.media_error, "one valid item");
+    check(strcmp(st.media_items[0].edition_key, "us") == 0, "item carries its edition key");
+    check(strcmp(st.media_status, "1 media item verified.") == 0, "status counts one item");
+    check(st.edition_key[0] == '\0', "a multi-media state keeps no single edition");
+    check(st.extracted_icon_rgba != NULL, "the first item supplies the preview icon");
+    check(shimmy_wizard_can_go_next(&st), "a valid item enables Next");
+
+    check(!shimmy_wizard_add_media(&st, "/tmp/other_us.iso"), "same edition key is a duplicate");
+    check(st.media_count == 1 && st.media_error, "duplicate leaves the list and flags the status");
+    check(strcmp(st.media_status, "That media is already in the list.") == 0, "duplicate status");
+    check(st.media_valid && shimmy_wizard_can_go_next(&st), "a refused add keeps the list valid");
+
+    check(!shimmy_wizard_add_media(&st, "/tmp/bad_us.iso"), "invalid media refused");
+    check(st.media_count == 1 && strcmp(st.media_status, "Unrecognized media image.") == 0,
+          "invalid media shows the validator cause");
+
+    check(shimmy_wizard_add_media(&st, "/tmp/disc_pal.iso"), "second edition added");
+    check(st.media_count == 2 && strcmp(st.media_path, "/tmp/disc_pal.iso") == 0, "media_path mirrors the last add");
+    check(strcmp(st.media_status, "2 media items verified.") == 0, "status counts two items");
+
+    char row[512];
+    shimmy_wizard_media_row_text(&st.media_items[1], row, sizeof row);
+    check(strcmp(row, "Europe (PAL): disc_pal.iso") == 0, "row shows label and file name");
+
+    check(!shimmy_wizard_remove_media(&st, 5), "remove out of range refused");
+    check(shimmy_wizard_remove_media(&st, 0), "remove first item");
+    check(st.media_count == 1 && strcmp(st.media_items[0].edition_key, "eu") == 0, "list shifted down");
+    check(st.extracted_icon_rgba != NULL, "icon stays while items remain");
+
+    shimmy_wizard_clear_media(&st);
+    check(st.media_count == 0 && !st.media_valid && st.media_path[0] == '\0', "clear empties the list");
+    check(st.extracted_icon_rgba == NULL, "clear drops the preview icon");
+    check(!shimmy_wizard_can_go_next(&st), "clear disables Next");
+    check(shimmy_wizard_choose_media(&st, "/tmp/disc_us.iso") && st.media_count == 1,
+          "choose adds for a multi-media descriptor");
+    shimmy_wizard_destroy(&st);
+
+    /* Without edition keys, duplicates are found by normalized path. */
+    desc.validate_media = mock_validate_plain;
+    desc.extract_icon = NULL;
+    shimmy_wizard_init(&st, &desc);
+    check(shimmy_wizard_add_media(&st, "/tmp/a/./x.iso"), "path item added");
+    check(!shimmy_wizard_add_media(&st, "/tmp//a/x.iso"), "doubled slash is the same path");
+    check(!shimmy_wizard_add_media(&st, "/tmp/a/b/../x.iso"), "dot dot segment is the same path");
+    check(!shimmy_wizard_add_media(&st, "/tmp/a/x.iso/"), "trailing slash is the same path");
+    check(shimmy_wizard_add_media(&st, "/tmp/a/y.iso"), "another path added");
+    shimmy_wizard_media_row_text(&st.media_items[1], row, sizeof row);
+    check(strcmp(row, "y.iso") == 0, "row without a label shows the file name");
+
+    char p[64];
+    for (int i = 2; i < SHIMMY_MAX_MEDIA_ITEMS; ++i) {
+        snprintf(p, sizeof p, "/tmp/a/disc%02d.iso", i);
+        check(shimmy_wizard_add_media(&st, p), "fill the list");
+    }
+    check(st.media_count == SHIMMY_MAX_MEDIA_ITEMS, "list holds SHIMMY_MAX_MEDIA_ITEMS");
+    check(!shimmy_wizard_add_media(&st, "/tmp/a/one_more.iso"), "full list refuses an add");
+    check(strcmp(st.media_status, "The media list is full.") == 0, "full status");
+    check(st.media_count == SHIMMY_MAX_MEDIA_ITEMS, "full list unchanged");
+    shimmy_wizard_destroy(&st);
+
+    /* A single-media descriptor keeps set_media semantics through choose. */
+    desc.multi_media = false;
+    shimmy_wizard_init(&st, &desc);
+    check(shimmy_wizard_choose_media(&st, "/tmp/a/x.iso") && st.media_count == 0 && st.media_valid,
+          "choose sets single media");
+    check(strcmp(st.media_path, "/tmp/a/x.iso") == 0, "single media path set");
+    shimmy_wizard_destroy(&st);
+}
+
+/* Multi-media install: extract_media per item into edition folders, then extract_media_set. */
+static void test_multi_media_install(const char *tmp_root)
+{
+    static const ShimmyEdition editions[] = {{"us", "North America (US)"}, {"eu", "Europe (PAL)"}};
+    MockCtx mctx;
+    memset(&mctx, 0, sizeof mctx);
+    ShimmyGameDescriptor desc;
+    memset(&desc, 0, sizeof desc);
+    desc.id = "multigame";
+    desc.title = "Multi Game";
+    desc.version = "3.1.0";
+    desc.executable_name = "multigame";
+    desc.editions = editions;
+    desc.edition_count = 2;
+    desc.userdata = &mctx;
+    desc.validate_media = mock_validate;
+    desc.extract_media = mock_extract;
+    desc.install_binary = mock_install_bin;
+    desc.register_shortcuts = mock_register_shortcuts;
+    desc.multi_media = true;
+
+    char dir[600];
+    join2(dir, sizeof dir, tmp_root, "multi_fallback");
+    ShimmyWizardState st;
+    shimmy_wizard_init(&st, &desc);
+    check(shimmy_wizard_add_media(&st, "/tmp/disc_us.iso") && shimmy_wizard_add_media(&st, "/tmp/disc_pal.iso"),
+          "two editions added");
+    shimmy_wizard_set_destination(&st, dir);
+    check(shimmy_wizard_execute_install(&st, on_prog, &mctx), "fallback install succeeds");
+    check(st.install_succeeded && mctx.extract_calls == 2, "extract_media ran once per item");
+    check(mctx.last_progress == 100, "fallback progress reached 100%");
+    char path[700];
+    join2(path, sizeof path, dir, "us/assets.pak");
+    check(file_exists(path), "us item staged into its edition folder");
+    join2(path, sizeof path, dir, "eu/assets.pak");
+    check(file_exists(path), "eu item staged into its edition folder");
+    char ver[64];
+    check(shimmy_read_version_file(dir, NULL, ver, sizeof ver) && strcmp(ver, "3.1.0") == 0,
+          "multi-media install writes the root version.txt");
+    shimmy_wizard_destroy(&st);
+
+    /* extract_media_set wins over extract_media and gets every path in order. */
+    memset(&g_set, 0, sizeof g_set);
+    desc.extract_media_set = mock_extract_set;
+    join2(dir, sizeof dir, tmp_root, "multi_set");
+    shimmy_wizard_init(&st, &desc);
+    check(shimmy_wizard_add_media(&st, "/tmp/disc_pal.iso") && shimmy_wizard_add_media(&st, "/tmp/disc_us.iso"),
+          "two editions added for the set");
+    shimmy_wizard_set_destination(&st, dir);
+    int before = mctx.extract_calls;
+    check(shimmy_wizard_execute_install(&st, on_prog, &mctx), "set install succeeds");
+    check(g_set.calls == 1 && g_set.last_count == 2, "extract_media_set ran once with two paths");
+    check(strcmp(g_set.paths[0], "/tmp/disc_pal.iso") == 0 && strcmp(g_set.paths[1], "/tmp/disc_us.iso") == 0,
+          "set paths keep the add order");
+    check(mctx.extract_calls == before, "extract_media did not run beside the set");
+    join2(path, sizeof path, dir, "set.pak");
+    check(file_exists(path), "set output installed at the root");
+    shimmy_wizard_destroy(&st);
+
+    /* A single-media descriptor with only extract_media_set gets a one-path set. */
+    memset(&g_set, 0, sizeof g_set);
+    desc.multi_media = false;
+    desc.extract_media = NULL;
+    join2(dir, sizeof dir, tmp_root, "single_set");
+    shimmy_wizard_init(&st, &desc);
+    check(shimmy_wizard_set_media(&st, "/tmp/disc_us.iso"), "single media set");
+    shimmy_wizard_set_destination(&st, dir);
+    check(shimmy_wizard_execute_install(&st, on_prog, &mctx), "single set install succeeds");
+    check(g_set.calls == 1 && g_set.last_count == 1 && strcmp(g_set.paths[0], "/tmp/disc_us.iso") == 0,
+          "single media gets a one-path set");
+    join2(path, sizeof path, dir, "us/set.pak");
+    check(file_exists(path), "single media keeps its edition folder");
+    shimmy_wizard_destroy(&st);
+}
+
+static int g_gui_calls;
+
+static int fake_run_gui(const ShimmyGameDescriptor *desc)
+{
+    (void)desc;
+    g_gui_calls++;
+    return 7;
+}
+
+/* shimmy_installer_main routes uninstall flags to the uninstaller and everything else to the GUI. */
+static void test_installer_main(const char *tmp_root)
+{
+    ShimmyGameDescriptor desc;
+    memset(&desc, 0, sizeof desc);
+    desc.id = "routegame";
+    desc.title = "Route Game";
+    desc.version = "4.0.0";
+    desc.executable_name = "routegame";
+    shimmy_installer_set_gui_runner(fake_run_gui);
+    g_gui_calls = 0;
+
+    char prog[] = "installer";
+    char *no_args[] = {prog, NULL};
+    check(shimmy_installer_main(&desc, 1, no_args) == 7 && g_gui_calls == 1, "no arguments run the GUI");
+
+    char version[] = "--version";
+    char *ver_args[] = {prog, version, NULL};
+    check(shimmy_installer_main(&desc, 2, ver_args) == 0 && g_gui_calls == 1, "--version answers 0 without the GUI");
+
+    char silent[] = "--silent";
+    char *silent_args[] = {prog, silent, NULL};
+    check(shimmy_installer_main(&desc, 2, silent_args) == 2 && g_gui_calls == 1,
+          "--silent alone is a bad uninstall command line");
+
+    char dir[600];
+    join2(dir, sizeof dir, tmp_root, "route_refused");
+    char err[256];
+    check(shimmy_desktop_mkdir_p(dir, err, sizeof err), "mkdir refused folder");
+    char uninstall[] = "--uninstall";
+    char keep[] = "--keep-user-data";
+    char install_dir[] = "--install-dir";
+    char *refused_args[] = {prog, uninstall, silent, keep, install_dir, dir, NULL};
+    check(shimmy_installer_main(&desc, 6, refused_args) == 1 && g_gui_calls == 1,
+          "a folder with no install marker is refused");
+
+    /* A portable folder uninstalls with --uninstall implied by the silent flags. */
+    join2(dir, sizeof dir, tmp_root, "route_portable");
+    check(shimmy_desktop_mkdir_p(dir, err, sizeof err), "mkdir portable folder");
+    check(shimmy_paths_write_portable_marker(dir, err, sizeof err), "write portable marker");
+    char everything[] = "--remove-everything";
+    char *implied_args[] = {prog, silent, everything, install_dir, dir, NULL};
+    check(shimmy_installer_main(&desc, 5, implied_args) == 0 && g_gui_calls == 1,
+          "silent flags without --uninstall still uninstall");
+    char marker[700];
+    join2(marker, sizeof marker, dir, SHIMMY_PORTABLE_MARKER);
+    check(!file_exists(marker), "the portable install was removed");
+
+    check(shimmy_installer_main(NULL, 1, no_args) == 2, "NULL descriptor answers 2");
+    shimmy_installer_set_gui_runner(NULL);
+}
+
 int main(void)
 {
     char tmp_root[512];
@@ -359,6 +661,9 @@ int main(void)
     check(after_install && strcmp(after_install, SHIMMY_DEFAULT_SUPPORT_URL) == 0,
           "a real install ends on the support link");
     test_support_link();
+    test_multi_media_list();
+    test_multi_media_install(tmp_root);
+    test_installer_main(tmp_root);
 
     shimmy_wizard_destroy(&st);
     shimmy_desktop_uninstall(tmp_root, NULL, 0, true, NULL, 0);
