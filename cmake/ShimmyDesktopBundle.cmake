@@ -6,9 +6,19 @@
 #       and 11 support, long paths, UTF-8 code page) and a resource script holding that manifest,
 #       the optional .ico and a VERSIONINFO block, in the build tree, and compiles it into <tgt>.
 #       A port keeps no .rc or .manifest file. Does nothing when the target platform is not Windows.
+#
+#   SHIMMY_LINUX_DEB_RECOMMENDS
+#       The Debian Recommends line for a Linux port package: the X11 and Wayland client libraries,
+#       xkbcommon, PulseAudio or ALSA, D-Bus and the desktop portal that SDL3 and Shimmy open at run
+#       time. A cache entry, so a port reads it right after FetchContent_MakeAvailable(shimmy), for
+#       example set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "${SHIMMY_LINUX_DEB_RECOMMENDS}").
 
 include_guard(GLOBAL)
 include(CMakeParseArguments)
+
+set(SHIMMY_LINUX_DEB_RECOMMENDS
+    "libx11-6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libpulse0 | libasound2t64, libdbus-1-3, xdg-desktop-portal"
+    CACHE STRING "Debian Recommends for a Linux port package of Shimmy and SDL3" FORCE)
 
 # Answers "a,b,c,d" from the leading numbers of a version such as 1.2.3-unstable.1.
 function(_shimmy_numeric_version version out_var)

@@ -168,6 +168,8 @@ endif()
 
 # Win32 manifest and resources for every port that adds Shimmy.
 include(cmake/ShimmyDesktopBundle.cmake)
+# The keyboard enter guard for ports that build SDL3 from source.
+include(cmake/ShimmySDL3Wayland.cmake)
 
 if(UNIX AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
     add_executable(shimmy_pack_run tools/shimmy_pack_run.c)
@@ -224,6 +226,27 @@ if(BUILD_TESTING)
 
     # Each engine test writes only under its own scratch folder in the build tree.
     set(SHIMMY_TEST_SCRATCH "${CMAKE_CURRENT_BINARY_DIR}/test-scratch")
+    # A port shaped consumer project checks SHIMMY_LINUX_DEB_RECOMMENDS in its scope and
+    # shimmy_patch_sdl3_wayland on a stand in SDL3 target, then runs the patched lookup.
+    if(NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_VERSION VERSION_LESS 3.18)
+        set(SHIMMY_SDL3_WAYLAND_FIXTURE_ARGS
+            --build-generator "${CMAKE_GENERATOR}"
+            --build-makeprogram "${CMAKE_MAKE_PROGRAM}"
+            --build-options "-DSHIMMY_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+                "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}")
+        add_test(NAME test_shimmy_sdl3_wayland
+            COMMAND ${CMAKE_CTEST_COMMAND} --build-and-test
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdl3_wayland" "${SHIMMY_TEST_SCRATCH}/sdl3-wayland"
+                --build-target test_sdl3_wayland ${SHIMMY_SDL3_WAYLAND_FIXTURE_ARGS}
+                --test-command test_sdl3_wayland)
+        set_tests_properties(test_shimmy_sdl3_wayland PROPERTIES PASS_REGULAR_EXPRESSION "5 cases passed")
+        add_test(NAME test_shimmy_sdl3_wayland_drift
+            COMMAND ${CMAKE_CTEST_COMMAND} --build-and-test
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdl3_wayland" "${SHIMMY_TEST_SCRATCH}/sdl3-wayland-drift"
+                ${SHIMMY_SDL3_WAYLAND_FIXTURE_ARGS} -DSHIMMY_FIXTURE_DRIFT=ON)
+        set_tests_properties(test_shimmy_sdl3_wayland_drift PROPERTIES
+            PASS_REGULAR_EXPRESSION "Wayland[ \n]+scancode[ \n]+lookup[ \n]+changed")
+    endif()
     if(UNIX AND CMAKE_NM)
         add_test(NAME test_shimmy_no_sdl COMMAND ${CMAKE_COMMAND}
             -DNM=${CMAKE_NM} -DARCHIVE=$<TARGET_FILE:shimmy>
