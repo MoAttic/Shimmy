@@ -20,7 +20,12 @@
 #include <inttypes.h>
 #include <link.h>
 #include <signal.h>
+#if !defined(__ANDROID__) || (defined(__ANDROID_API__) && __ANDROID_API__ >= 28)
+#define SHIMMY_HAS_POSIX_SPAWN 1
 #include <spawn.h>
+#else
+#define SHIMMY_HAS_POSIX_SPAWN 0
+#endif
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,9 +36,11 @@
 #include <ucontext.h>
 #include <unistd.h>
 
+#if SHIMMY_HAS_POSIX_SPAWN
 extern char **environ;
 
 #define HELPER_FD_MIN 10
+#endif
 #define ALT_STACK_SIZE (128 * 1024)
 
 static const int k_signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
@@ -187,6 +194,10 @@ static int find_exe_base(struct dl_phdr_info *info, size_t size, void *data)
 static bool spawn_helper(const ShimmyCrashConfig *cfg, char *err, size_t err_cap)
 {
     (void)cfg;
+#if !SHIMMY_HAS_POSIX_SPAWN
+    set_err(err, err_cap, "crash: helper spawn requires Android API 28 or newer");
+    return false;
+#else
     char exe[SHIMMY_CRASH_PATH_MAX];
     if (!shimmy_paths_binary_path(exe, sizeof exe)) {
         set_err(err, err_cap, "crash: cannot read the executable path for the helper");
@@ -229,6 +240,7 @@ static bool spawn_helper(const ShimmyCrashConfig *cfg, char *err, size_t err_cap
     g.helper_write_fd = fds[1];
     g.helper_pid = pid;
     return true;
+#endif
 }
 
 bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_cap)
