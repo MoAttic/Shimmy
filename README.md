@@ -5,9 +5,7 @@
 
 Native installer, uninstaller, and crash reporter library for game ports on Windows, Linux, and Android.
 
-<!-- Pending 3x3 matrix screenshot:
-![Shimmy installer, crash report, and uninstaller on Windows, Linux, and Android](assets/shimmy-matrix.png)
--->
+![Installer, uninstaller, and crash report across Windows, Linux, and Android](assets/shimmy-matrix.png)
 
 - **Install modes**: Standard (guided wizard, `version.txt`, per-user data, shortcuts) and Portable (`portable.txt` beside binary, `user/` data, no shortcuts). Never elevates.
 - **Uninstaller**: `game --uninstall` GUI or `--silent` (`--keep-user-data` / `--remove-everything`).
