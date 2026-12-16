@@ -255,7 +255,7 @@ static void print_usage(void)
 {
     fprintf(stderr,
             "Usage: shimmy_pack_run --output <out.run> --installer <bin> --game-bin <bin> "
-            "[--payload <file-or-dir> ...] [--id <game-id>] [--version <ver>]\n");
+            "[--plugin <file> ...] [--payload <file-or-dir> ...] [--id <game-id>] [--version <ver>]\n");
 }
 
 int main(int argc, char **argv)
@@ -267,6 +267,9 @@ int main(int argc, char **argv)
     const char *version = "0.0.0";
     const char *payloads[64];
     size_t payload_count = 0;
+    /* Installer plugins (such as shimmy_backend_x11.so) land beside the installer binary. */
+    const char *plugins[16];
+    size_t plugin_count = 0;
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--output") == 0 && i + 1 < argc) {
@@ -280,8 +283,17 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--version") == 0 && i + 1 < argc) {
             version = argv[++i];
         } else if (strcmp(argv[i], "--payload") == 0 && i + 1 < argc) {
-            if (payload_count < 64)
-                payloads[payload_count++] = argv[++i];
+            if (payload_count >= 64) {
+                fprintf(stderr, "shimmy_pack_run: more than 64 --payload entries\n");
+                return 2;
+            }
+            payloads[payload_count++] = argv[++i];
+        } else if (strcmp(argv[i], "--plugin") == 0 && i + 1 < argc) {
+            if (plugin_count >= 16) {
+                fprintf(stderr, "shimmy_pack_run: more than 16 --plugin entries\n");
+                return 2;
+            }
+            plugins[plugin_count++] = argv[++i];
         } else {
             print_usage();
             return 2;
@@ -310,6 +322,21 @@ int main(int argc, char **argv)
     if (!tar_add_file(&tar, installer_path, inst_entry, 0755)) {
         free(tar.data);
         return 1;
+    }
+
+    for (size_t i = 0; i < plugin_count; ++i) {
+        const char *plugin_name = path_basename(plugins[i]);
+        char plugin_entry[256];
+        int pn = snprintf(plugin_entry, sizeof plugin_entry, "installer/%s", plugin_name);
+        if (pn <= 0 || (size_t)pn >= sizeof plugin_entry || strcmp(plugin_name, installer_name) == 0) {
+            fprintf(stderr, "shimmy_pack_run: invalid plugin name '%s'\n", plugin_name);
+            free(tar.data);
+            return 1;
+        }
+        if (!tar_add_file(&tar, plugins[i], plugin_entry, 0644)) {
+            free(tar.data);
+            return 1;
+        }
     }
 
     char game_entry[256];
