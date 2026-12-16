@@ -738,12 +738,20 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
         char line[SHIMMY_PATH_MAX + 64];
         if (desc->multi_media) {
             char row[SHIMMY_PATH_MAX + 160];
-            snprintf(line, sizeof line, "Media: %zu item%s", state->media_count,
-                     state->media_count == 1 ? "" : "s");
-            for (size_t i = 0; i < state->media_count && strlen(line) + 8 < sizeof line; ++i) {
+            size_t used = (size_t)snprintf(line, sizeof line, "Media: %zu item%s", state->media_count,
+                                           state->media_count == 1 ? "" : "s");
+            if (used >= sizeof line)
+                used = sizeof line - 1;
+            for (size_t i = 0; i < state->media_count && used + 8 < sizeof line; ++i) {
                 shimmy_wizard_media_row_text(&state->media_items[i], row, sizeof row);
-                strncat(line, i == 0 ? ". " : ", ", sizeof line - strlen(line) - 1);
-                strncat(line, row, sizeof line - strlen(line) - 1);
+                int added = snprintf(line + used, sizeof line - used, "%s%s", i == 0 ? ". " : ", ", row);
+                if (added <= 0)
+                    break;
+                used += (size_t)added;
+                if (used >= sizeof line) {
+                    used = sizeof line - 1;
+                    break;
+                }
             }
         } else {
             snprintf(line, sizeof line, "Media: %s", state->media_path);
