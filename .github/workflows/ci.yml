@@ -69,6 +69,7 @@ jobs:
               -e 's/@SHIMMY_VERSION_CODE@/1/g' \
               -e 's/@SHIMMY_VERSION_NAME@/1.0.0/g' \
               -e 's/@SHIMMY_INSTALLER_ACTIVITY@/io.example.game.installer.InstallerActivity/g' \
+              -e 's/@SHIMMY_UNINSTALL_ACTIVITY@/io.example.game.installer.UninstallActivity/g' \
               -e 's/@SHIMMY_CRASH_PROCESS_BLOCK@//g' \
               -e 's/android:minSdkVersion="[0-9]*"/android:minSdkVersion="26"/' \
               android/templates/AndroidManifest.installer.xml.in > build-android/aapt2/AndroidManifest.xml
@@ -99,5 +100,8 @@ jobs:
             android/java/io/shimmy/installer/ShimmyApkZipBuilder.java \
             android/java/io/shimmy/installer/ShimmyLocalSigningKey.java \
             android/java/io/shimmy/installer/ShimmyApkV2Signer.java \
+            android/java/io/shimmy/installer/ShimmyCrashReport.java \
+            android/java/io/shimmy/installer/ShimmyCrashStore.java \
+            android/java/io/shimmy/installer/ShimmyUninstallPlan.java \
             android/tests/ShimmyAndroidTests.java
           java -cp build-android/test-classes ShimmyAndroidTests

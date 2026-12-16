@@ -7,7 +7,8 @@
        @SHIMMY_VERSION_CODE@          Integer versionCode
        @SHIMMY_VERSION_NAME@          Target version string
        @SHIMMY_GAME_ACTIVITY@         Fully-qualified game Activity class
-       @SHIMMY_CRASH_ACTIVITY@        Optional crash reporter Activity running in :crash process
+     hasFragileUserData lets the system uninstaller offer Keep app data, which the Shimmy
+     uninstaller's Keep User Data choice relies on.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="@SHIMMY_GAME_PACKAGE_ID@"
@@ -19,6 +20,7 @@
     <application
         android:label="@SHIMMY_TITLE@"
         android:allowBackup="true"
+        android:hasFragileUserData="true"
         android:extractNativeLibs="false"
         android:isGame="true">
 
@@ -35,11 +37,11 @@
             </intent-filter>
         </activity>
 
-        <!-- Optional isolated crash reporter process snippet:
+        <!-- Shared crash report, started by ShimmyCrash.showPendingIfAny on the next start. -->
         <activity
-            android:name="@SHIMMY_CRASH_ACTIVITY@"
-            android:process=":crash"
-            android:exported="false" />
-        -->
+            android:name="io.shimmy.installer.ShimmyCrashReportActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight"
+            android:configChanges="orientation|screenSize|uiMode" />
     </application>
 </manifest>

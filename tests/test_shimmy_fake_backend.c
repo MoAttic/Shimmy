@@ -86,6 +86,7 @@ static const ShimmyLinuxBackend g_fake = {
     NULL,
     NULL,
     fake_close,
+    NULL,
 };
 
 FAKE_EXPORT const ShimmyLinuxBackend *shimmy_linux_backend_entry(uint32_t abi)

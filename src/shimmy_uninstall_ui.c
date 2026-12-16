@@ -1,0 +1,140 @@
+/* SPDX-License-Identifier: MIT */
+/* Uninstall dialog: Keep User Data or Remove Everything, the plan listed path by path, then
+ * Uninstall on a worker thread. The model is platform independent. */
+
+#include "shimmy/dialog.h"
+#include "shimmy/uninstall.h"
+#include "shimmy_uninstall_ui.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void rebuild_plan(ShimmyDialogModel *m)
+{
+    ShimmyUninstallDialog *d = (ShimmyUninstallDialog *)m->userdata;
+    ShimmyUninstallChoice choice =
+        m->choice == 1 ? SHIMMY_UNINSTALL_REMOVE_EVERYTHING : SHIMMY_UNINSTALL_KEEP_USER_DATA;
+    d->plan_error[0] = '\0';
+    d->plan_ok = shimmy_uninstall_plan(d->desc, &d->paths, choice, &d->env, &d->plan, d->plan_error,
+                                       sizeof d->plan_error);
+    if (d->plan_ok) {
+        int n = snprintf(d->body, sizeof d->body, "%s install in %s\n\n", shimmy_install_mode_name(d->paths.mode),
+                         d->paths.install_dir);
+        if (n > 0 && (size_t)n < sizeof d->body)
+            shimmy_uninstall_format_plan(&d->plan, d->body + n, sizeof d->body - (size_t)n);
+        m->status[0] = '\0';
+        m->status_is_error = false;
+    } else {
+        snprintf(d->body, sizeof d->body, "%s", d->plan_error);
+        snprintf(m->status, sizeof m->status, "This folder cannot be uninstalled.");
+        m->status_is_error = true;
+    }
+    m->buttons[1].enabled = d->plan_ok;
+}
+
+static void uninstall_work(ShimmyDialogModel *m)
+{
+    ShimmyUninstallDialog *d = (ShimmyUninstallDialog *)m->userdata;
+    d->succeeded = shimmy_uninstall_execute(&d->plan, &d->result);
+    d->ran = true;
+}
+
+static void uninstall_done(ShimmyDialogModel *m)
+{
+    ShimmyUninstallDialog *d = (ShimmyUninstallDialog *)m->userdata;
+    const char *title = (d->desc && d->desc->title) ? d->desc->title : "The game";
+    if (d->succeeded) {
+        snprintf(m->heading, sizeof m->heading, "%s is uninstalled", title);
+        snprintf(m->status, sizeof m->status, "Removed %zu, kept %zu.", d->result.removed, d->result.kept);
+        m->status_is_error = false;
+    } else {
+        snprintf(m->heading, sizeof m->heading, "%s is partly uninstalled", title);
+        snprintf(m->status, sizeof m->status, "%zu could not be removed: %.200s", d->result.failed,
+                 d->result.first_error);
+        m->status_is_error = true;
+    }
+    m->choice_count = 0;
+    m->buttons[0] = (ShimmyDialogButton){"Close", SHIMMY_UNINSTALL_BTN_CLOSE, true, true};
+    m->button_count = 1;
+}
+
+static ShimmyDialogAfter uninstall_on_button(ShimmyDialogModel *m, int id, ShimmyDialogHost *host)
+{
+    (void)host;
+    ShimmyUninstallDialog *d = (ShimmyUninstallDialog *)m->userdata;
+    if (id == SHIMMY_UNINSTALL_BTN_UNINSTALL && d->plan_ok && !d->ran) {
+        snprintf(m->status, sizeof m->status, "Removing files...");
+        m->status_is_error = false;
+        return SHIMMY_DIALOG_RUN_WORK;
+    }
+    return SHIMMY_DIALOG_CLOSE;
+}
+
+void shimmy_uninstall_dialog_init(ShimmyUninstallDialog *d,
+                                  ShimmyDialogModel *m,
+                                  const ShimmyGameDescriptor *desc,
+                                  const ShimmyPaths *paths,
+                                  const ShimmyUninstallEnv *env)
+{
+    memset(d, 0, sizeof *d);
+    memset(m, 0, sizeof *m);
+    d->desc = desc;
+    d->paths = *paths;
+    d->env = *env;
+    const char *title = (desc && desc->title) ? desc->title : "Game";
+    m->desc = desc;
+    m->userdata = d;
+    m->on_button = uninstall_on_button;
+    m->on_choice = rebuild_plan;
+    m->work = uninstall_work;
+    m->work_done = uninstall_done;
+    snprintf(m->window_title, sizeof m->window_title, "Uninstall %s", title);
+    snprintf(m->caption, sizeof m->caption, "Uninstall");
+    snprintf(m->heading, sizeof m->heading, "Uninstall %s", title);
+    if (paths->mode == SHIMMY_INSTALL_PORTABLE)
+        snprintf(m->summary, sizeof m->summary,
+                 "Portable copy. Only this folder is touched.\nKeep User Data leaves the user folder and saves in place.");
+    else
+        snprintf(m->summary, sizeof m->summary,
+                 "Removes the game, its shortcuts and its menu icon.\nKeep User Data leaves saves, settings and mods.");
+    m->choices[0] = "Keep User Data (saves, settings, mods, crash reports)";
+    m->choices[1] = "Remove Everything, including user data";
+    m->choice_count = 2;
+    m->choice = 0;
+    m->body = d->body;
+    m->buttons[0] = (ShimmyDialogButton){"Cancel", SHIMMY_UNINSTALL_BTN_CANCEL, false, true};
+    m->buttons[1] = (ShimmyDialogButton){"Uninstall", SHIMMY_UNINSTALL_BTN_UNINSTALL, true, true};
+    m->button_count = 2;
+    rebuild_plan(m);
+}
+
+int shimmy_uninstall_run_gui(const ShimmyGameDescriptor *desc, const ShimmyPaths *paths)
+{
+    return shimmy_uninstall_run_gui_choice(desc, paths, SHIMMY_UNINSTALL_KEEP_USER_DATA);
+}
+
+int shimmy_uninstall_run_gui_choice(const ShimmyGameDescriptor *desc,
+                                    const ShimmyPaths *paths,
+                                    ShimmyUninstallChoice choice)
+{
+    if (!desc || !paths)
+        return 1;
+    ShimmyUninstallDialog *d = (ShimmyUninstallDialog *)malloc(sizeof *d);
+    if (!d)
+        return 1;
+    ShimmyUninstallEnv env;
+    memset(&env, 0, sizeof env);
+    shimmy_paths_env_current(&env.path_env);
+    ShimmyDialogModel m;
+    shimmy_uninstall_dialog_init(d, &m, desc, paths, &env);
+    if (choice == SHIMMY_UNINSTALL_REMOVE_EVERYTHING) {
+        m.choice = 1;
+        m.on_choice(&m);
+    }
+    int rc = shimmy_dialog_run(&m);
+    if (rc == 0 && d->ran && !d->succeeded)
+        rc = 1;
+    free(d);
+    return rc;
+}

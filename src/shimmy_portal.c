@@ -95,10 +95,24 @@ ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
     return SHIMMY_PORTAL_UNAVAILABLE;
 }
 
+ShimmyPortalResult shimmy_portal_open(const char *parent_window,
+                                      const char *uri_or_folder,
+                                      bool folder,
+                                      char *err,
+                                      size_t err_cap)
+{
+    (void)parent_window;
+    (void)uri_or_folder;
+    (void)folder;
+    snprintf(err, err_cap, "portal: built without D-Bus headers");
+    return SHIMMY_PORTAL_UNAVAILABLE;
+}
+
 #else
 
 #include <dbus/dbus.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -494,6 +508,78 @@ done:
         L->dbus_message_unref(call);
     L->dbus_connection_close(conn);
     L->dbus_connection_unref(conn);
+    return result;
+}
+
+ShimmyPortalResult shimmy_portal_open(const char *parent_window,
+                                      const char *uri_or_folder,
+                                      bool folder,
+                                      char *err,
+                                      size_t err_cap)
+{
+    pthread_once(&g_dbus_once, dbus_lib_load);
+    if (!g_dbus.handle) {
+        snprintf(err, err_cap, "%s", g_dbus.load_error);
+        return SHIMMY_PORTAL_UNAVAILABLE;
+    }
+    const DBusLib *L = &g_dbus;
+    if (!uri_or_folder || !uri_or_folder[0]) {
+        snprintf(err, err_cap, "portal: nothing to open");
+        return SHIMMY_PORTAL_UNAVAILABLE;
+    }
+    int dir_fd = -1;
+    if (folder) {
+        dir_fd = open(uri_or_folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dir_fd < 0) {
+            snprintf(err, err_cap, "portal: cannot open folder %s", uri_or_folder);
+            return SHIMMY_PORTAL_UNAVAILABLE;
+        }
+    }
+    DBusError e;
+    L->dbus_error_init(&e);
+    DBusConnection *conn = L->dbus_bus_get_private(DBUS_BUS_SESSION, &e);
+    if (!conn) {
+        snprintf(err, err_cap, "portal: no session bus: %s", e.message ? e.message : "connect failed");
+        L->dbus_error_free(&e);
+        if (dir_fd >= 0)
+            close(dir_fd);
+        return SHIMMY_PORTAL_UNAVAILABLE;
+    }
+    L->dbus_connection_set_exit_on_disconnect(conn, FALSE);
+
+    ShimmyPortalResult result = SHIMMY_PORTAL_UNAVAILABLE;
+    DBusMessage *call = L->dbus_message_new_method_call(k_portal_bus, k_portal_path, "org.freedesktop.portal.OpenURI",
+                                                        folder ? "OpenDirectory" : "OpenURI");
+    if (call) {
+        DBusMessageIter it, dict;
+        const char *parent = parent_window ? parent_window : "";
+        L->dbus_message_iter_init_append(call, &it);
+        bool ok = L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &parent);
+        if (folder)
+            ok = ok && L->dbus_message_iter_append_basic(&it, DBUS_TYPE_UNIX_FD, &dir_fd);
+        else
+            ok = ok && L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &uri_or_folder);
+        ok = ok && L->dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &dict) &&
+             L->dbus_message_iter_close_container(&it, &dict);
+        if (ok) {
+            DBusMessage *reply = L->dbus_connection_send_with_reply_and_block(conn, call, DBUS_TIMEOUT_USE_DEFAULT, &e);
+            if (reply) {
+                result = SHIMMY_PORTAL_CHOSEN;
+                L->dbus_message_unref(reply);
+            } else {
+                snprintf(err, err_cap, "portal: %s failed: %s", folder ? "OpenDirectory" : "OpenURI",
+                         e.message ? e.message : "no reply");
+                L->dbus_error_free(&e);
+            }
+        } else {
+            snprintf(err, err_cap, "portal: cannot build the OpenURI call");
+        }
+        L->dbus_message_unref(call);
+    }
+    L->dbus_connection_close(conn);
+    L->dbus_connection_unref(conn);
+    if (dir_fd >= 0)
+        close(dir_fd);
     return result;
 }
 

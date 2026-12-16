@@ -1,0 +1,205 @@
+/* SPDX-License-Identifier: MIT */
+#if !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include "shimmy/paths.h"
+#include "shimmy/desktop.h"
+#include "shimmy_fs.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
+static void set_err(char *err, size_t cap, const char *msg)
+{
+    if (err && cap)
+        snprintf(err, cap, "%s", msg);
+}
+
+static bool has_text(const char *s)
+{
+    return s && s[0];
+}
+
+const char *shimmy_install_mode_name(ShimmyInstallMode mode)
+{
+    return mode == SHIMMY_INSTALL_PORTABLE ? "Portable" : "Standard";
+}
+
+ShimmyInstallMode shimmy_paths_detect_mode(const char *install_dir)
+{
+    char marker[SHIMMY_PATHS_MAX];
+    if (has_text(install_dir) && shimmy_fs_join(marker, sizeof marker, install_dir, SHIMMY_PORTABLE_MARKER) &&
+        shimmy_fs_exists(marker) && !shimmy_fs_is_dir(marker))
+        return SHIMMY_INSTALL_PORTABLE;
+    return SHIMMY_INSTALL_STANDARD;
+}
+
+void shimmy_paths_env_current(ShimmyPathEnv *env)
+{
+    if (!env)
+        return;
+    memset(env, 0, sizeof *env);
+#if defined(_WIN32)
+    env->local_app_data = getenv("LOCALAPPDATA");
+#else
+    env->home = getenv("HOME");
+    env->xdg_data_home = getenv("XDG_DATA_HOME");
+    env->xdg_state_home = getenv("XDG_STATE_HOME");
+#endif
+}
+
+#if !defined(_WIN32)
+/* XDG base directories must be absolute. A relative value is ignored per the specification. */
+static bool xdg_base(const char *xdg, const char *home, const char *home_rel, char *out, size_t cap)
+{
+    if (has_text(xdg) && xdg[0] == '/') {
+        snprintf(out, cap, "%s", xdg);
+        shimmy_fs_strip_seps(out);
+        return strlen(out) + 1 < cap;
+    }
+    if (!has_text(home))
+        return false;
+    return shimmy_fs_join(out, cap, home, home_rel);
+}
+#endif
+
+bool shimmy_paths_resolve_with(const ShimmyGameDescriptor *desc,
+                               const char *install_dir,
+                               const ShimmyPathEnv *env,
+                               ShimmyPaths *out,
+                               char *err,
+                               size_t err_cap)
+{
+    if (!desc || !has_text(desc->id) || !has_text(install_dir) || !env || !out) {
+        set_err(err, err_cap, "paths: missing descriptor id, install folder or environment");
+        return false;
+    }
+    memset(out, 0, sizeof *out);
+    snprintf(out->install_dir, sizeof out->install_dir, "%s", install_dir);
+    shimmy_fs_strip_seps(out->install_dir);
+    out->mode = shimmy_paths_detect_mode(out->install_dir);
+
+    if (out->mode == SHIMMY_INSTALL_PORTABLE) {
+        if (!shimmy_fs_join(out->user_dir, sizeof out->user_dir, out->install_dir, SHIMMY_PORTABLE_USER_DIR) ||
+            !shimmy_fs_join(out->crash_dir, sizeof out->crash_dir, out->user_dir, SHIMMY_CRASH_DIR_NAME)) {
+            set_err(err, err_cap, "paths: portable folder path is too long");
+            return false;
+        }
+        return true;
+    }
+
+#if defined(_WIN32)
+    if (!has_text(env->local_app_data)) {
+        set_err(err, err_cap, "paths: LOCALAPPDATA is not set");
+        return false;
+    }
+    char base[SHIMMY_PATHS_MAX];
+    snprintf(base, sizeof base, "%s", env->local_app_data);
+    shimmy_fs_strip_seps(base);
+    if (!shimmy_fs_join(out->user_dir, sizeof out->user_dir, base, desc->id) ||
+        !shimmy_fs_join(out->crash_dir, sizeof out->crash_dir, out->user_dir, SHIMMY_CRASH_DIR_NAME)) {
+        set_err(err, err_cap, "paths: user data path is too long");
+        return false;
+    }
+    return true;
+#else
+    char data_base[SHIMMY_PATHS_MAX];
+    char state_base[SHIMMY_PATHS_MAX];
+    char state_game[SHIMMY_PATHS_MAX];
+    if (!xdg_base(env->xdg_data_home, env->home, ".local/share", data_base, sizeof data_base) ||
+        !xdg_base(env->xdg_state_home, env->home, ".local/state", state_base, sizeof state_base)) {
+        set_err(err, err_cap, "paths: neither HOME nor an absolute XDG base folder is set");
+        return false;
+    }
+    if (!shimmy_fs_join(out->user_dir, sizeof out->user_dir, data_base, desc->id) ||
+        !shimmy_fs_join(state_game, sizeof state_game, state_base, desc->id) ||
+        !shimmy_fs_join(out->crash_dir, sizeof out->crash_dir, state_game, SHIMMY_CRASH_DIR_NAME)) {
+        set_err(err, err_cap, "paths: user data path is too long");
+        return false;
+    }
+    return true;
+#endif
+}
+
+bool shimmy_paths_binary_path(char *out, size_t out_cap)
+{
+    if (!out || out_cap == 0)
+        return false;
+#if defined(_WIN32)
+    wchar_t w[MAX_PATH * 4];
+    DWORD n = GetModuleFileNameW(NULL, w, MAX_PATH * 4);
+    if (n == 0 || n >= MAX_PATH * 4)
+        return false;
+    return WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)out_cap, NULL, NULL) > 0;
+#else
+    ssize_t n = readlink("/proc/self/exe", out, out_cap - 1);
+    if (n <= 0 || (size_t)n >= out_cap - 1)
+        return false;
+    out[n] = '\0';
+    return true;
+#endif
+}
+
+bool shimmy_paths_binary_dir(char *out, size_t out_cap)
+{
+    if (!shimmy_paths_binary_path(out, out_cap))
+        return false;
+    char *slash = strrchr(out, '/');
+#if defined(_WIN32)
+    char *bslash = strrchr(out, '\\');
+    if (!slash || (bslash && bslash > slash))
+        slash = bslash;
+#endif
+    if (!slash)
+        return false;
+    if (slash == out)
+        slash[1] = '\0';
+    else
+        *slash = '\0';
+    return true;
+}
+
+bool shimmy_paths_resolve(const ShimmyGameDescriptor *desc, ShimmyPaths *out, char *err, size_t err_cap)
+{
+    char dir[SHIMMY_PATHS_MAX];
+    if (!shimmy_paths_binary_dir(dir, sizeof dir)) {
+        set_err(err, err_cap, "paths: cannot read the running executable path");
+        return false;
+    }
+    ShimmyPathEnv env;
+    shimmy_paths_env_current(&env);
+    return shimmy_paths_resolve_with(desc, dir, &env, out, err, err_cap);
+}
+
+bool shimmy_paths_ensure(const ShimmyPaths *paths, char *err, size_t err_cap)
+{
+    if (!paths)
+        return false;
+    return shimmy_desktop_mkdir_p(paths->user_dir, err, err_cap) &&
+           shimmy_desktop_mkdir_p(paths->crash_dir, err, err_cap);
+}
+
+bool shimmy_paths_write_portable_marker(const char *dir, char *err, size_t err_cap)
+{
+    char marker[SHIMMY_PATHS_MAX];
+    if (!has_text(dir) || !shimmy_fs_join(marker, sizeof marker, dir, SHIMMY_PORTABLE_MARKER)) {
+        set_err(err, err_cap, "paths: portable marker path is invalid");
+        return false;
+    }
+    static const char text[] =
+        "This file selects Portable mode.\n"
+        "Every save, setting and crash report stays in the user folder beside the game.\n"
+        "Delete this file to use the Standard per-user folders instead.\n";
+    return shimmy_fs_write(marker, text, sizeof text - 1, err, err_cap);
+}

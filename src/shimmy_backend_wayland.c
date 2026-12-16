@@ -10,6 +10,7 @@
 #include "xdg-shell-client-protocol.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -72,6 +73,7 @@ struct ShimmyLinuxWindow {
     int pointer_x;
     int pointer_y;
     uint32_t press_serial;
+    uint32_t input_serial;
     double scroll_acc;
 
     struct xkb_context *xkb;
@@ -82,6 +84,13 @@ struct ShimmyLinuxWindow {
     uint32_t repeat_key;
     int timer_fd;
     int epoll_fd;
+
+    struct wl_data_device_manager *ddm;
+    uint32_t ddm_version;
+    struct wl_data_device *data_device;
+    struct wl_data_source *clip_source;
+    char *clip_text;
+    size_t clip_len;
 };
 
 static void emit(ShimmyLinuxWindow *w, ShimmyLinuxEvent *ev)
@@ -316,6 +325,7 @@ static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, ui
     if (!mapped)
         return;
     w->press_serial = serial;
+    w->input_serial = serial;
     ShimmyLinuxEvent ev;
     memset(&ev, 0, sizeof ev);
     ev.type = SHIMMY_LEV_POINTER_BUTTON;
@@ -513,7 +523,6 @@ static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uin
                          uint32_t state)
 {
     (void)k;
-    (void)serial;
     (void)time;
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
     uint32_t keycode = key + 8u;
@@ -522,6 +531,7 @@ static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uin
             stop_repeat(w);
         return;
     }
+    w->input_serial = serial;
     emit_key(w, keycode);
     if (w->keymap && xkb_keymap_key_repeats(w->keymap, keycode) && w->repeat_rate > 0 && w->timer_fd >= 0) {
         w->repeat_key = keycode;
@@ -621,6 +631,9 @@ static void registry_global(void *data, struct wl_registry *reg, uint32_t name, 
         w->deco_manager = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (strcmp(iface, zxdg_exporter_v2_interface.name) == 0 && !w->exporter) {
         w->exporter = wl_registry_bind(reg, name, &zxdg_exporter_v2_interface, 1);
+    } else if (strcmp(iface, wl_data_device_manager_interface.name) == 0 && !w->ddm) {
+        w->ddm_version = min_u32(version, 3);
+        w->ddm = wl_registry_bind(reg, name, &wl_data_device_manager_interface, w->ddm_version);
     }
 }
 
@@ -633,6 +646,171 @@ static void registry_global_remove(void *data, struct wl_registry *reg, uint32_t
 
 static const struct wl_registry_listener registry_listener = {registry_global, registry_global_remove};
 
+/* ---- clipboard ---- */
+
+static const char *const k_text_mimes[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"};
+
+static void clip_forget(ShimmyLinuxWindow *w)
+{
+    if (w->clip_source) {
+        wl_data_source_destroy(w->clip_source);
+        w->clip_source = NULL;
+    }
+    free(w->clip_text);
+    w->clip_text = NULL;
+    w->clip_len = 0;
+}
+
+static void source_target(void *data, struct wl_data_source *s, const char *mime)
+{
+    (void)data;
+    (void)s;
+    (void)mime;
+}
+
+/* The receiving client reads the text from fd. The write blocks only until that client drains it. */
+static void source_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd)
+{
+    (void)mime;
+    ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
+    if (s == w->clip_source && w->clip_text) {
+        int flags = fcntl(fd, F_GETFL);
+        if (flags >= 0)
+            fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+        const char *p = w->clip_text;
+        size_t left = w->clip_len;
+        while (left > 0) {
+            ssize_t n = write(fd, p, left);
+            if (n < 0) {
+                if (errno == EINTR)
+                    continue;
+                break;
+            }
+            p += n;
+            left -= (size_t)n;
+        }
+    }
+    close(fd);
+}
+
+static void source_cancelled(void *data, struct wl_data_source *s)
+{
+    ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
+    if (s == w->clip_source)
+        clip_forget(w);
+    else
+        wl_data_source_destroy(s);
+}
+
+static void source_dnd_drop_performed(void *data, struct wl_data_source *s)
+{
+    (void)data;
+    (void)s;
+}
+
+static void source_dnd_finished(void *data, struct wl_data_source *s)
+{
+    (void)data;
+    (void)s;
+}
+
+static void source_action(void *data, struct wl_data_source *s, uint32_t action)
+{
+    (void)data;
+    (void)s;
+    (void)action;
+}
+
+static const struct wl_data_source_listener source_listener = {
+    source_target, source_send, source_cancelled, source_dnd_drop_performed, source_dnd_finished, source_action,
+};
+
+/* The dialog never reads the clipboard or accepts drops, so every incoming offer is released. */
+static void device_data_offer(void *data, struct wl_data_device *d, struct wl_data_offer *offer)
+{
+    (void)data;
+    (void)d;
+    (void)offer;
+}
+
+static void device_enter(void *data, struct wl_data_device *d, uint32_t serial, struct wl_surface *surface,
+                         wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *offer)
+{
+    (void)data;
+    (void)d;
+    (void)serial;
+    (void)surface;
+    (void)x;
+    (void)y;
+    if (offer)
+        wl_data_offer_destroy(offer);
+}
+
+static void device_leave(void *data, struct wl_data_device *d)
+{
+    (void)data;
+    (void)d;
+}
+
+static void device_motion(void *data, struct wl_data_device *d, uint32_t time, wl_fixed_t x, wl_fixed_t y)
+{
+    (void)data;
+    (void)d;
+    (void)time;
+    (void)x;
+    (void)y;
+}
+
+static void device_drop(void *data, struct wl_data_device *d)
+{
+    (void)data;
+    (void)d;
+}
+
+static void device_selection(void *data, struct wl_data_device *d, struct wl_data_offer *offer)
+{
+    (void)data;
+    (void)d;
+    if (offer)
+        wl_data_offer_destroy(offer);
+}
+
+static const struct wl_data_device_listener device_listener = {
+    device_data_offer, device_enter, device_leave, device_motion, device_drop, device_selection,
+};
+
+static bool wl_set_clipboard(ShimmyLinuxWindow *w, const char *text, char *err, size_t err_cap)
+{
+    if (!w->ddm || !w->seat) {
+        snprintf(err, err_cap, "the compositor offers no wl_data_device_manager");
+        return false;
+    }
+    if (!w->data_device) {
+        w->data_device = wl_data_device_manager_get_data_device(w->ddm, w->seat);
+        wl_data_device_add_listener(w->data_device, &device_listener, w);
+    }
+    if (!w->input_serial) {
+        snprintf(err, err_cap, "no input event has reached the window yet");
+        return false;
+    }
+    clip_forget(w);
+    size_t len = strlen(text ? text : "");
+    w->clip_text = (char *)malloc(len + 1);
+    if (!w->clip_text) {
+        snprintf(err, err_cap, "out of memory");
+        return false;
+    }
+    memcpy(w->clip_text, text ? text : "", len + 1);
+    w->clip_len = len;
+    w->clip_source = wl_data_device_manager_create_data_source(w->ddm);
+    wl_data_source_add_listener(w->clip_source, &source_listener, w);
+    for (size_t i = 0; i < sizeof k_text_mimes / sizeof k_text_mimes[0]; ++i)
+        wl_data_source_offer(w->clip_source, k_text_mimes[i]);
+    wl_data_device_set_selection(w->data_device, w->clip_source, w->input_serial);
+    wl_display_flush(w->display);
+    return true;
+}
+
 /* ---- vtable ---- */
 
 static void wl_close_window(ShimmyLinuxWindow *w)
@@ -640,6 +818,15 @@ static void wl_close_window(ShimmyLinuxWindow *w)
     if (!w)
         return;
     stop_repeat(w);
+    clip_forget(w);
+    if (w->data_device) {
+        if (w->ddm_version >= 2)
+            wl_data_device_release(w->data_device);
+        else
+            wl_data_device_destroy(w->data_device);
+    }
+    if (w->ddm)
+        wl_data_device_manager_destroy(w->ddm);
     for (int i = 0; i < WL_BUFFER_COUNT; ++i) {
         if (w->buffers[i].buffer)
             wl_buffer_destroy(w->buffers[i].buffer);
@@ -886,6 +1073,7 @@ static const ShimmyLinuxBackend g_wayland_backend = {
     wl_begin_move,
     wl_parent_handle,
     wl_close_window,
+    wl_set_clipboard,
 };
 
 const ShimmyLinuxBackend *shimmy_linux_wayland_backend(void)

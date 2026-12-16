@@ -131,6 +131,10 @@ struct ShimmyGameDescriptor {
     ShimmyInstallBinaryFn install_binary;
     ShimmyRegisterShortcutsFn register_shortcuts;
     ShimmyLaunchGameFn launch_game;
+
+    /* New issue page for the crash dialog's Report Issue button, e.g.
+     * "https://example.org/owner/game/issues/new". NULL hides the button. */
+    const char *issue_url;
 };
 
 typedef struct {

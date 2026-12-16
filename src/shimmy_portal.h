@@ -31,6 +31,15 @@ ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
                                       char *err,
                                       size_t err_cap);
 
+/* Asks the portal OpenURI interface to open a web link (OpenURI) or show a local folder
+ * (OpenDirectory). Answers CHOSEN when the portal accepted the request and UNAVAILABLE with the
+ * cause in err when no portal answered, so the caller can fall back to xdg-open. */
+ShimmyPortalResult shimmy_portal_open(const char *parent_window,
+                                      const char *uri_or_folder,
+                                      bool folder,
+                                      char *err,
+                                      size_t err_cap);
+
 /* Decodes a file:// URI into a local path. False for other schemes or bad escapes. */
 bool shimmy_portal_uri_to_path(const char *uri, char *out_path, size_t out_cap);
 

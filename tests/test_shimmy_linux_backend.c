@@ -133,9 +133,9 @@ static void fake_close(ShimmyLinuxWindow *w)
 
 static const ShimmyLinuxBackend g_fake_backends[2] = {
     {SHIMMY_LINUX_BACKEND_ABI, "wayland", open0, fake_wait_fd, fake_prepare, fake_dispatch, fake_present, NULL, NULL,
-     fake_close},
+     fake_close, NULL},
     {SHIMMY_LINUX_BACKEND_ABI, "x11", open1, fake_wait_fd, fake_prepare, fake_dispatch, fake_present, NULL, NULL,
-     fake_close},
+     fake_close, NULL},
 };
 
 static const ShimmyLinuxBackend *fake_acquire(void *ctx, char *err, size_t cap)

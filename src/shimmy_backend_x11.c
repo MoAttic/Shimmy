@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include <X11/Xlib.h>
+#include <X11/Xatom.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 
@@ -31,12 +32,22 @@ struct ShimmyLinuxWindow {
     XImage *ximg;
     uint8_t *xbuf;
     Atom wm_delete;
+
+    Atom a_clipboard;
+    Atom a_targets;
+    Atom a_utf8;
+    Atom a_text_plain_utf8;
+    Atom a_text_plain;
+    Time last_input_time;
+    char *clip_text;
+    size_t clip_len;
 };
 
 static void x11_close(ShimmyLinuxWindow *w)
 {
     if (!w)
         return;
+    free(w->clip_text);
     if (w->ximg) {
         w->ximg->data = NULL;
         XDestroyImage(w->ximg);
@@ -97,6 +108,11 @@ static ShimmyLinuxWindow *x11_open(const ShimmyLinuxWindowConfig *cfg, char *err
     }
 
     w->wm_delete = XInternAtom(w->dpy, "WM_DELETE_WINDOW", False);
+    w->a_clipboard = XInternAtom(w->dpy, "CLIPBOARD", False);
+    w->a_targets = XInternAtom(w->dpy, "TARGETS", False);
+    w->a_utf8 = XInternAtom(w->dpy, "UTF8_STRING", False);
+    w->a_text_plain_utf8 = XInternAtom(w->dpy, "text/plain;charset=utf-8", False);
+    w->a_text_plain = XInternAtom(w->dpy, "text/plain", False);
     XSetWMProtocols(w->dpy, w->win, &w->wm_delete, 1);
     XSelectInput(w->dpy, w->win,
                  ExposureMask | ButtonPressMask | PointerMotionMask | KeyPressMask | StructureNotifyMask |
@@ -184,6 +200,57 @@ static void translate_key(ShimmyLinuxWindow *w, XKeyEvent *kev)
     }
 }
 
+/* Answers one ICCCM selection request for the clipboard text this window owns. */
+static void answer_selection(ShimmyLinuxWindow *w, const XSelectionRequestEvent *req)
+{
+    XSelectionEvent reply;
+    memset(&reply, 0, sizeof reply);
+    reply.type = SelectionNotify;
+    reply.display = req->display;
+    reply.requestor = req->requestor;
+    reply.selection = req->selection;
+    reply.target = req->target;
+    reply.time = req->time;
+    reply.property = None;
+    Atom prop = req->property != None ? req->property : req->target;
+    if (req->selection == w->a_clipboard && w->clip_text) {
+        if (req->target == w->a_targets) {
+            Atom offered[] = {w->a_targets, w->a_utf8, w->a_text_plain_utf8, w->a_text_plain, XA_STRING};
+            XChangeProperty(w->dpy, req->requestor, prop, XA_ATOM, 32, PropModeReplace, (unsigned char *)offered,
+                            (int)(sizeof offered / sizeof offered[0]));
+            reply.property = prop;
+        } else if (req->target == w->a_utf8 || req->target == w->a_text_plain_utf8 ||
+                   req->target == w->a_text_plain || req->target == XA_STRING) {
+            XChangeProperty(w->dpy, req->requestor, prop, req->target, 8, PropModeReplace,
+                            (const unsigned char *)w->clip_text, (int)w->clip_len);
+            reply.property = prop;
+        }
+    }
+    XSendEvent(w->dpy, req->requestor, False, NoEventMask, (XEvent *)&reply);
+    XFlush(w->dpy);
+}
+
+static bool x11_set_clipboard(ShimmyLinuxWindow *w, const char *text, char *err, size_t err_cap)
+{
+    size_t len = strlen(text ? text : "");
+    char *copy = (char *)malloc(len + 1);
+    if (!copy) {
+        snprintf(err, err_cap, "out of memory");
+        return false;
+    }
+    memcpy(copy, text ? text : "", len + 1);
+    free(w->clip_text);
+    w->clip_text = copy;
+    w->clip_len = len;
+    XSetSelectionOwner(w->dpy, w->a_clipboard, w->win, w->last_input_time ? w->last_input_time : CurrentTime);
+    if (XGetSelectionOwner(w->dpy, w->a_clipboard) != w->win) {
+        snprintf(err, err_cap, "the X server did not grant the CLIPBOARD selection");
+        return false;
+    }
+    XFlush(w->dpy);
+    return true;
+}
+
 static bool x11_dispatch(ShimmyLinuxWindow *w)
 {
     while (XPending(w->dpy) > 0) {
@@ -214,7 +281,18 @@ static bool x11_dispatch(ShimmyLinuxWindow *w)
             ev.y = -1;
             emit(w, &ev);
             break;
+        case SelectionRequest:
+            answer_selection(w, &xe.xselectionrequest);
+            break;
+        case SelectionClear:
+            if (xe.xselectionclear.selection == w->a_clipboard) {
+                free(w->clip_text);
+                w->clip_text = NULL;
+                w->clip_len = 0;
+            }
+            break;
         case ButtonPress:
+            w->last_input_time = xe.xbutton.time;
             ev.x = xe.xbutton.x;
             ev.y = xe.xbutton.y;
             if (xe.xbutton.button == Button4 || xe.xbutton.button == Button5) {
@@ -229,6 +307,7 @@ static bool x11_dispatch(ShimmyLinuxWindow *w)
             emit(w, &ev);
             break;
         case KeyPress:
+            w->last_input_time = xe.xkey.time;
             translate_key(w, &xe.xkey);
             break;
         default:
@@ -271,6 +350,7 @@ static const ShimmyLinuxBackend g_x11_backend = {
     NULL,
     x11_parent_handle,
     x11_close,
+    x11_set_clipboard,
 };
 
 SHIMMY_PLUGIN_EXPORT const ShimmyLinuxBackend *shimmy_linux_backend_entry(uint32_t abi)

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.16)
-project(Shimmy VERSION 0.1.0 LANGUAGES C)
+project(Shimmy VERSION 0.2.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -17,12 +17,25 @@ set(SHIMMY_SOURCES
     src/shimmy_desktop.c
     src/shimmy_wizard.c
     src/shimmy_render.c
+    src/shimmy_fs.c
+    src/shimmy_paths.c
+    src/shimmy_crash.c
+    src/shimmy_crash_record.c
+    src/shimmy_crash_ui.c
+    src/shimmy_uninstall.c
+    src/shimmy_uninstall_ui.c
+    src/shimmy_dialog_render.c
 )
+if(WIN32)
+    list(APPEND SHIMMY_SOURCES src/shimmy_crash_win32.c)
+else()
+    list(APPEND SHIMMY_SOURCES src/shimmy_crash_posix.c)
+endif()
 
 set(SHIMMY_GUI_READY OFF)
 if(SHIMMY_BUILD_GUI)
     if(WIN32)
-        list(APPEND SHIMMY_SOURCES src/shimmy_win32.c)
+        list(APPEND SHIMMY_SOURCES src/shimmy_win32.c src/shimmy_win32_dialog.c)
         set(SHIMMY_GUI_READY ON)
     elseif(UNIX AND NOT APPLE)
         # Native Wayland is always built in. The core links no X11 library.
@@ -68,6 +81,7 @@ if(SHIMMY_BUILD_GUI)
             src/shimmy_linux_select.c
             src/shimmy_backend_wayland.c
             src/shimmy_portal.c
+            src/shimmy_linux_dialog.c
             ${SHIMMY_WL_GENERATED_HEADERS}
         )
         set(SHIMMY_GUI_READY ON)
@@ -83,11 +97,20 @@ if(SHIMMY_BUILD_GUI)
     endif()
 endif()
 
+if(NOT SHIMMY_GUI_READY)
+    list(APPEND SHIMMY_SOURCES src/shimmy_dialog_none.c)
+endif()
+
 add_library(shimmy STATIC ${SHIMMY_SOURCES})
 target_include_directories(shimmy PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
+target_compile_definitions(shimmy PRIVATE SHIMMY_LIBRARY_VERSION="${PROJECT_VERSION}")
+if(WIN32)
+    # Windows 10 APIs: process handle lists for the crash helper and thread stack guarantees.
+    target_compile_definitions(shimmy PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+endif()
 
 if(NOT MSVC)
     target_compile_options(shimmy PRIVATE -Wall -Wextra -Werror)
@@ -210,6 +233,20 @@ if(BUILD_TESTING)
     shimmy_add_c_test(test_shimmy_wizard tests/test_shimmy_wizard.c)
     shimmy_add_c_test(test_shimmy_render tests/test_shimmy_render.c)
 
+    # Each engine test writes only under its own scratch folder in the build tree.
+    set(SHIMMY_TEST_SCRATCH "${CMAKE_CURRENT_BINARY_DIR}/test-scratch")
+    shimmy_add_c_test(test_shimmy_paths tests/test_shimmy_paths.c "${SHIMMY_TEST_SCRATCH}/paths")
+    shimmy_add_c_test(test_shimmy_crash tests/test_shimmy_crash.c "${SHIMMY_TEST_SCRATCH}/crash")
+    shimmy_add_c_test(test_shimmy_uninstall tests/test_shimmy_uninstall.c "${SHIMMY_TEST_SCRATCH}/uninstall")
+    shimmy_add_c_test(test_shimmy_dialog tests/test_shimmy_dialog.c "${SHIMMY_TEST_SCRATCH}/dialog")
+    foreach(t test_shimmy_paths test_shimmy_crash test_shimmy_uninstall test_shimmy_dialog)
+        target_include_directories(${t} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    endforeach()
+    if(SHIMMY_GUI_READY AND UNIX AND NOT APPLE)
+        # The dialog test drives the real Linux dialog session on a scripted fake backend.
+        target_compile_definitions(test_shimmy_dialog PRIVATE SHIMMY_TEST_LINUX_DIALOG=1)
+    endif()
+
     if(SHIMMY_GUI_READY AND UNIX AND NOT APPLE)
         # A fake backend module proves the real dlopen loader and the fallback order.
         add_library(test_shimmy_fake_backend MODULE tests/test_shimmy_fake_backend.c)
@@ -266,6 +303,9 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyApkZipBuilder.java"
                 "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyLocalSigningKey.java"
                 "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyApkV2Signer.java"
+                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyCrashReport.java"
+                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyCrashStore.java"
+                "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer/ShimmyUninstallPlan.java"
                 "${CMAKE_CURRENT_SOURCE_DIR}/android/tests/ShimmyAndroidTests.java"
             )
             add_custom_command(

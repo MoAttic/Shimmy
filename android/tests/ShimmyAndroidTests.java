@@ -2,6 +2,9 @@
 import io.shimmy.installer.ShimmyAndroidConfig;
 import io.shimmy.installer.ShimmyApkV2Signer;
 import io.shimmy.installer.ShimmyApkZipBuilder;
+import io.shimmy.installer.ShimmyCrashReport;
+import io.shimmy.installer.ShimmyCrashStore;
+import io.shimmy.installer.ShimmyUninstallPlan;
 import io.shimmy.installer.ShimmyLocalSigningKey;
 import io.shimmy.installer.ShimmyMediaExtractor;
 import io.shimmy.installer.ShimmyVersion;
@@ -592,6 +595,121 @@ public final class ShimmyAndroidTests {
         testLauncherIconOverride();
         testStreamingBuildAndSign();
         testStreamingUnderSmallHeap();
+        testCrashReportFormat();
+        testCrashStoreHandoff();
+        testUninstallPlan();
         System.out.println("ShimmyAndroidTests passed (" + passed + " assertions).");
+    }
+
+    private static File freshDir(String name) throws IOException {
+        File dir = Files.createTempDirectory("shimmy-" + name).toFile();
+        dir.deleteOnExit();
+        return dir;
+    }
+
+    private static void testCrashReportFormat() {
+        ShimmyCrashReport.Header header = new ShimmyCrashReport.Header(
+            "example-game", "Example Game", "1.2.0", "Android 15 (API 35)", "arm64-v8a", 4242);
+        IllegalStateException error = new IllegalStateException("level 3\nfailed");
+        Thread thread = new Thread("render");
+        ShimmyCrashReport rec = ShimmyCrashReport.fromThrowable(header, thread, error, 86400L);
+        String text = rec.toRecordText();
+        check(text.startsWith("format=shimmy-crash-1\n"), "record starts with the format line");
+        check(text.contains("exception_message=level 3 failed\n"), "a line break in a value becomes a space");
+        check(text.contains("\nstack=java.lang.IllegalStateException: level 3\n"), "stack lines are recorded");
+        check(text.endsWith("end=1\n"), "record ends with the end marker");
+
+        ShimmyCrashReport back = ShimmyCrashReport.parse(text);
+        check(back != null && back.getLong("pid") == 4242 && back.get("title").equals("Example Game"),
+              "record roundtrips");
+        check(back.what().equals("java.lang.IllegalStateException"), "what names the exception class");
+        check(back.getStack().size() >= 2, "stack roundtrips");
+        check(back.bundleName().equals("19700102-000000-4242"), "bundle name is UTC stamp and pid");
+
+        String report = back.formatReport(null, null);
+        check(report.startsWith("Example Game crash report\n\n"), "report heading");
+        check(report.contains("Game: Example Game 1.2.0 (example-game)\n"), "report game line");
+        check(report.contains("Platform: android, Android 15 (API 35), arm64-v8a\n"), "report platform line");
+        check(report.contains("Time: 1970-01-02 00:00:00 UTC\n"), "report time line");
+        check(report.contains("Thread: render\n"), "report thread line");
+        check(report.contains("Exception: java.lang.IllegalStateException: level 3 failed\n"), "report exception");
+        check(report.contains("\nStack:\n"), "report stack section");
+
+        ShimmyCrashReport nativeRec = ShimmyCrashReport.parse(
+            "format=shimmy-crash-1\npid=7\ntime_unix=0\nsignal=11\nsignal_name=SIGSEGV\nsignal_code=1\n"
+            + "fault_address=0x0000000000000000\nprogram_counter=0x0000000000401234\nend=1\n");
+        check(nativeRec != null && nativeRec.what().equals("SIGSEGV"), "a native record parses");
+        check(nativeRec.formatReport("Example Game", "1.2.0").contains("Signal: SIGSEGV (11), code 1\n"),
+              "a native record formats with the fallback title");
+        check(ShimmyCrashReport.parse("format=other\n") == null, "a foreign record is refused");
+
+        check(back.issueTitle(null, null).equals("Crash: java.lang.IllegalStateException in Example Game 1.2.0"),
+              "issue title");
+        String link = ShimmyCrashReport.issueLink("https://example.org/o/g/issues/new",
+            "Crash: SIGSEGV in Example Game 1.2.0", "A b&c\n", 1800);
+        check(link.equals("https://example.org/o/g/issues/new?title=Crash%3A%20SIGSEGV%20in%20Example%20Game%201.2.0"
+            + "&body=A%20b%26c%0A"), "issue link encodes like the C library");
+        check(ShimmyCrashReport.issueLink("https://example.org/new?labels=crash", "t", null, 10)
+            .equals("https://example.org/new?labels=crash&title=t"), "an existing query joins with &");
+        StringBuilder longReport = new StringBuilder();
+        for (int i = 0; i < 100; i++) {
+            longReport.append("0123456789abcdefghijklmnopqrstu\n");
+        }
+        String cut = ShimmyCrashReport.issueLink("https://e.org/n", "t", longReport.toString(), 100);
+        check(cut.contains("full%20report"), "a cut body points at the full report");
+        check(ShimmyCrashReport.issueLink(null, "t", "r", 10) == null, "no issue url builds no link");
+    }
+
+    private static void testCrashStoreHandoff() throws IOException {
+        File dir = freshDir("crash");
+        ShimmyCrashReport.Header header = new ShimmyCrashReport.Header(
+            "example-game", "Example Game", "1.2.0", "Android 15", "arm64-v8a", 99);
+        final Throwable[] seen = new Throwable[1];
+        Thread.UncaughtExceptionHandler previous = (t, e) -> seen[0] = e;
+        Thread.UncaughtExceptionHandler h = ShimmyCrashStore.handler(dir, header, previous);
+        RuntimeException boom = new RuntimeException("boom");
+        h.uncaughtException(Thread.currentThread(), boom);
+        check(seen[0] == boom, "the previous handler still receives the exception");
+        check(new File(dir, "pending-99.crash").isFile(), "the handler wrote the pending record synchronously");
+
+        Files.write(new File(dir, "pending-5.crash").toPath(), "torn".getBytes(StandardCharsets.UTF_8));
+        ShimmyCrashStore.Bundle b = ShimmyCrashStore.collect(dir, "Example Game", "1.2.0");
+        check(b != null && b.record.getLong("pid") == 99, "collect finds the record");
+        check(b.reportFile().isFile() && new File(b.dir, ShimmyCrashStore.RAW_FILE).isFile(),
+              "bundle holds report.txt and crash.txt");
+        check(b.report.contains("Exception: java.lang.RuntimeException: boom"), "bundle report names the exception");
+        check(!new File(dir, "pending-99.crash").exists(), "the pending record moved");
+        check(new File(dir, "pending-5.crash.unreadable").isFile(), "a torn record is set aside");
+        check(ShimmyCrashStore.collect(dir, "Example Game", "1.2.0") == null, "a second collect finds nothing");
+    }
+
+    private static void testUninstallPlan() throws IOException {
+        File files = freshDir("files");
+        File cache = freshDir("cache");
+        File out = freshDir("out");
+        new File(files, ShimmyUninstallPlan.SIGNING_DIR).mkdirs();
+        Files.write(new File(files, "shimmy_signing/key.p12").toPath(), new byte[] {1});
+        new File(cache, "shimmy_stage/assets").mkdirs();
+        Files.write(new File(cache, "shimmy_input_disc.iso").toPath(), new byte[] {1});
+        Files.write(new File(cache, "example-game_unsigned.apk").toPath(), new byte[] {1});
+        Files.write(new File(cache, "unrelated.bin").toPath(), new byte[] {1});
+        Files.write(new File(out, "example-game.apk").toPath(), new byte[] {1});
+
+        ShimmyUninstallPlan keep = ShimmyUninstallPlan.build(ShimmyUninstallPlan.Choice.KEEP_USER_DATA,
+            "example-game", "io.example.game", files, cache, out);
+        check(keep.getRemove().size() == 4, "keep removes staged media, input, unsigned and built APKs");
+        check(keep.getKeep().size() == 1, "keep keeps the signing key");
+        check(keep.packageUri().equals("package:io.example.game"), "package uri names the game package");
+        check(keep.systemDialogHint().contains("tick Keep app data"), "keep hint asks to tick the box");
+        check(keep.describe().contains("Keep    ") && keep.describe().contains("Remove  "), "keep plan text");
+
+        ShimmyUninstallPlan all = ShimmyUninstallPlan.build(ShimmyUninstallPlan.Choice.REMOVE_EVERYTHING,
+            "example-game", "io.example.game", files, cache, out);
+        check(all.getRemove().size() == 5 && all.getKeep().isEmpty(), "everything removes the signing key too");
+        check(all.systemDialogHint().contains("leave Keep app data clear"), "everything hint");
+        check(all.executeFiles() == 0, "everything removes every installer file");
+        check(!new File(files, ShimmyUninstallPlan.SIGNING_DIR).exists(), "signing key is gone");
+        check(!new File(cache, "shimmy_stage").exists(), "staged media is gone");
+        check(new File(cache, "unrelated.bin").isFile(), "unrelated cache files stay");
     }
 }

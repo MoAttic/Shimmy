@@ -23,7 +23,7 @@
 extern "C" {
 #endif
 
-#define SHIMMY_LINUX_BACKEND_ABI 1u
+#define SHIMMY_LINUX_BACKEND_ABI 2u
 #define SHIMMY_LINUX_BACKEND_ENTRY "shimmy_linux_backend_entry"
 #define SHIMMY_LINUX_X11_PLUGIN_FILE "shimmy_backend_x11.so"
 
@@ -99,6 +99,9 @@ typedef struct ShimmyLinuxBackend {
     /* Writes the portal parent window handle ("wayland:..." or "x11:..."). NULL or false for none. */
     bool (*parent_handle)(ShimmyLinuxWindow *win, char *out, size_t out_cap);
     void (*close)(ShimmyLinuxWindow *win);
+    /* Offers UTF-8 text as the clipboard selection after a user input event. The window keeps
+     * serving it until another client takes the selection or the window closes. NULL for none. */
+    bool (*set_clipboard)(ShimmyLinuxWindow *win, const char *text, char *err, size_t err_cap);
 } ShimmyLinuxBackend;
 
 typedef const ShimmyLinuxBackend *(*ShimmyLinuxBackendEntryFn)(uint32_t abi);

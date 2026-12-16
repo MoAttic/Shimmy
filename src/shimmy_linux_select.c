@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "shimmy/linux_backend.h"
+#include "shimmy_linux_internal.h"
 
 #include <dlfcn.h>
 #include <stdio.h>
@@ -177,6 +178,11 @@ size_t shimmy_linux_default_candidates(ShimmyLinuxBackendCandidate *out, size_t 
     return 2;
 }
 
+static int run_wizard_session(void *ctx, const ShimmyLinuxBackend *be, bool *opened, char *err, size_t err_cap)
+{
+    return shimmy_linux_session_run((const ShimmyGameDescriptor *)ctx, be, opened, err, err_cap);
+}
+
 int shimmy_linux_run_with(const ShimmyGameDescriptor *desc,
                           const ShimmyLinuxBackendCandidate *candidates,
                           size_t candidate_count,
@@ -184,6 +190,19 @@ int shimmy_linux_run_with(const ShimmyGameDescriptor *desc,
                           size_t chosen_cap,
                           char *err,
                           size_t err_cap)
+{
+    return shimmy_linux_run_candidates(candidates, candidate_count, run_wizard_session, (void *)desc, chosen,
+                                       chosen_cap, err, err_cap);
+}
+
+int shimmy_linux_run_candidates(const ShimmyLinuxBackendCandidate *candidates,
+                                size_t candidate_count,
+                                ShimmyLinuxSessionFn run,
+                                void *ctx,
+                                char *chosen,
+                                size_t chosen_cap,
+                                char *err,
+                                size_t err_cap)
 {
     if (chosen && chosen_cap)
         chosen[0] = '\0';
@@ -204,7 +223,7 @@ int shimmy_linux_run_with(const ShimmyGameDescriptor *desc,
             continue;
         }
         bool opened = false;
-        int rc = shimmy_linux_session_run(desc, be, &opened, cause, sizeof cause);
+        int rc = run(ctx, be, &opened, cause, sizeof cause);
         c->release(c->ctx);
         if (!opened) {
             snprintf(line, sizeof line, "%s: %s", c->name, cause[0] ? cause : "window did not open");
