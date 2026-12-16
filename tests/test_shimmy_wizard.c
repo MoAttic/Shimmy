@@ -178,6 +178,63 @@ static bool mock_launch(const ShimmyGameDescriptor *desc,
     return binary_path && binary_path[0];
 }
 
+typedef struct {
+    int calls;
+    bool answer;
+    char last_url[256];
+} FakeOpener;
+
+static bool fake_open_url(const char *url, void *ctx)
+{
+    FakeOpener *o = (FakeOpener *)ctx;
+    o->calls++;
+    snprintf(o->last_url, sizeof o->last_url, "%s", url);
+    return o->answer;
+}
+
+/* The support link shows only on a successful Finish and opens through the platform opener. */
+static void test_support_link(void)
+{
+    ShimmyGameDescriptor desc;
+    memset(&desc, 0, sizeof desc);
+    desc.id = "linkgame";
+    desc.title = "Link Game";
+    desc.version = "1.0.0";
+    ShimmyWizardState st;
+    memset(&st, 0, sizeof st);
+    st.desc = &desc;
+
+    FakeOpener o;
+    memset(&o, 0, sizeof o);
+    o.answer = true;
+    for (int i = 0; i < (int)SHIMMY_STEP_FINISH; ++i) {
+        st.step = (ShimmyWizardStep)i;
+        st.install_succeeded = true;
+        check(shimmy_wizard_support_link(&st) == NULL, "no support link before Finish");
+        check(!shimmy_wizard_open_support_link(&st, fake_open_url, &o), "no open before Finish");
+    }
+    st.step = SHIMMY_STEP_FINISH;
+    st.install_succeeded = false;
+    check(shimmy_wizard_support_link(&st) == NULL, "a failed install shows no support link");
+    check(!shimmy_wizard_open_support_link(&st, fake_open_url, &o), "a failed install opens nothing");
+    check(o.calls == 0, "the opener never ran without a link");
+
+    st.install_succeeded = true;
+    const char *link = shimmy_wizard_support_link(&st);
+    check(link && strcmp(link, "https://ko-fi.com/moalawi") == 0, "a successful Finish shows the ko-fi page");
+    check(shimmy_wizard_open_support_link(&st, fake_open_url, &o), "the link opens");
+    check(o.calls == 1 && strcmp(o.last_url, "https://ko-fi.com/moalawi") == 0, "the opener got the ko-fi page");
+
+    desc.support_url = "https://example.org/support-link-game";
+    check(shimmy_wizard_open_support_link(&st, fake_open_url, &o), "an override opens");
+    check(o.calls == 2 && strcmp(o.last_url, desc.support_url) == 0, "the opener got the descriptor override");
+
+    o.answer = false;
+    check(!shimmy_wizard_open_support_link(&st, fake_open_url, &o), "a failed browser answers false");
+    check(!shimmy_wizard_open_support_link(&st, NULL, &o), "no opener answers false");
+    check(shimmy_wizard_support_link(NULL) == NULL, "NULL state shows no link");
+}
+
 static void on_prog(int pct, const char *stage, void *userdata)
 {
     (void)stage;
@@ -296,6 +353,12 @@ int main(void)
     /* Verify launch callback */
     check(shimmy_wizard_launch_installed_game(&st), "launch installed game succeeds");
     check(mctx.launch_calls == 1, "launch callback invoked once");
+
+    /* The real install ends on a Finish that shows the support link. */
+    const char *after_install = shimmy_wizard_support_link(&st);
+    check(after_install && strcmp(after_install, SHIMMY_DEFAULT_SUPPORT_URL) == 0,
+          "a real install ends on the support link");
+    test_support_link();
 
     shimmy_wizard_destroy(&st);
     shimmy_desktop_uninstall(tmp_root, NULL, 0, true, NULL, 0);

@@ -2,17 +2,28 @@
 package io.shimmy.installer;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.IOException;
+import java.io.InputStream;
 
 /** Material 3 DayNight colors and widgets shared by the crash report and uninstall Activities. */
 final class ShimmyUi {
@@ -56,6 +67,54 @@ final class ShimmyUi {
 
     int successText() {
         return dark ? Color.rgb(74, 222, 128) : Color.rgb(21, 128, 61);
+    }
+
+    int linkText() {
+        return dark ? Color.rgb(96, 165, 250) : Color.rgb(37, 99, 235);
+    }
+
+    /**
+     * A small card with the support caption and an underlined link that opens url in the system
+     * browser. Starts hidden. The caller shows it when the screen has finished.
+     */
+    LinearLayout supportPanel(String url, int accentArgb) {
+        LinearLayout panel = new LinearLayout(activity);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(14), dp(12), dp(14), dp(12));
+        panel.setBackground(box(surface(), stroke(), 10));
+
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        View mark = new View(activity);
+        mark.setBackground(box(accentArgb, 0, 4));
+        LinearLayout.LayoutParams markLp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        markLp.rightMargin = dp(8);
+        row.addView(mark, markLp);
+        row.addView(text(ShimmyAndroidConfig.SUPPORT_CAPTION, 13, secondaryText(), false));
+        panel.addView(row);
+
+        TextView link = text(url, 15, linkText(), false);
+        link.setPaintFlags(link.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
+        link.setPadding(dp(16), dp(6), 0, dp(2));
+        link.setClickable(true);
+        link.setFocusable(true);
+        link.setContentDescription(ShimmyAndroidConfig.SUPPORT_CAPTION + ", " + url);
+        link.setOnClickListener(v -> openUrl(url));
+        panel.addView(link);
+        panel.setVisibility(View.GONE);
+        return panel;
+    }
+
+    /** Opens url in the system browser, or names it in a toast when no browser answers. */
+    void openUrl(String url) {
+        try {
+            Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            view.addCategory(Intent.CATEGORY_BROWSABLE);
+            activity.startActivity(view);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(activity, "No browser found. Visit " + url, Toast.LENGTH_LONG).show();
+        }
     }
 
     GradientDrawable box(int fill, int strokeColor, int radiusDp) {
@@ -109,8 +168,23 @@ final class ShimmyUi {
         return b;
     }
 
-    /** Accent bar, monogram, title and version, as the installer header draws them. */
-    View header(String title, String version, int accentArgb, String caption) {
+    /** Decodes a PNG asset, or answers null when the asset is unset or does not decode. */
+    Bitmap loadIcon(String asset) {
+        if (asset == null || asset.isEmpty()) {
+            return null;
+        }
+        try (InputStream in = activity.getAssets().open(asset)) {
+            return BitmapFactory.decodeStream(in);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Accent bar, the game's icon, title and version, as the installer header draws them. An icon
+     * that does not decode leaves a plain accent square.
+     */
+    View header(String title, String version, int accentArgb, String caption, String iconAsset) {
         LinearLayout c = cardLayout();
         View bar = new View(activity);
         bar.setBackground(box(accentArgb, 0, 3));
@@ -120,12 +194,18 @@ final class ShimmyUi {
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView mono = text(title.isEmpty() ? "S" : title.substring(0, 1).toUpperCase(), 22, Color.WHITE, true);
-        mono.setGravity(Gravity.CENTER);
-        mono.setBackground(box(accentArgb, 0, 12));
-        LinearLayout.LayoutParams monoLp = new LinearLayout.LayoutParams(dp(52), dp(52));
-        monoLp.rightMargin = dp(14);
-        row.addView(mono, monoLp);
+        ImageView icon = new ImageView(activity);
+        Bitmap bmp = loadIcon(iconAsset);
+        if (bmp != null) {
+            icon.setImageBitmap(bmp);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        } else {
+            icon.setBackground(box(accentArgb, 0, 12));
+        }
+        icon.setContentDescription(title);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(52), dp(52));
+        iconLp.rightMargin = dp(14);
+        row.addView(icon, iconLp);
         LinearLayout titles = new LinearLayout(activity);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.addView(text(title, 21, primaryText(), true));

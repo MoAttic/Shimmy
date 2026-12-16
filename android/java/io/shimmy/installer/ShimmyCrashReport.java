@@ -148,6 +148,12 @@ public final class ShimmyCrashReport {
         return Collections.unmodifiableList(stack);
     }
 
+    /** The crash screen summary under its heading. record may be null when the record is unreadable. */
+    public static String summary(ShimmyCrashReport record) {
+        return "The game stopped with " + (record != null ? record.what() : "an error")
+            + ". A report was saved on this device.";
+    }
+
     /** What stopped the game: an exception class, a signal name, or a Windows exception name. */
     public String what() {
         if (!get("exception_class").isEmpty()) {

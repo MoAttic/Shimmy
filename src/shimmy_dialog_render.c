@@ -28,6 +28,25 @@ bool shimmy_dialog_open_url(ShimmyDialogHost *host, const char *url)
     return host && host->open_url && host->open_url(host, url);
 }
 
+bool shimmy_dialog_open_link(ShimmyDialogModel *m, ShimmyDialogHost *host)
+{
+    if (!m || !m->link_url || !m->link_url[0])
+        return false;
+    if (shimmy_dialog_open_url(host, m->link_url))
+        return true;
+    snprintf(m->status, sizeof m->status, "No browser opened. Visit %.200s", m->link_url);
+    m->status_is_error = true;
+    return false;
+}
+
+int shimmy_dialog_sidebar_width(const ShimmyDialogModel *m, int width)
+{
+    if (!m || m->plain)
+        return 0;
+    int w = width / 3;
+    return w > 260 ? 260 : (w < 210 ? 210 : w);
+}
+
 static uint32_t accent_of(const ShimmyDialogModel *m)
 {
     return (m->desc && m->desc->accent_rgb) ? (m->desc->accent_rgb & 0xFFFFFFu) : 0x2563EBu;
@@ -142,37 +161,36 @@ bool shimmy_render_dialog(ShimmyRenderContext *ctx,
         memset(layout, 0, sizeof *layout);
     uint32_t accent = accent_of(m);
 
-    int sidebar_w = width / 3;
-    sidebar_w = sidebar_w > 260 ? 260 : (sidebar_w < 210 ? 210 : sidebar_w);
-    ShimmyRect sidebar = {0, 0, sidebar_w, height};
-    ShimmyRect stripe = {0, 0, sidebar_w, 6};
+    int sidebar_w = shimmy_dialog_sidebar_width(m, width);
     ShimmyRect content = {sidebar_w, 0, width - sidebar_w, height};
-    shimmy_draw_fill_rect(rgba, width, height, sidebar, 0xFF141821u);
-    shimmy_draw_fill_rect(rgba, width, height, stripe, 0xFF000000u | accent);
     shimmy_draw_fill_rect(rgba, width, height, content, 0xFFF8FAFCu);
-    ShimmyRect divider = {sidebar_w, 0, 1, height};
-    shimmy_draw_fill_rect(rgba, width, height, divider, 0xFFE2E8F0u);
 
-    /* Sidebar brand. */
-    const char *title = (m->desc && m->desc->title) ? m->desc->title : "Shimmy";
-    ShimmyRect mono_box = {24, 28, 48, 48};
-    shimmy_draw_rounded_rect(rgba, width, height, mono_box, 10, 0xFF000000u | accent);
-    char mono[2] = {title[0] ? (char)toupper((unsigned char)title[0]) : 'S', '\0'};
-    shimmy_draw_text(ctx, rgba, width, height, mono_box.x + 17, mono_box.y + 13, 22, contrast(accent), mono, 24);
-    shimmy_draw_text(ctx, rgba, width, height, 24, 92, 20, 0xF8FAFCu, title, sidebar_w - 40);
-    char ver[64];
-    snprintf(ver, sizeof ver, "v%s", (m->desc && m->desc->version) ? m->desc->version : "0.0.0");
-    ShimmyRect pill = {24, 122, sidebar_w - 48, 26};
-    shimmy_draw_rounded_rect(rgba, width, height, pill, 13, 0xFF1E2432u);
-    shimmy_draw_text(ctx, rgba, width, height, pill.x + 12, pill.y + 6, 13, 0xCBD5E1u, ver, pill.w - 24);
-    if (m->caption[0]) {
-        ShimmyRect cap = {14, 170, sidebar_w - 28, 36};
-        shimmy_draw_rounded_rect(rgba, width, height, cap, 8, 0xFF1F2636u);
-        ShimmyRect dot = {26, 182, 12, 12};
-        shimmy_draw_rounded_rect(rgba, width, height, dot, 6, 0xFF000000u | accent);
-        shimmy_draw_text(ctx, rgba, width, height, 48, 180, 14, 0xFFFFFFu, m->caption, sidebar_w - 72);
+    if (sidebar_w > 0) {
+        ShimmyRect sidebar = {0, 0, sidebar_w, height};
+        ShimmyRect stripe = {0, 0, sidebar_w, 6};
+        shimmy_draw_fill_rect(rgba, width, height, sidebar, 0xFF141821u);
+        shimmy_draw_fill_rect(rgba, width, height, stripe, 0xFF000000u | accent);
+        ShimmyRect divider = {sidebar_w, 0, 1, height};
+        shimmy_draw_fill_rect(rgba, width, height, divider, 0xFFE2E8F0u);
+
+        /* Sidebar brand: the game icon, title, version and caption. */
+        ShimmyRect icon_box = {24, 28, 48, 48};
+        shimmy_draw_brand_icon(ctx, rgba, width, height, icon_box, m->desc, true);
+        shimmy_draw_text(ctx, rgba, width, height, 24, 92, 20, 0xF8FAFCu, shimmy_display_title(m->desc),
+                         sidebar_w - 40);
+        char ver[64];
+        snprintf(ver, sizeof ver, "v%s", (m->desc && m->desc->version) ? m->desc->version : "0.0.0");
+        ShimmyRect pill = {24, 122, sidebar_w - 48, 26};
+        shimmy_draw_rounded_rect(rgba, width, height, pill, 13, 0xFF1E2432u);
+        shimmy_draw_text(ctx, rgba, width, height, pill.x + 12, pill.y + 6, 13, 0xCBD5E1u, ver, pill.w - 24);
+        if (m->caption[0]) {
+            ShimmyRect cap = {14, 170, sidebar_w - 28, 36};
+            shimmy_draw_rounded_rect(rgba, width, height, cap, 8, 0xFF1F2636u);
+            ShimmyRect dot = {26, 182, 12, 12};
+            shimmy_draw_rounded_rect(rgba, width, height, dot, 6, 0xFF000000u | accent);
+            shimmy_draw_text(ctx, rgba, width, height, 48, 180, 14, 0xFFFFFFu, m->caption, sidebar_w - 72);
+        }
     }
-    shimmy_draw_text(ctx, rgba, width, height, 24, height - 30, 12, 0x64748Bu, "Shimmy", sidebar_w - 40);
 
     /* Header. */
     int cx = sidebar_w + 32;
@@ -251,6 +269,25 @@ bool shimmy_render_dialog(ShimmyRenderContext *ctx,
     int bx = width - 32 - total_w;
     if (bx < cx)
         bx = cx;
+
+    /* Footer link, left of the buttons. */
+    if (m->link_url && m->link_url[0]) {
+        int ly = height - 52 + (BUTTON_H - 14) / 2 - 1;
+        int lx = cx;
+        int room = bx - 16 - lx;
+        if (m->link_caption && m->link_caption[0] && room > 0) {
+            char cap[96];
+            snprintf(cap, sizeof cap, "%s:", m->link_caption);
+            lx += shimmy_draw_text(ctx, rgba, width, height, lx, ly + 1, 13, 0x475569u, cap, room) + 8;
+            room = bx - 16 - lx;
+        }
+        if (room > 0) {
+            bool hv = is_hovered(hovered, SHIMMY_DIALOG_HIT_LINK, 0);
+            ShimmyRect r = shimmy_draw_link(ctx, rgba, width, height, lx, ly, 14, m->link_url, room, hv);
+            add_hit(layout, SHIMMY_DIALOG_HIT_LINK, 0, r, true);
+        }
+    }
+
     for (size_t i = 0; i < m->button_count && i < SHIMMY_DIALOG_MAX_BUTTONS; ++i) {
         const ShimmyDialogButton *b = &m->buttons[i];
         int bw = button_width(b->label);

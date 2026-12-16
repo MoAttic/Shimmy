@@ -9,6 +9,7 @@
 #include "shimmy/render.h"
 #include "shimmy/shimmy.h"
 #include "shimmy/wizard.h"
+#include "shimmy_linux_internal.h"
 #include "shimmy_portal.h"
 
 #include <dirent.h>
@@ -419,7 +420,7 @@ static void portal_finish(Session *s)
         else
             shimmy_wizard_set_media(&s->state, job->path);
     } else if (job->result == SHIMMY_PORTAL_UNAVAILABLE) {
-        fprintf(stderr, "shimmy: %s. Using the built in file picker.\n", job->err);
+        fprintf(stderr, "%s. Using the built in file picker.\n", job->err);
         const char *start = job->folder ? s->state.install_dir : s->state.media_path;
         picker_open(&s->picker, job->folder, start, job->folder ? NULL : s->desc->media_filter);
     }
@@ -535,6 +536,22 @@ static void on_picker_event(Session *s, const ShimmyLinuxEvent *ev)
     }
 }
 
+/* Opens a web link in the system browser through the portal, then xdg-open. */
+static bool session_open_url(const char *url, void *ctx)
+{
+    Session *s = (Session *)ctx;
+    char parent[256];
+    parent[0] = '\0';
+    if (s->be->parent_handle && !s->be->parent_handle(s->win, parent, sizeof parent))
+        parent[0] = '\0';
+    char err[768];
+    err[0] = '\0';
+    if (shimmy_linux_open(parent, url, false, err, sizeof err))
+        return true;
+    fprintf(stderr, "cannot open %s: %s\n", url, err);
+    return false;
+}
+
 static void on_click(Session *s, int x, int y)
 {
     ShimmyControlId cid = shimmy_render_hit_test(&s->layout, x, y);
@@ -557,6 +574,9 @@ static void on_click(Session *s, int x, int y)
         break;
     case SHIMMY_CTRL_TOGGLE_LAUNCH:
         s->state.launch_on_finish = !s->state.launch_on_finish;
+        break;
+    case SHIMMY_CTRL_SUPPORT_LINK:
+        shimmy_wizard_open_support_link(&s->state, session_open_url, s);
         break;
     case SHIMMY_CTRL_CANCEL:
         if (!s->worker_active)
@@ -754,9 +774,9 @@ int shimmy_linux_session_run(const ShimmyGameDescriptor *desc,
     fcntl(s->pipefd[1], F_SETFD, FD_CLOEXEC);
 
     char title[256];
-    snprintf(title, sizeof title, "%s Setup", desc->title ? desc->title : "Shimmy");
+    snprintf(title, sizeof title, "%s Setup", shimmy_display_title(desc));
     char app_id[160];
-    snprintf(app_id, sizeof app_id, "%s-setup", (desc->id && desc->id[0]) ? desc->id : "shimmy");
+    snprintf(app_id, sizeof app_id, "%s-setup", (desc->id && desc->id[0]) ? desc->id : "game");
     /* Events can arrive while the backend opens, so the wizard state is ready first. */
     shimmy_wizard_init(&s->state, desc);
     s->ropts.hovered = SHIMMY_CTRL_NONE;

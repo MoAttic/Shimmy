@@ -34,8 +34,13 @@ typedef enum {
     SHIMMY_CTRL_DIR_FIELD = 7,
     SHIMMY_CTRL_TOGGLE_DESKTOP = 8,
     SHIMMY_CTRL_TOGGLE_MENU = 9,
-    SHIMMY_CTRL_TOGGLE_LAUNCH = 10
+    SHIMMY_CTRL_TOGGLE_LAUNCH = 10,
+    SHIMMY_CTRL_SUPPORT_LINK = 11
 } ShimmyControlId;
+
+/* Web link text colors shared by every renderer. */
+#define SHIMMY_LINK_RGB 0x2563EBu
+#define SHIMMY_LINK_HOVER_RGB 0x1D4ED8u
 
 typedef struct {
     ShimmyControlId id;
@@ -88,6 +93,43 @@ int shimmy_draw_text(ShimmyRenderContext *ctx,
                      uint32_t rgb,
                      const char *text,
                      int max_width);
+
+/* Decodes a PNG into an RGBA8888 buffer the caller frees with free(). Answers false for a damaged,
+ * interlaced or oversized image. */
+bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int *out_w, int *out_h);
+
+/* Scales RGBA8888 by area averaging with premultiplied alpha. dst holds dst_w * dst_h * 4 bytes. */
+void shimmy_rgba_scale(const uint8_t *src, int src_w, int src_h, uint8_t *dst, int dst_w, int dst_h);
+
+/* Answers the header icon PNG of a descriptor. prefer_game picks game_icon_png before
+ * installer_icon_png, otherwise installer_icon_png comes first. NULL when it carries neither. */
+const uint8_t *shimmy_brand_icon_png(const ShimmyGameDescriptor *desc, bool prefer_game, size_t *out_size);
+
+/* Decodes the header icon and scales it into out_rgba, size * size * 4 bytes. Answers false when the
+ * descriptor has no icon or it does not decode. */
+bool shimmy_brand_icon_rgba(const ShimmyGameDescriptor *desc, bool prefer_game, int size, uint8_t *out_rgba);
+
+/* Draws the descriptor's header icon into box, or an accent square with the title's first letter
+ * when it has none. Answers true when a PNG icon was drawn. */
+bool shimmy_draw_brand_icon(ShimmyRenderContext *ctx,
+                            uint8_t *rgba,
+                            int buf_w,
+                            int buf_h,
+                            ShimmyRect box,
+                            const ShimmyGameDescriptor *desc,
+                            bool prefer_game);
+
+/* Draws underlined link text and answers its clickable rect, padded for an easy click. */
+ShimmyRect shimmy_draw_link(ShimmyRenderContext *ctx,
+                            uint8_t *rgba,
+                            int buf_w,
+                            int buf_h,
+                            int x,
+                            int y,
+                            int px_size,
+                            const char *text,
+                            int max_width,
+                            bool hovered);
 
 #ifdef __cplusplus
 }

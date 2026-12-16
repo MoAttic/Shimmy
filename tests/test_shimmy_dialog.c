@@ -14,6 +14,7 @@
 #include "shimmy_crash_ui.h"
 #include "shimmy_fs.h"
 #include "shimmy_uninstall_ui.h"
+#include "test_shimmy_png_fixtures.h"
 
 #if defined(SHIMMY_TEST_LINUX_DIALOG)
 #include "shimmy/linux_backend.h"
@@ -101,6 +102,26 @@ static void sample_bundle(ShimmyCrashBundle *b)
     snprintf(b->record.signal_name, sizeof b->record.signal_name, "SIGSEGV");
 }
 
+static bool has_library_name(const char *s)
+{
+    return s && (strstr(s, "Shimmy") || strstr(s, "shimmy") || strstr(s, "SHIMMY"));
+}
+
+/* Every user visible string of a dialog model is free of the library name. */
+static bool no_library_name(const ShimmyDialogModel *m)
+{
+    if (has_library_name(m->window_title) || has_library_name(m->caption) || has_library_name(m->heading) ||
+        has_library_name(m->summary) || has_library_name(m->status) || has_library_name(m->link_caption))
+        return false;
+    for (size_t i = 0; i < m->choice_count; ++i)
+        if (has_library_name(m->choices[i]))
+            return false;
+    for (size_t i = 0; i < m->button_count; ++i)
+        if (has_library_name(m->buttons[i].label))
+            return false;
+    return true;
+}
+
 static int button_index(const ShimmyDialogModel *m, int id)
 {
     for (size_t i = 0; i < m->button_count; ++i)
@@ -128,6 +149,11 @@ static void test_crash_dialog(void)
     check(strcmp(m.caption, "Crash Report") == 0, "caption");
     check(m.body == d->report, "body is the report");
     check(m.desc == &g_desc, "the dialog carries the descriptor brand");
+    check(m.plain, "the crash dialog is plain, with no installer sidebar");
+    check(strstr(m.summary, "unless") == NULL && strstr(m.summary, "Nothing is sent") == NULL &&
+              strstr(m.summary, "anywhere") == NULL,
+          "the summary carries no reassurance filler");
+    check(no_library_name(&m), "the crash dialog never names the library");
 
     FakeHost f;
     memset(&f, 0, sizeof f);
@@ -199,6 +225,9 @@ static void test_uninstall_dialog(const char *scratch)
     check(strstr(m.choices[0], "Keep User Data") != NULL && strstr(m.choices[1], "Remove Everything") != NULL,
           "choice labels");
     check(m.button_count == 2 && m.buttons[1].primary && m.buttons[1].enabled, "Uninstall is primary and enabled");
+    check(m.link_url == NULL, "no support link before the uninstall runs");
+    check(!m.plain, "the uninstaller keeps its brand sidebar");
+    check(no_library_name(&m), "the uninstall dialog never names the library");
     check(strstr(d->body, "Portable install in") != NULL, "body names the mode and folder");
     check(strstr(d->body, "Keep") != NULL, "keep plan lists kept paths");
     check(d->plan.choice == SHIMMY_UNINSTALL_KEEP_USER_DATA, "plan follows the default choice");
@@ -219,7 +248,41 @@ static void test_uninstall_dialog(const char *scratch)
     check(strstr(m.heading, "is uninstalled") != NULL, "heading reports success");
     check(m.button_count == 1 && m.buttons[0].id == SHIMMY_UNINSTALL_BTN_CLOSE, "only Close remains");
     check(m.choice_count == 0, "choices are gone after the uninstall");
+    check(m.link_url && strcmp(m.link_url, "https://ko-fi.com/moalawi") == 0,
+          "the completion screen links the ko-fi page");
+    check(m.link_caption && strcmp(m.link_caption, SHIMMY_SUPPORT_CAPTION) == 0, "the link has its caption");
+    check(no_library_name(&m), "the completion screen never names the library");
+    f.open_ok = true;
+    check(shimmy_dialog_open_link(&m, &host), "the support link opens");
+    check(f.urls == 1 && strcmp(f.last_url, "https://ko-fi.com/moalawi") == 0, "host open_url got the ko-fi page");
+    check(!m.status_is_error && strstr(m.status, "Removed") != NULL, "a good open keeps the result status");
+    f.open_ok = false;
+    check(!shimmy_dialog_open_link(&m, &host), "a failed browser answers false");
+    check(m.status_is_error && strstr(m.status, "https://ko-fi.com/moalawi") != NULL,
+          "a failed open names the link so the player can type it");
     check(m.on_button(&m, SHIMMY_UNINSTALL_BTN_CLOSE, &host) == SHIMMY_DIALOG_CLOSE, "Close closes");
+
+    /* A descriptor support_url overrides the default page. */
+    ShimmyGameDescriptor custom = g_desc;
+    custom.support_url = "https://example.org/support-dialog-test-game";
+    build_portable(dir, sizeof dir, scratch);
+    shimmy_uninstall_dialog_init(d, &m, &custom, &paths, &env);
+    check(m.on_button(&m, SHIMMY_UNINSTALL_BTN_UNINSTALL, &host) == SHIMMY_DIALOG_RUN_WORK, "override uninstall runs");
+    m.work(&m);
+    m.work_done(&m);
+    check(d->succeeded && m.link_url && strcmp(m.link_url, custom.support_url) == 0,
+          "the completion link follows support_url");
+
+    /* A partial uninstall shows no support link. */
+    shimmy_uninstall_dialog_init(d, &m, &g_desc, &paths, &env);
+    d->ran = true;
+    d->succeeded = false;
+    d->result.failed = 1;
+    snprintf(d->result.first_error, sizeof d->result.first_error, "busy");
+    m.work_done(&m);
+    check(m.link_url == NULL && m.status_is_error, "a partial uninstall shows no support link");
+    check(!shimmy_dialog_open_link(&m, &host), "no link opens nothing");
+    check(!shimmy_dialog_open_link(NULL, &host), "NULL model opens nothing");
 
     /* A refused folder disables Uninstall and says why. */
     char unmarked[1024];
@@ -255,8 +318,13 @@ static void test_render_layout(void)
     check(shimmy_render_dialog(ctx, &m, NULL, 0, rgba, w, h, &layout), "dialog renders");
     check(layout.body_total_lines == 60, "body counts 60 lines");
     check(layout.body_visible_lines > 5 && layout.body_visible_lines < 60, "body shows part of the report");
-    check(rgba[(2 * w + 5) * 4 + 0] == 0xE1 && rgba[(2 * w + 5) * 4 + 1] == 0x1D && rgba[(2 * w + 5) * 4 + 2] == 0x48,
-          "the accent stripe uses accent_rgb");
+    /* The crash dialog is plain: the left edge is the light content, never the dark installer pane. */
+    const uint8_t *left_top = rgba + (2 * w + 5) * 4;
+    const uint8_t *left_mid = rgba + ((h / 2) * w + 10) * 4;
+    check(left_top[0] == 0xF8 && left_top[1] == 0xFA && left_top[2] == 0xFC && left_mid[0] == 0xF8 &&
+              left_mid[2] == 0xFC,
+          "the crash dialog has no dark sidebar or accent stripe");
+    check(layout.body_rect.x < 60, "the crash content starts at the left edge");
 
     int found = 0;
     for (size_t i = 0; i < layout.hit_count; ++i) {
@@ -269,8 +337,69 @@ static void test_render_layout(void)
         check(hit->rect.y + hit->rect.h <= h && hit->rect.x + hit->rect.w <= w, "a button fits in the frame");
     }
     check(found == 4, "four button hits");
+    for (size_t i = 0; i < layout.hit_count; ++i)
+        check(layout.hits[i].kind != SHIMMY_DIALOG_HIT_LINK, "the crash dialog has no link");
     ShimmyDialogHit miss = shimmy_dialog_hit_test(&layout, 5, 5);
     check(miss.kind == 0, "the sidebar is no hit");
+
+    /* A completion screen with a link: the link hit tests, sits left of the buttons and is underlined. */
+    ShimmyDialogModel done = m;
+    done.plain = false;
+    done.body = NULL;
+    done.button_count = 1;
+    done.buttons[0] = (ShimmyDialogButton){"Close", 9, true, true};
+    done.link_caption = SHIMMY_SUPPORT_CAPTION;
+    done.link_url = SHIMMY_DEFAULT_SUPPORT_URL;
+    check(shimmy_render_dialog(ctx, &done, NULL, 0, rgba, w, h, &layout), "completion dialog renders");
+    const ShimmyDialogHit *link = NULL;
+    const ShimmyDialogHit *close = NULL;
+    for (size_t i = 0; i < layout.hit_count; ++i) {
+        if (layout.hits[i].kind == SHIMMY_DIALOG_HIT_LINK)
+            link = &layout.hits[i];
+        if (layout.hits[i].kind == SHIMMY_DIALOG_HIT_BUTTON)
+            close = &layout.hits[i];
+    }
+    check(link != NULL && close != NULL, "the completion screen has a link and a Close button");
+    if (link && close) {
+        ShimmyDialogHit at = shimmy_dialog_hit_test(&layout, link->rect.x + link->rect.w / 2,
+                                                    link->rect.y + link->rect.h / 2);
+        check(at.kind == SHIMMY_DIALOG_HIT_LINK && at.enabled, "the link hit tests to itself");
+        check(link->rect.x + link->rect.w < close->rect.x, "the link sits left of the buttons");
+        check(link->rect.y >= h - 68 && link->rect.y + link->rect.h <= h, "the link sits in the footer");
+        check(link->rect.x > 260 && link->rect.w > 60, "the link follows its caption in the content pane");
+        int ux = link->rect.x + 6;
+        int uy = link->rect.y + 5 + 14 + 1;
+        const uint8_t *px = rgba + ((size_t)uy * (size_t)w + (size_t)ux) * 4u;
+        check(px[0] == ((SHIMMY_LINK_RGB >> 16) & 0xFF) && px[1] == ((SHIMMY_LINK_RGB >> 8) & 0xFF) &&
+                  px[2] == (SHIMMY_LINK_RGB & 0xFF),
+              "the link is underlined in the link color");
+        ShimmyDialogHit hv = *link;
+        check(shimmy_render_dialog(ctx, &done, &hv, 0, rgba, w, h, &layout), "hovered link renders");
+        check(px[0] == ((SHIMMY_LINK_HOVER_RGB >> 16) & 0xFF) && px[2] == (SHIMMY_LINK_HOVER_RGB & 0xFF),
+              "a hovered link darkens");
+    }
+
+    /* The branded sidebar: accent stripe, no library name in its footer, and the game icon. */
+    check(rgba[(2 * w + 5) * 4 + 0] == 0xE1 && rgba[(2 * w + 5) * 4 + 1] == 0x1D && rgba[(2 * w + 5) * 4 + 2] == 0x48,
+          "the uninstall sidebar stripe uses accent_rgb");
+    int footer_ink = 0;
+    for (int y = h - 34; y < h - 12; ++y)
+        for (int x = 20; x < 200; ++x) {
+            const uint8_t *p = rgba + ((size_t)y * (size_t)w + (size_t)x) * 4u;
+            if (p[0] != 0x14 || p[1] != 0x18 || p[2] != 0x21)
+                footer_ink++;
+        }
+    check(footer_ink == 0, "the sidebar footer shows no library name");
+    const uint8_t *icon_px = rgba + (70 * w + 26) * 4;
+    check(icon_px[0] == 0xE1 && icon_px[1] == 0x1D, "no game icon keeps the accent square");
+    ShimmyGameDescriptor iconic = g_desc;
+    iconic.game_icon_png = k_png_teal_icon;
+    iconic.game_icon_png_size = sizeof k_png_teal_icon;
+    done.desc = &iconic;
+    check(shimmy_render_dialog(ctx, &done, NULL, 0, rgba, w, h, &layout), "dialog with game_icon_png renders");
+    check(icon_px[0] == 0x14 && icon_px[1] == 0xB8 && icon_px[2] == 0xA6, "game_icon_png replaces the letter square");
+    check(shimmy_dialog_sidebar_width(&done, w) > 0 && shimmy_dialog_sidebar_width(&m, w) == 0,
+          "only the plain crash dialog drops the sidebar");
 
     m.busy = true;
     shimmy_render_dialog(ctx, &m, NULL, 0, rgba, w, h, &layout);
@@ -418,13 +547,42 @@ static ShimmyLinuxEvent key(ShimmyLinuxKey k)
     return ev;
 }
 
+static ShimmyLinuxEvent motion_at(int x, int y)
+{
+    ShimmyLinuxEvent ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = SHIMMY_LEV_POINTER_MOTION;
+    ev.x = x;
+    ev.y = y;
+    return ev;
+}
+
+/* The fake behind shimmy_linux_open, so a link click starts no browser. */
+static int g_opens;
+static bool g_open_folder;
+static char g_open_target[256];
+
+static bool fake_linux_open(const char *parent, const char *target, bool folder, char *err, size_t err_cap)
+{
+    (void)parent;
+    (void)err;
+    (void)err_cap;
+    g_opens++;
+    g_open_folder = folder;
+    snprintf(g_open_target, sizeof g_open_target, "%s", target);
+    return true;
+}
+
 static ShimmyRect hit_rect(const ShimmyDialogModel *m, int kind, int index)
 {
     ShimmyDialogLayout layout;
     int w = SHIMMY_DEFAULT_WIDTH;
     int h = SHIMMY_DEFAULT_HEIGHT;
     uint8_t *rgba = (uint8_t *)calloc((size_t)w * (size_t)h * 4u, 1);
-    shimmy_render_dialog(NULL, m, NULL, 0, rgba, w, h, &layout);
+    /* The session draws with a real context, so text placed rects match only with one here. */
+    ShimmyRenderContext *ctx = shimmy_render_create();
+    shimmy_render_dialog(ctx, m, NULL, 0, rgba, w, h, &layout);
+    shimmy_render_destroy(ctx);
     free(rgba);
     for (size_t i = 0; i < layout.hit_count; ++i)
         if (layout.hits[i].kind == kind && layout.hits[i].index == index)
@@ -462,7 +620,8 @@ static void test_linux_session(const char *scratch)
     check(g_script.next == 2, "Escape closed the dialog");
     free(cd);
 
-    /* Uninstall dialog: pick Remove Everything, Return to uninstall, Return to close. */
+    /* Uninstall dialog: pick Remove Everything, Return to uninstall, click the support link on the
+     * completion screen, Return to close. */
     char dir[1024];
     build_portable(dir, sizeof dir, scratch);
     ShimmyUninstallEnv env;
@@ -471,17 +630,35 @@ static void test_linux_session(const char *scratch)
     check(shimmy_paths_resolve_with(&g_desc, dir, &env.path_env, &paths, err, sizeof err), "session portable resolves");
     ShimmyUninstallDialog *ud = (ShimmyUninstallDialog *)malloc(sizeof *ud);
     shimmy_uninstall_dialog_init(ud, &m, &g_desc, &paths, &env);
+    /* The completion screen keeps only Close, so its link rect is known before the run. */
+    ShimmyDialogModel done = m;
+    done.choice_count = 0;
+    done.button_count = 1;
+    done.buttons[0] = (ShimmyDialogButton){"Close", SHIMMY_UNINSTALL_BTN_CLOSE, true, true};
+    done.link_caption = SHIMMY_SUPPORT_CAPTION;
+    done.link_url = SHIMMY_DEFAULT_SUPPORT_URL;
+    ShimmyRect link = hit_rect(&done, SHIMMY_DIALOG_HIT_LINK, 0);
+    check(link.x > 0, "the completion link rect is known");
     memset(&g_script, 0, sizeof g_script);
     g_script.events[0] = click_at(hit_rect(&m, SHIMMY_DIALOG_HIT_CHOICE, 1));
     g_script.events[1] = key(SHIMMY_KEY_RETURN);
-    g_script.events[2] = key(SHIMMY_KEY_RETURN);
-    g_script.count = 3;
+    /* One motion lets the session draw the completion frame before the click lands. */
+    g_script.events[2] = motion_at(5, 5);
+    g_script.events[3] = click_at(link);
+    g_script.events[4] = key(SHIMMY_KEY_RETURN);
+    g_script.count = 5;
     g_script.model = &m;
+    g_opens = 0;
+    shimmy_linux_set_opener(fake_linux_open);
     rc = shimmy_linux_dialog_run_with(&m, cands, 2, chosen, sizeof chosen, err, sizeof err);
+    shimmy_linux_set_opener(NULL);
     check(rc == 0, "the uninstall session ends cleanly");
     check(ud->plan.choice == SHIMMY_UNINSTALL_REMOVE_EVERYTHING, "the click picked Remove Everything");
     check(ud->ran && ud->succeeded && !shimmy_fs_exists(dir), "the worker removed the portable folder");
-    check(g_script.next == 3, "the second Return pressed Close");
+    check(g_opens == 1 && !g_open_folder && strcmp(g_open_target, "https://ko-fi.com/moalawi") == 0,
+          "clicking the completion link opens the ko-fi page in the browser");
+    check(!m.status_is_error, "the link click keeps the success status");
+    check(g_script.next == 5, "the last Return pressed Close");
     free(ud);
 
     /* No backend at all answers 1 with every cause. */

@@ -93,10 +93,9 @@ void shimmy_crash_dialog_init(ShimmyCrashDialog *d,
     snprintf(m->window_title, sizeof m->window_title, "%.120s Crash Report", title);
     snprintf(m->caption, sizeof m->caption, "Crash Report");
     snprintf(m->heading, sizeof m->heading, "%.120s closed unexpectedly", title);
-    snprintf(m->summary, sizeof m->summary,
-             "The game stopped with %.64s. A report was saved on this computer.\n"
-             "Nothing is sent anywhere unless you choose Report Issue.",
+    snprintf(m->summary, sizeof m->summary, "The game stopped with %.64s. A report was saved on this computer.",
              what[0] ? what : "an error");
+    m->plain = true;
     m->body = d->report;
     bool has_issue = d->issue_link[0] != '\0';
     m->buttons[0] = (ShimmyDialogButton){"Copy Report", SHIMMY_CRASH_BTN_COPY, false, true};
@@ -129,7 +128,7 @@ int shimmy_crash_show_report(const ShimmyGameDescriptor *desc, const ShimmyCrash
         free(d);
     }
     if (rc != 0)
-        fprintf(stderr, "shimmy: the crash report is in %s\n", bundle->dir);
+        fprintf(stderr, "the crash report is in %s\n", bundle->dir);
     free(report);
     return rc;
 }

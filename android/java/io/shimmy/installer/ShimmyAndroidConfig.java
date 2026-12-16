@@ -10,6 +10,11 @@ import java.util.Locale;
  * Immutable configuration describing a game port for the pure Android SDK Shimmy installer.
  */
 public final class ShimmyAndroidConfig {
+    /** Support page linked at the end of install and uninstall when a port names none. */
+    public static final String DEFAULT_SUPPORT_URL = "https://ko-fi.com/moalawi";
+    /** Caption shown above the support link. */
+    public static final String SUPPORT_CAPTION = "Support the developer";
+
     private final String gameId;
     private final String title;
     private final String installerPackageId;
@@ -21,6 +26,8 @@ public final class ShimmyAndroidConfig {
     private final String logoAsset;
     private final String templateApkAsset;
     private final ShimmyMediaExtractor extractor;
+    private final String supportUrl;
+    private final String gameIconAsset;
 
     private ShimmyAndroidConfig(Builder b) {
         this.gameId = b.gameId;
@@ -34,6 +41,9 @@ public final class ShimmyAndroidConfig {
         this.logoAsset = b.logoAsset;
         this.templateApkAsset = b.templateApkAsset;
         this.extractor = b.extractor;
+        this.supportUrl = (b.supportUrl == null || b.supportUrl.trim().isEmpty())
+            ? DEFAULT_SUPPORT_URL : b.supportUrl.trim();
+        this.gameIconAsset = b.gameIconAsset;
     }
 
     public String getGameId() {
@@ -84,6 +94,39 @@ public final class ShimmyAndroidConfig {
         return extractor;
     }
 
+    public String getGameIconAsset() {
+        return gameIconAsset;
+    }
+
+    /**
+     * The PNG asset a header shows: the installer logo first, or the game icon first when preferGame
+     * is set. Null when the port has neither, and the header keeps a plain accent square.
+     */
+    public String headerIconAsset(boolean preferGame) {
+        String first = preferGame ? gameIconAsset : logoAsset;
+        String second = preferGame ? logoAsset : gameIconAsset;
+        if (first != null && !first.trim().isEmpty()) {
+            return first;
+        }
+        if (second != null && !second.trim().isEmpty()) {
+            return second;
+        }
+        return null;
+    }
+
+    /** The port's support page, or {@link #DEFAULT_SUPPORT_URL} when it names none. */
+    public String getSupportUrl() {
+        return supportUrl;
+    }
+
+    /**
+     * The support link the uninstall screen shows once the installer files are removed, or null
+     * while some could not be removed.
+     */
+    public String supportLinkAfterUninstall(int failedFiles) {
+        return failedFiles == 0 ? supportUrl : null;
+    }
+
     public String getFileProviderAuthority() {
         return installerPackageId + ".shimmy.apkprovider";
     }
@@ -120,6 +163,8 @@ public final class ShimmyAndroidConfig {
         private String logoAsset;
         private String templateApkAsset;
         private ShimmyMediaExtractor extractor;
+        private String supportUrl;
+        private String gameIconAsset;
 
         public Builder gameId(String gameId) {
             this.gameId = gameId;
@@ -180,6 +225,18 @@ public final class ShimmyAndroidConfig {
 
         public Builder extractor(ShimmyMediaExtractor extractor) {
             this.extractor = extractor;
+            return this;
+        }
+
+        /** PNG asset of the game icon, shown in the uninstaller header. */
+        public Builder gameIconAsset(String gameIconAsset) {
+            this.gameIconAsset = gameIconAsset;
+            return this;
+        }
+
+        /** Support page for the end of install and uninstall. Null or blank keeps the default. */
+        public Builder supportUrl(String supportUrl) {
+            this.supportUrl = supportUrl;
             return this;
         }
 

@@ -19,6 +19,8 @@
 #include <commctrl.h>
 #include <shellapi.h>
 
+#include "shimmy_win32_icon.h"
+
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +34,8 @@
 #define IDC_BUTTON0 2001
 #define IDC_CHOICE0 2101
 #define IDC_BODY 2201
+#define IDC_LINK_CAPTION 2301
+#define IDC_LINK 2302
 #define WM_SHIMMY_WORK_DONE (WM_APP + 11)
 
 typedef struct {
@@ -41,13 +45,24 @@ typedef struct {
     HWND buttons[SHIMMY_DIALOG_MAX_BUTTONS];
     HWND choices[SHIMMY_DIALOG_MAX_CHOICES];
     HWND body;
+    HWND link_caption;
+    HWND link;
     HFONT font;
     HFONT font_title;
     HFONT font_mono;
+    HFONT font_link;
     HBRUSH brush_content;
     HANDLE worker;
     char *shown_body;
+    uint8_t icon[48 * 48 * 4]; /* The game icon scaled for the sidebar. */
+    bool has_icon;
 } Win32Dialog;
+
+/* The plain crash dialog has no brand sidebar. */
+static int sidebar_of(const Win32Dialog *d)
+{
+    return d->m->plain ? 0 : SIDEBAR_W;
+}
 
 static void to_wide(const char *src, wchar_t *dst, int cap)
 {
@@ -137,13 +152,57 @@ static int summary_bottom(void)
     return 64 + 3 * 18 + 12;
 }
 
+static int text_width(HWND hwnd, HFONT font, const wchar_t *text)
+{
+    HDC hdc = GetDC(hwnd);
+    HGDIOBJ old = SelectObject(hdc, font);
+    SIZE sz = {0, 0};
+    GetTextExtentPoint32W(hdc, text, (int)wcslen(text), &sz);
+    SelectObject(hdc, old);
+    ReleaseDC(hwnd, hdc);
+    return sz.cx;
+}
+
+/* Places the footer link, left of the buttons, or hides it when the model has none. */
+static void sync_link(Win32Dialog *d, int cx, int footer_y, int buttons_x)
+{
+    ShimmyDialogModel *m = d->m;
+    if (!m->link_url || !m->link_url[0]) {
+        ShowWindow(d->link_caption, SW_HIDE);
+        ShowWindow(d->link, SW_HIDE);
+        return;
+    }
+    int x = cx;
+    if (m->link_caption && m->link_caption[0]) {
+        char cap[96];
+        snprintf(cap, sizeof cap, "%s:", m->link_caption);
+        wchar_t wc[96];
+        to_wide(cap, wc, 96);
+        int cw = text_width(d->hwnd, d->font, wc);
+        SetWindowTextW(d->link_caption, wc);
+        MoveWindow(d->link_caption, x, footer_y + 7, cw + 2, 20, TRUE);
+        ShowWindow(d->link_caption, SW_SHOW);
+        x += cw + 8;
+    } else {
+        ShowWindow(d->link_caption, SW_HIDE);
+    }
+    wchar_t wl[512];
+    to_wide(m->link_url, wl, 512);
+    int lw = text_width(d->hwnd, d->font_link, wl);
+    if (x + lw > buttons_x - 16)
+        lw = buttons_x - 16 - x;
+    SetWindowTextW(d->link, wl);
+    MoveWindow(d->link, x, footer_y + 7, lw > 0 ? lw + 2 : 0, 20, TRUE);
+    ShowWindow(d->link, lw > 0 ? SW_SHOW : SW_HIDE);
+}
+
 static void sync_controls(Win32Dialog *d)
 {
     ShimmyDialogModel *m = d->m;
     RECT rc;
     GetClientRect(d->hwnd, &rc);
-    int cx = SIDEBAR_W + 32;
-    int cw = rc.right - SIDEBAR_W - 64;
+    int cx = sidebar_of(d) + 32;
+    int cw = rc.right - sidebar_of(d) - 64;
     int y = summary_bottom() + 16;
     for (size_t i = 0; i < SHIMMY_DIALOG_MAX_CHOICES; ++i) {
         if (i < m->choice_count) {
@@ -188,6 +247,7 @@ static void sync_controls(Win32Dialog *d)
     for (size_t i = 0; i < m->button_count; ++i)
         total += button_width(m->buttons[i].label) + (i ? 12 : 0);
     int bx = rc.right - 32 - total;
+    sync_link(d, cx, rc.bottom - 52, bx);
     for (size_t i = 0; i < SHIMMY_DIALOG_MAX_BUTTONS; ++i) {
         if (i < m->button_count) {
             const ShimmyDialogButton *b = &m->buttons[i];
@@ -217,62 +277,71 @@ static void paint(Win32Dialog *d)
     uint32_t accent_rgb = (m->desc && m->desc->accent_rgb) ? (m->desc->accent_rgb & 0xFFFFFFu) : 0x2563EBu;
     COLORREF accent = RGB((accent_rgb >> 16) & 0xFF, (accent_rgb >> 8) & 0xFF, accent_rgb & 0xFF);
 
-    RECT sb = {0, 0, SIDEBAR_W, rc.bottom};
-    HBRUSH dark = CreateSolidBrush(RGB(0x14, 0x18, 0x21));
-    FillRect(hdc, &sb, dark);
-    DeleteObject(dark);
-    HBRUSH acc = CreateSolidBrush(accent);
-    RECT stripe = {0, 0, SIDEBAR_W, 6};
-    FillRect(hdc, &stripe, acc);
-    RECT content = {SIDEBAR_W, 0, rc.right, rc.bottom};
+    int side = sidebar_of(d);
+    RECT content = {side, 0, rc.right, rc.bottom};
     FillRect(hdc, &content, d->brush_content);
     HBRUSH div = CreateSolidBrush(RGB(0xE2, 0xE8, 0xF0));
-    RECT vdiv = {SIDEBAR_W, 0, SIDEBAR_W + 1, rc.bottom};
-    RECT fdiv = {SIDEBAR_W, rc.bottom - FOOTER_H, rc.right, rc.bottom - FOOTER_H + 1};
-    RECT hdiv = {SIDEBAR_W + 32, summary_bottom(), rc.right - 32, summary_bottom() + 1};
-    FillRect(hdc, &vdiv, div);
+    RECT fdiv = {side, rc.bottom - FOOTER_H, rc.right, rc.bottom - FOOTER_H + 1};
+    RECT hdiv = {side + 32, summary_bottom(), rc.right - 32, summary_bottom() + 1};
     FillRect(hdc, &fdiv, div);
     FillRect(hdc, &hdiv, div);
+    SetBkMode(hdc, TRANSPARENT);
+
+    if (side > 0) {
+        RECT sb = {0, 0, side, rc.bottom};
+        HBRUSH dark = CreateSolidBrush(RGB(0x14, 0x18, 0x21));
+        FillRect(hdc, &sb, dark);
+        DeleteObject(dark);
+        HBRUSH acc = CreateSolidBrush(accent);
+        RECT stripe = {0, 0, side, 6};
+        FillRect(hdc, &stripe, acc);
+        RECT vdiv = {side, 0, side + 1, rc.bottom};
+        FillRect(hdc, &vdiv, div);
+
+        const char *title = shimmy_display_title(m->desc);
+        wchar_t wt[160];
+        to_wide(title, wt, 160);
+        if (d->has_icon) {
+            shimmy_win32_paint_icon(hdc, 24, 28, 48, d->icon, RGB(0x14, 0x18, 0x21));
+        } else {
+            HGDIOBJ old_br = SelectObject(hdc, acc);
+            HPEN pen = CreatePen(PS_SOLID, 1, accent);
+            HGDIOBJ old_pen = SelectObject(hdc, pen);
+            RoundRect(hdc, 24, 28, 72, 76, 12, 12);
+            SelectObject(hdc, old_br);
+            SelectObject(hdc, old_pen);
+            DeleteObject(pen);
+            SelectObject(hdc, d->font_title);
+            SetTextColor(hdc, RGB(255, 255, 255));
+            wchar_t mono[2] = {(wchar_t)towupper(wt[0] ? wt[0] : L'G'), L'\0'};
+            RECT mono_r = {24, 34, 72, 72};
+            DrawTextW(hdc, mono, 1, &mono_r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        SelectObject(hdc, d->font_title);
+        SetTextColor(hdc, RGB(255, 255, 255));
+        RECT title_r = {24, 88, side - 16, 118};
+        DrawTextW(hdc, wt, -1, &title_r, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+        SelectObject(hdc, d->font);
+        SetTextColor(hdc, RGB(0xCB, 0xD5, 0xE1));
+        char ver[80];
+        snprintf(ver, sizeof ver, "v%s", (m->desc && m->desc->version) ? m->desc->version : "0.0.0");
+        wchar_t wv[80];
+        to_wide(ver, wv, 80);
+        RECT ver_r = {24, 124, side - 16, 146};
+        DrawTextW(hdc, wv, -1, &ver_r, DT_LEFT | DT_SINGLELINE);
+        if (m->caption[0]) {
+            wchar_t wc[64];
+            to_wide(m->caption, wc, 64);
+            SetTextColor(hdc, RGB(255, 255, 255));
+            RECT cap_r = {24, 176, side - 16, 200};
+            DrawTextW(hdc, wc, -1, &cap_r, DT_LEFT | DT_SINGLELINE);
+        }
+        DeleteObject(acc);
+    }
     DeleteObject(div);
 
-    HGDIOBJ old_br = SelectObject(hdc, acc);
-    HPEN pen = CreatePen(PS_SOLID, 1, accent);
-    HGDIOBJ old_pen = SelectObject(hdc, pen);
-    RoundRect(hdc, 24, 28, 72, 76, 12, 12);
-    SelectObject(hdc, old_br);
-    SelectObject(hdc, old_pen);
-    DeleteObject(pen);
-
-    SetBkMode(hdc, TRANSPARENT);
-    const char *title = (m->desc && m->desc->title) ? m->desc->title : "Shimmy";
-    wchar_t wt[160];
-    to_wide(title, wt, 160);
-    SelectObject(hdc, d->font_title);
-    SetTextColor(hdc, RGB(255, 255, 255));
-    wchar_t mono[2] = {(wchar_t)towupper(wt[0] ? wt[0] : L'S'), L'\0'};
-    RECT mono_r = {24, 34, 72, 72};
-    DrawTextW(hdc, mono, 1, &mono_r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    RECT title_r = {24, 88, SIDEBAR_W - 16, 118};
-    DrawTextW(hdc, wt, -1, &title_r, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
-
-    SelectObject(hdc, d->font);
-    SetTextColor(hdc, RGB(0xCB, 0xD5, 0xE1));
-    char ver[80];
-    snprintf(ver, sizeof ver, "v%s", (m->desc && m->desc->version) ? m->desc->version : "0.0.0");
-    wchar_t wv[80];
-    to_wide(ver, wv, 80);
-    RECT ver_r = {24, 124, SIDEBAR_W - 16, 146};
-    DrawTextW(hdc, wv, -1, &ver_r, DT_LEFT | DT_SINGLELINE);
-    if (m->caption[0]) {
-        wchar_t wc[64];
-        to_wide(m->caption, wc, 64);
-        SetTextColor(hdc, RGB(255, 255, 255));
-        RECT cap_r = {24, 176, SIDEBAR_W - 16, 200};
-        DrawTextW(hdc, wc, -1, &cap_r, DT_LEFT | DT_SINGLELINE);
-    }
-    DeleteObject(acc);
-
-    int cx = SIDEBAR_W + 32;
+    int cx = side + 32;
     wchar_t wh[160];
     to_wide(m->heading, wh, 160);
     SelectObject(hdc, d->font_title);
@@ -343,6 +412,7 @@ static LRESULT CALLBACK dialog_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         d->font_mono = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                                    CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
         d->brush_content = CreateSolidBrush(RGB(0xF8, 0xFA, 0xFC));
+        d->has_icon = !d->m->plain && shimmy_brand_icon_rgba(d->m->desc, true, 48, d->icon);
         for (int i = 0; i < SHIMMY_DIALOG_MAX_BUTTONS; ++i) {
             d->buttons[i] = CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10, hwnd,
                                           (HMENU)(INT_PTR)(IDC_BUTTON0 + i), NULL, NULL);
@@ -358,13 +428,32 @@ static LRESULT CALLBACK dialog_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                                       ES_AUTOHSCROLL,
                                   0, 0, 10, 10, hwnd, (HMENU)(INT_PTR)IDC_BODY, NULL, NULL);
         SendMessageW(d->body, WM_SETFONT, (WPARAM)d->font_mono, TRUE);
+        d->font_link = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, TRUE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                   CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        d->link_caption = CreateWindowW(L"STATIC", L"", WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 10, 10, hwnd,
+                                        (HMENU)(INT_PTR)IDC_LINK_CAPTION, NULL, NULL);
+        SendMessageW(d->link_caption, WM_SETFONT, (WPARAM)d->font, TRUE);
+        d->link = CreateWindowW(L"STATIC", L"", WS_CHILD | SS_LEFT | SS_NOPREFIX | SS_NOTIFY, 0, 0, 10, 10, hwnd,
+                                (HMENU)(INT_PTR)IDC_LINK, NULL, NULL);
+        SendMessageW(d->link, WM_SETFONT, (WPARAM)d->font_link, TRUE);
         sync_controls(d);
         return 0;
     }
+    case WM_SETCURSOR:
+        if (d && (HWND)wp == d->link) {
+            SetCursor(LoadCursorW(NULL, IDC_HAND));
+            return TRUE;
+        }
+        break;
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLORBTN:
         if (d && (HWND)lp != d->body) {
             SetBkMode((HDC)wp, TRANSPARENT);
+            if ((HWND)lp == d->link)
+                SetTextColor((HDC)wp, RGB((SHIMMY_LINK_RGB >> 16) & 0xFF, (SHIMMY_LINK_RGB >> 8) & 0xFF,
+                                          SHIMMY_LINK_RGB & 0xFF));
+            else if ((HWND)lp == d->link_caption)
+                SetTextColor((HDC)wp, RGB(0x47, 0x55, 0x69));
             return (LRESULT)d->brush_content;
         }
         break;
@@ -373,6 +462,9 @@ static LRESULT CALLBACK dialog_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             int id = LOWORD(wp);
             if (id >= IDC_BUTTON0 && id < IDC_BUTTON0 + SHIMMY_DIALOG_MAX_BUTTONS) {
                 press(d, (size_t)(id - IDC_BUTTON0));
+            } else if (id == IDC_LINK && HIWORD(wp) == STN_CLICKED) {
+                shimmy_dialog_open_link(d->m, &d->host);
+                sync_controls(d);
             } else if (id >= IDC_CHOICE0 && id < IDC_CHOICE0 + SHIMMY_DIALOG_MAX_CHOICES && !d->m->busy) {
                 int index = id - IDC_CHOICE0;
                 if (index != d->m->choice) {
@@ -414,6 +506,7 @@ static LRESULT CALLBACK dialog_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             DeleteObject(d->font);
             DeleteObject(d->font_title);
             DeleteObject(d->font_mono);
+            DeleteObject(d->font_link);
             DeleteObject(d->brush_content);
         }
         PostQuitMessage(0);
@@ -452,14 +545,14 @@ int shimmy_dialog_run(ShimmyDialogModel *m)
     d.host.ctx = &d;
 
     wchar_t title[160];
-    to_wide(m->window_title[0] ? m->window_title : "Shimmy", title, 160);
+    to_wide(m->window_title[0] ? m->window_title : shimmy_display_title(m->desc), title, 160);
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     RECT wr = {0, 0, DLG_W, DLG_H};
     AdjustWindowRect(&wr, style, FALSE);
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, title, style, CW_USEDEFAULT, CW_USEDEFAULT, wr.right - wr.left,
                                 wr.bottom - wr.top, NULL, NULL, hinst, &d);
     if (!hwnd) {
-        fprintf(stderr, "shimmy: cannot create the dialog window\n");
+        fprintf(stderr, "cannot create the dialog window\n");
         return 1;
     }
     ShowWindow(hwnd, SW_SHOW);

@@ -151,7 +151,7 @@ static const char k_no_backend_fix[] =
 static const ShimmyLinuxBackend *acquire_x11(void *ctx, char *err, size_t err_cap)
 {
     (void)ctx;
-    snprintf(err, err_cap, "plugin support is off in this build (SHIMMY_LINUX_X11_PLUGIN=OFF)");
+    snprintf(err, err_cap, "X11 support is off in this build");
     return NULL;
 }
 
@@ -231,7 +231,7 @@ int shimmy_linux_run_candidates(const ShimmyLinuxBackendCandidate *candidates,
             continue;
         }
         if (causes[0])
-            fprintf(stderr, "shimmy: using the %s backend after:\n%s\n", c->name, causes);
+            fprintf(stderr, "using the %s backend after:\n%s\n", c->name, causes);
         if (chosen && chosen_cap)
             snprintf(chosen, chosen_cap, "%s", c->name);
         if (rc != 0 && err && err_cap)
@@ -254,6 +254,6 @@ int shimmy_run_gui(const ShimmyGameDescriptor *desc)
     char err[2304];
     int rc = shimmy_linux_run_with(desc, cands, n, NULL, 0, err, sizeof err);
     if (rc != 0 && err[0])
-        fprintf(stderr, "shimmy: %s\n", err);
+        fprintf(stderr, "%s\n", err);
     return rc;
 }

@@ -455,6 +455,21 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
     return true;
 }
 
+const char *shimmy_wizard_support_link(const ShimmyWizardState *state)
+{
+    if (!state || state->step != SHIMMY_STEP_FINISH || !state->install_succeeded)
+        return NULL;
+    return shimmy_support_url(state->desc);
+}
+
+bool shimmy_wizard_open_support_link(const ShimmyWizardState *state, ShimmyOpenUrlFn open_url, void *ctx)
+{
+    const char *url = shimmy_wizard_support_link(state);
+    if (!url || !open_url)
+        return false;
+    return open_url(url, ctx);
+}
+
 bool shimmy_wizard_launch_installed_game(ShimmyWizardState *state)
 {
     if (!state || !state->desc || !state->install_succeeded || !state->installed_binary_path[0])

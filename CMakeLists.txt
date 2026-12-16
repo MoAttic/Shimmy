@@ -18,6 +18,7 @@ set(SHIMMY_SOURCES
     src/shimmy_desktop.c
     src/shimmy_wizard.c
     src/shimmy_render.c
+    src/shimmy_png.c
     src/shimmy_fs.c
     src/shimmy_paths.c
     src/shimmy_crash.c
@@ -233,6 +234,7 @@ if(BUILD_TESTING)
     shimmy_add_c_test(test_shimmy_exec_quote tests/test_shimmy_exec_quote.c)
     shimmy_add_c_test(test_shimmy_wizard tests/test_shimmy_wizard.c)
     shimmy_add_c_test(test_shimmy_render tests/test_shimmy_render.c)
+    shimmy_add_c_test(test_shimmy_png tests/test_shimmy_png.c)
 
     # Each engine test writes only under its own scratch folder in the build tree.
     set(SHIMMY_TEST_SCRATCH "${CMAKE_CURRENT_BINARY_DIR}/test-scratch")

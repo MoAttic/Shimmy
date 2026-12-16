@@ -79,6 +79,16 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
 /* Launches the installed standalone clean game binary. */
 bool shimmy_wizard_launch_installed_game(ShimmyWizardState *state);
 
+/* Answers the support link the current screen shows, or NULL. Only a successful Finish shows one. */
+const char *shimmy_wizard_support_link(const ShimmyWizardState *state);
+
+/* Opens a web link in the system browser. Answers true when the browser was asked to open it. */
+typedef bool (*ShimmyOpenUrlFn)(const char *url, void *ctx);
+
+/* Opens the support link through open_url when the current screen shows one.
+ * Answers false when no link shows or open_url fails. */
+bool shimmy_wizard_open_support_link(const ShimmyWizardState *state, ShimmyOpenUrlFn open_url, void *ctx);
+
 #ifdef __cplusplus
 }
 #endif

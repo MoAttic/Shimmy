@@ -13,6 +13,11 @@
 #endif
 
 struct ShimmyRenderContext {
+    /* The last decoded brand icon, kept so a redraw never decodes it again. */
+    const uint8_t *icon_png;
+    uint8_t *icon_scaled;
+    int icon_size;
+    bool icon_ok;
     bool has_freetype;
 #if defined(SHIMMY_HAVE_FREETYPE)
     FT_Library ft_lib;
@@ -160,6 +165,7 @@ void shimmy_render_destroy(ShimmyRenderContext *ctx)
 {
     if (!ctx)
         return;
+    free(ctx->icon_scaled);
 #if defined(SHIMMY_HAVE_FREETYPE)
     if (ctx->ft_face)
         FT_Done_Face(ctx->ft_face);
@@ -374,6 +380,98 @@ int shimmy_draw_text(ShimmyRenderContext *ctx,
     return pen_x - x;
 }
 
+ShimmyRect shimmy_draw_link(ShimmyRenderContext *ctx,
+                            uint8_t *rgba,
+                            int buf_w,
+                            int buf_h,
+                            int x,
+                            int y,
+                            int px_size,
+                            const char *text,
+                            int max_width,
+                            bool hovered)
+{
+    uint32_t rgb = hovered ? SHIMMY_LINK_HOVER_RGB : SHIMMY_LINK_RGB;
+    int tw = shimmy_draw_text(ctx, rgba, buf_w, buf_h, x, y, px_size, rgb, text, max_width);
+    ShimmyRect underline = {x, y + px_size + 1, tw, hovered ? 2 : 1};
+    shimmy_draw_fill_rect(rgba, buf_w, buf_h, underline, 0xFF000000u | rgb);
+    ShimmyRect hit = {x - 4, y - 5, tw + 8, px_size + 12};
+    return hit;
+}
+
+static uint32_t brand_text_for(uint32_t rgb)
+{
+    int r = (int)((rgb >> 16) & 0xFFu);
+    int g = (int)((rgb >> 8) & 0xFFu);
+    int b = (int)(rgb & 0xFFu);
+    return (r * 299 + g * 587 + b * 114) / 1000 > 160 ? 0x111827u : 0xFFFFFFu;
+}
+
+/* Answers the icon scaled to size, from the context cache when it holds the same PNG. The caller
+ * frees the answer only when *owned is set. */
+static uint8_t *brand_icon_pixels(ShimmyRenderContext *ctx,
+                                  const ShimmyGameDescriptor *desc,
+                                  bool prefer_game,
+                                  int size,
+                                  bool *owned)
+{
+    *owned = false;
+    const uint8_t *png = shimmy_brand_icon_png(desc, prefer_game, NULL);
+    if (!png)
+        return NULL;
+    if (ctx && ctx->icon_png == png && ctx->icon_size == size)
+        return ctx->icon_ok ? ctx->icon_scaled : NULL;
+    uint8_t *px = (uint8_t *)malloc((size_t)size * (size_t)size * 4u);
+    bool ok = px && shimmy_brand_icon_rgba(desc, prefer_game, size, px);
+    if (!ctx) {
+        if (!ok) {
+            free(px);
+            return NULL;
+        }
+        *owned = true;
+        return px;
+    }
+    free(ctx->icon_scaled);
+    ctx->icon_png = png;
+    ctx->icon_size = size;
+    ctx->icon_ok = ok;
+    ctx->icon_scaled = ok ? px : NULL;
+    if (!ok)
+        free(px);
+    return ctx->icon_scaled;
+}
+
+bool shimmy_draw_brand_icon(ShimmyRenderContext *ctx,
+                            uint8_t *rgba,
+                            int buf_w,
+                            int buf_h,
+                            ShimmyRect box,
+                            const ShimmyGameDescriptor *desc,
+                            bool prefer_game)
+{
+    int size = box.w < box.h ? box.w : box.h;
+    bool owned = false;
+    uint8_t *px = size > 0 ? brand_icon_pixels(ctx, desc, prefer_game, size, &owned) : NULL;
+    if (px) {
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                const uint8_t *p = px + ((size_t)y * (size_t)size + (size_t)x) * 4u;
+                blend_pixel(rgba, buf_w, buf_h, box.x + x, box.y + y, p[0], p[1], p[2], p[3]);
+            }
+        }
+        if (owned)
+            free(px);
+        return true;
+    }
+    uint32_t accent = (desc && desc->accent_rgb) ? (desc->accent_rgb & 0xFFFFFFu) : 0x2563EBu;
+    shimmy_draw_rounded_rect(rgba, buf_w, buf_h, box, 10, 0xFF000000u | accent);
+    const char *title = shimmy_display_title(desc);
+    char mono[2] = {(char)toupper((unsigned char)title[0]), '\0'};
+    shimmy_draw_text(ctx, rgba, buf_w, buf_h, box.x + box.w / 2 - 7, box.y + box.h / 2 - 11, 22,
+                     brand_text_for(accent), mono, 24);
+    return false;
+}
+
 static void add_hit(ShimmyRenderLayout *layout, ShimmyControlId id, ShimmyRect rect, bool enabled)
 {
     if (!layout || layout->region_count >= SHIMMY_MAX_HIT_REGIONS)
@@ -548,13 +646,10 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
         blit_rgba_scaled(rgba_out, width, height, inner_icon,
                          state->extracted_icon_rgba, state->extracted_icon_w, state->extracted_icon_h);
     } else {
-        shimmy_draw_rounded_rect(rgba_out, width, height, icon_box, 10, 0xFF000000u | accent);
-        char mono[2] = {(desc->title && desc->title[0]) ? (char)toupper((unsigned char)desc->title[0]) : 'S', '\0'};
-        shimmy_draw_text(ctx, rgba_out, width, height, icon_box.x + 17, icon_box.y + 13, 22,
-                         contrast_text_for_rgb(accent), mono, 24);
+        shimmy_draw_brand_icon(ctx, rgba_out, width, height, icon_box, desc, false);
     }
 
-    const char *title = desc->title ? desc->title : "Shimmy";
+    const char *title = shimmy_display_title(desc);
     shimmy_draw_text(ctx, rgba_out, width, height, 24, 92, 20, 0xF8FAFCu, title, sidebar_w - 40);
 
     char ver_pill[64];
@@ -590,8 +685,6 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
                          shimmy_wizard_step_title(s), sidebar_w - 72);
         rail_y += 46;
     }
-
-    shimmy_draw_text(ctx, rgba_out, width, height, 24, height - 30, 12, 0x64748Bu, "Shimmy Wrapper", sidebar_w - 40);
 
     /* Right pane header */
     int cx = sidebar_w + 32;
@@ -747,6 +840,20 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
             draw_checkbox(ctx, rgba_out, width, height, chk_launch, state->launch_on_finish, accent,
                           launch_lbl);
             add_hit(layout_out, SHIMMY_CTRL_TOGGLE_LAUNCH, chk_launch, true);
+
+            const char *support = shimmy_wizard_support_link(state);
+            if (support) {
+                ShimmyRect panel = {cx, body_y + 150, cw, 66};
+                shimmy_draw_rounded_rect(rgba_out, width, height, panel, 8, 0xFFFFFFFFu);
+                shimmy_draw_stroke_rect(rgba_out, width, height, panel, 0xFFE2E8F0u);
+                ShimmyRect mark = {panel.x + 16, panel.y + 15, 8, 8};
+                shimmy_draw_rounded_rect(rgba_out, width, height, mark, 4, 0xFF000000u | accent);
+                shimmy_draw_text(ctx, rgba_out, width, height, panel.x + 32, panel.y + 11, 13, 0x475569u,
+                                 SHIMMY_SUPPORT_CAPTION, panel.w - 48);
+                ShimmyRect link = shimmy_draw_link(ctx, rgba_out, width, height, panel.x + 32, panel.y + 36, 14,
+                                                   support, panel.w - 48, hovered == SHIMMY_CTRL_SUPPORT_LINK);
+                add_hit(layout_out, SHIMMY_CTRL_SUPPORT_LINK, link, true);
+            }
         } else {
             shimmy_draw_rounded_rect(rgba_out, width, height, banner, 8, 0xFFFEF2F2u);
             shimmy_draw_stroke_rect(rgba_out, width, height, banner, 0xFFFCA5A5u);

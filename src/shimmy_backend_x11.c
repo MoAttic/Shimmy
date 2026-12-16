@@ -86,12 +86,12 @@ static ShimmyLinuxWindow *x11_open(const ShimmyLinuxWindowConfig *cfg, char *err
     int screen = DefaultScreen(w->dpy);
     w->win = XCreateSimpleWindow(w->dpy, RootWindow(w->dpy, screen), 80, 80, (unsigned)w->width,
                                  (unsigned)w->height, 0, BlackPixel(w->dpy, screen), WhitePixel(w->dpy, screen));
-    XStoreName(w->dpy, w->win, cfg->title ? cfg->title : "Shimmy Setup");
+    XStoreName(w->dpy, w->win, cfg->title ? cfg->title : "Setup");
 
     XClassHint *klass = XAllocClassHint();
     if (klass) {
-        klass->res_name = (char *)(cfg->app_id ? cfg->app_id : "shimmy-setup");
-        klass->res_class = (char *)(cfg->app_id ? cfg->app_id : "shimmy-setup");
+        klass->res_name = (char *)(cfg->app_id ? cfg->app_id : "game-setup");
+        klass->res_class = (char *)(cfg->app_id ? cfg->app_id : "game-setup");
         XSetClassHint(w->dpy, w->win, klass);
         XFree(klass);
     }

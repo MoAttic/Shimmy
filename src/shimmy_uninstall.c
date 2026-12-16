@@ -573,18 +573,18 @@ int shimmy_uninstall_main(const ShimmyGameDescriptor *desc, int argc, char **arg
     char err[768];
     err[0] = '\0';
     if (!desc || !shimmy_uninstall_parse_args(argc, argv, &args, err, sizeof err)) {
-        fprintf(stderr, "shimmy: %s\n", err[0] ? err : "uninstall: missing descriptor");
+        fprintf(stderr, "%s\n", err[0] ? err : "uninstall: missing descriptor");
         return 2;
     }
     char install_dir[SHIMMY_PATHS_MAX];
     if (args.install_dir[0]) {
         /* A relative folder on the command line means relative to the current folder. */
         if (!absolute_path(args.install_dir, install_dir, sizeof install_dir)) {
-            fprintf(stderr, "shimmy: uninstall: cannot resolve %s\n", args.install_dir);
+            fprintf(stderr, "uninstall: cannot resolve %s\n", args.install_dir);
             return 1;
         }
     } else if (!shimmy_paths_binary_dir(install_dir, sizeof install_dir)) {
-        fprintf(stderr, "shimmy: uninstall: cannot read the running executable folder\n");
+        fprintf(stderr, "uninstall: cannot read the running executable folder\n");
         return 1;
     }
 #if defined(_WIN32)
@@ -592,7 +592,7 @@ int shimmy_uninstall_main(const ShimmyGameDescriptor *desc, int argc, char **arg
     if (shimmy_paths_binary_path(self, sizeof self) && shimmy_fs_path_within(self, install_dir)) {
         if (relaunch_from_temp(desc, &args, install_dir) == 0)
             return 0;
-        fprintf(stderr, "shimmy: uninstall: cannot start the uninstaller from the temp folder\n");
+        fprintf(stderr, "uninstall: cannot start the uninstaller from the temp folder\n");
         return 1;
     }
 #endif
@@ -600,7 +600,7 @@ int shimmy_uninstall_main(const ShimmyGameDescriptor *desc, int argc, char **arg
     shimmy_paths_env_current(&env);
     ShimmyPaths paths;
     if (!shimmy_paths_resolve_with(desc, install_dir, &env, &paths, err, sizeof err)) {
-        fprintf(stderr, "shimmy: %s\n", err);
+        fprintf(stderr, "%s\n", err);
         return 1;
     }
     if (!args.silent)
@@ -614,7 +614,7 @@ int shimmy_uninstall_main(const ShimmyGameDescriptor *desc, int argc, char **arg
         return 1;
     int rc = 1;
     if (!shimmy_uninstall_plan(desc, &paths, args.choice, &uenv, plan, err, sizeof err)) {
-        fprintf(stderr, "shimmy: %s\n", err);
+        fprintf(stderr, "%s\n", err);
     } else {
         ShimmyUninstallResult result;
         bool ok = shimmy_uninstall_execute(plan, &result);
@@ -622,7 +622,7 @@ int shimmy_uninstall_main(const ShimmyGameDescriptor *desc, int argc, char **arg
                desc->version ? desc->version : "", shimmy_install_mode_name(paths.mode),
                shimmy_uninstall_choice_name(args.choice), result.removed, result.kept, result.failed);
         if (!ok)
-            fprintf(stderr, "shimmy: uninstall: %s\n", result.first_error);
+            fprintf(stderr, "uninstall: %s\n", result.first_error);
         rc = ok ? 0 : 1;
     }
     free(plan);

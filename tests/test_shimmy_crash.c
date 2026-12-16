@@ -164,6 +164,8 @@ static void test_format(void)
     check(strstr(out, "Platform: linux, Linux 6.8.0, x86_64\n") != NULL, "platform line");
     check(strstr(out, "Time: 1970-01-02 00:00:00 UTC\n") != NULL, "UTC time line");
     check(strstr(out, "Signal: SIGSEGV (11), code 1\n") != NULL, "signal line");
+    check(strstr(out, "Crash reporter: 0.1.0-unstable.1\n") != NULL, "the reporter version line");
+    check(strstr(out, "Shimmy") == NULL && strstr(out, "shimmy") == NULL, "the report never names the library");
     check(strstr(out, "Program counter offset: 0x1234\n") != NULL, "offset from the module base");
     check(strstr(out, "Log tail:\nline one\nline two\n") != NULL, "log tail ends with a newline");
 

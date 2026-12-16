@@ -6,6 +6,9 @@
 #include "shimmy/linux_backend.h"
 #include "shimmy/render.h"
 #include "shimmy/shimmy.h"
+#include "shimmy/wizard.h"
+#include "shimmy_fs.h"
+#include "shimmy_linux_internal.h"
 #include "shimmy_portal.h"
 
 #include <dlfcn.h>
@@ -400,7 +403,7 @@ static void test_default_both_absent(void)
     const char *x = strstr(err, "x11: cannot open X display (DISPLAY is unset)");
     check(x != NULL, "real x11 plugin is found beside the executable and reports no display");
 #else
-    const char *x = strstr(err, "x11: plugin support is off in this build (SHIMMY_LINUX_X11_PLUGIN=OFF)");
+    const char *x = strstr(err, "x11: X11 support is off in this build");
     check(x != NULL, "a build without the plugin says so");
 #endif
     check(wl && x && wl < x, "default error lists wayland before x11");
@@ -454,6 +457,210 @@ static void test_portal_helpers(void)
           "request path follows the portal rule");
 }
 
+/* ---- wizard session: the Finish screen's support link ---- */
+
+static bool ok_validate(const char *path, char *ek, size_t ekc, char *el, size_t elc, char *err, size_t errc,
+                        void *ud)
+{
+    (void)path;
+    (void)ek;
+    (void)ekc;
+    (void)el;
+    (void)elc;
+    (void)err;
+    (void)errc;
+    (void)ud;
+    return true;
+}
+
+static bool ok_shortcuts(const ShimmyGameDescriptor *desc, const char *dir, const char *bin, const char *icon,
+                         bool desktop, bool menu, char *err, size_t errc, void *ud)
+{
+    (void)desc;
+    (void)dir;
+    (void)bin;
+    (void)icon;
+    (void)desktop;
+    (void)menu;
+    (void)err;
+    (void)errc;
+    (void)ud;
+    return true;
+}
+
+/* Accent differs from the link color, so link colored pixels come only from the link. */
+static const ShimmyGameDescriptor k_link_desc = {
+    .id = "linktest",
+    .title = "Link Test",
+    .version = "1.0.0",
+    .accent_rgb = 0xE11D48u,
+    .media_label = "ROM files",
+    .media_filter = "*.z64",
+    .validate_media = ok_validate,
+    .register_shortcuts = ok_shortcuts,
+};
+
+typedef struct {
+    ShimmyLinuxEvent events[12];
+    int count;
+    int next;
+    int wait_at; /* This event waits until a Finish frame with the link was presented. */
+    ShimmyRect link;
+    bool finish_seen;
+    int presents;
+    int closes;
+} WizardScript;
+
+static WizardScript g_ws;
+
+static ShimmyLinuxWindow *ws_open(const ShimmyLinuxWindowConfig *cfg, char *err, size_t cap)
+{
+    (void)err;
+    (void)cap;
+    ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)calloc(1, sizeof *w);
+    w->on_event = cfg->on_event;
+    w->userdata = cfg->userdata;
+    return w;
+}
+
+static bool ws_dispatch(ShimmyLinuxWindow *w)
+{
+    ShimmyLinuxEvent ev;
+    if (g_ws.next < g_ws.count) {
+        if (g_ws.next == g_ws.wait_at && !g_ws.finish_seen)
+            return true;
+        w->on_event(w->userdata, &g_ws.events[g_ws.next++]);
+        return true;
+    }
+    memset(&ev, 0, sizeof ev);
+    ev.type = SHIMMY_LEV_CLOSE;
+    w->on_event(w->userdata, &ev);
+    return true;
+}
+
+static bool ws_present(ShimmyLinuxWindow *w, const uint8_t *rgba, int width, int height)
+{
+    (void)w;
+    g_ws.presents++;
+    int ux = g_ws.link.x + 6;
+    int uy = g_ws.link.y + 5 + 14 + 1;
+    if (ux >= 0 && uy >= 0 && ux < width && uy < height) {
+        const uint8_t *p = rgba + ((size_t)uy * (size_t)width + (size_t)ux) * 4u;
+        if (p[0] == ((SHIMMY_LINK_RGB >> 16) & 0xFF) && p[1] == ((SHIMMY_LINK_RGB >> 8) & 0xFF) &&
+            p[2] == (SHIMMY_LINK_RGB & 0xFF))
+            g_ws.finish_seen = true;
+    }
+    return true;
+}
+
+static void ws_close(ShimmyLinuxWindow *w)
+{
+    g_ws.closes++;
+    free(w);
+}
+
+static const ShimmyLinuxBackend g_ws_backend = {
+    SHIMMY_LINUX_BACKEND_ABI, "script", ws_open, fake_wait_fd, fake_prepare, ws_dispatch, ws_present, NULL, NULL,
+    ws_close, NULL,
+};
+
+static int g_link_opens;
+static bool g_link_folder;
+static char g_link_target[256];
+
+static bool fake_open(const char *parent, const char *target, bool folder, char *err, size_t err_cap)
+{
+    (void)parent;
+    (void)err;
+    (void)err_cap;
+    g_link_opens++;
+    g_link_folder = folder;
+    snprintf(g_link_target, sizeof g_link_target, "%s", target);
+    return true;
+}
+
+static ShimmyLinuxEvent ws_key(ShimmyLinuxKey k)
+{
+    ShimmyLinuxEvent ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = SHIMMY_LEV_KEY;
+    ev.key = k;
+    return ev;
+}
+
+static ShimmyLinuxEvent ws_click(int x, int y)
+{
+    ShimmyLinuxEvent ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = SHIMMY_LEV_POINTER_BUTTON;
+    ev.button = SHIMMY_BUTTON_PRIMARY;
+    ev.x = x;
+    ev.y = y;
+    return ev;
+}
+
+/* Types a media path, walks the wizard through a real install on the worker thread, then clicks
+ * the support link on the Finish screen. The opener seam records the browser request. */
+static void test_session_support_link(void)
+{
+    char data_home[512];
+    snprintf(data_home, sizeof data_home, "%s/data", g_tmp);
+    setenv("XDG_DATA_HOME", data_home, 1);
+
+    ShimmyWizardState ref;
+    shimmy_wizard_init(&ref, &k_link_desc);
+    ref.step = SHIMMY_STEP_FINISH;
+    ref.install_succeeded = true;
+    uint8_t *rgba = (uint8_t *)calloc((size_t)SHIMMY_DEFAULT_WIDTH * SHIMMY_DEFAULT_HEIGHT * 4u, 1);
+    ShimmyRenderLayout layout;
+    /* The session draws with a real context, so the link width matches only with one here. */
+    ShimmyRenderContext *rctx = shimmy_render_create();
+    shimmy_render_wizard(rctx, &ref, NULL, rgba, SHIMMY_DEFAULT_WIDTH, SHIMMY_DEFAULT_HEIGHT, &layout);
+    shimmy_render_destroy(rctx);
+    free(rgba);
+    shimmy_wizard_destroy(&ref);
+
+    memset(&g_ws, 0, sizeof g_ws);
+    g_ws.link.x = -100;
+    for (size_t i = 0; i < layout.region_count; ++i)
+        if (layout.regions[i].id == SHIMMY_CTRL_SUPPORT_LINK)
+            g_ws.link = layout.regions[i].rect;
+    check(g_ws.link.x > 0, "the Finish frame has a support link rect");
+
+    int n = 0;
+    g_ws.events[n++] = ws_key(SHIMMY_KEY_TAB);
+    g_ws.events[n].type = SHIMMY_LEV_TEXT;
+    snprintf(g_ws.events[n++].text, sizeof g_ws.events[0].text, "a.z64");
+    g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* validates the typed media */
+    g_ws.events[n++] = ws_click(5, 5);            /* clears the field focus */
+    g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Destination */
+    g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Ready */
+    g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Install */
+    g_ws.wait_at = n;
+    g_ws.events[n++] = ws_click(g_ws.link.x + g_ws.link.w / 2, g_ws.link.y + g_ws.link.h / 2);
+    g_ws.events[n++] = ws_key(SHIMMY_KEY_ESCAPE);
+    g_ws.count = n;
+
+    g_link_opens = 0;
+    shimmy_linux_set_opener(fake_open);
+    bool opened = false;
+    char err[512];
+    err[0] = '\0';
+    int rc = shimmy_linux_session_run(&k_link_desc, &g_ws_backend, &opened, err, sizeof err);
+    shimmy_linux_set_opener(NULL);
+
+    check(rc == 0 && opened, "the wizard session ran to its end");
+    check(g_ws.finish_seen, "the session presented a Finish frame with the support link");
+    check(g_ws.next == g_ws.count, "every scripted event was delivered");
+    check(g_link_opens == 1, "clicking the support link asked for a browser once");
+    check(!g_link_folder && strcmp(g_link_target, "https://ko-fi.com/moalawi") == 0,
+          "the support link opens the ko-fi page as a web link");
+    check(g_ws.closes == 1, "the session closed its window once");
+
+    shimmy_fs_remove_tree(data_home, NULL, 0);
+    unsetenv("XDG_DATA_HOME");
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -476,6 +683,7 @@ int main(int argc, char **argv)
     test_default_both_absent();
     test_real_x11_plugin(x11_plugin);
     test_portal_helpers();
+    test_session_support_link();
 
     char garbage[512];
     snprintf(garbage, sizeof garbage, "%s/broken_backend.so", g_tmp);

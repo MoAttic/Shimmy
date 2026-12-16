@@ -41,4 +41,9 @@ int shimmy_linux_dialog_run_with(ShimmyDialogModel *m,
 /* Opens a folder or a web link through the desktop portal, then xdg-open. */
 bool shimmy_linux_open(const char *parent_handle, const char *target, bool folder, char *err, size_t err_cap);
 
+/* The seam behind shimmy_linux_open. Tests install a fake so no browser starts. NULL restores the
+ * portal and xdg-open path. */
+typedef bool (*ShimmyLinuxOpenFn)(const char *parent_handle, const char *target, bool folder, char *err, size_t err_cap);
+void shimmy_linux_set_opener(ShimmyLinuxOpenFn opener);
+
 #endif

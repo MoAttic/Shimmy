@@ -2,10 +2,11 @@
 #ifndef SHIMMY_DIALOG_H
 #define SHIMMY_DIALOG_H
 
-/* One small 2-pane dialog shared by the crash report and the uninstaller.
+/* One small dialog shared by the crash report and the uninstaller.
  *
- * The left pane carries the game brand (accent stripe, monogram, title, version, caption). The
- * right pane carries a heading, a summary, optional radio choices, an optional scrolling text body,
+ * The uninstaller's left pane carries the game brand (accent stripe, game icon, title, version,
+ * caption). The crash report is plain, with no left pane, so it never looks like the installer. The
+ * content carries a heading, a summary, optional radio choices, an optional scrolling text body,
  * a status line and up to four buttons. Linux draws it with the wizard renderer on the Wayland or
  * X11 backend. Windows draws it with native controls. Android has its own Activities. */
 
@@ -66,6 +67,12 @@ struct ShimmyDialogModel {
     char status[256];
     bool status_is_error;
     bool busy; /* Set while work runs. Every button and choice is disabled. */
+    bool plain; /* No brand sidebar: the content fills the window, as the crash report shows. */
+
+    /* Optional web link at the footer left, e.g. the support page after an uninstall.
+     * A NULL link_url hides it. link_caption is the plain text before the link. */
+    const char *link_caption;
+    const char *link_url;
 
     ShimmyDialogAfter (*on_button)(ShimmyDialogModel *m, int id, ShimmyDialogHost *host);
     void (*on_choice)(ShimmyDialogModel *m); /* UI thread, after the player picks a choice. */
@@ -73,6 +80,10 @@ struct ShimmyDialogModel {
     void (*work_done)(ShimmyDialogModel *m); /* UI thread, after work. */
     void *userdata;
 };
+
+/* Opens m->link_url through host->open_url. A failure names the link in the status line so the
+ * player can type it. Answers true when the browser was asked to open it. */
+bool shimmy_dialog_open_link(ShimmyDialogModel *m, ShimmyDialogHost *host);
 
 /* Runs the dialog on the current desktop platform until it closes.
  * Answers 0 after a normal close, 1 when no window could open (cause on stderr). */
@@ -83,6 +94,7 @@ int shimmy_dialog_run(ShimmyDialogModel *m);
 #define SHIMMY_DIALOG_HIT_BUTTON 100
 #define SHIMMY_DIALOG_HIT_CHOICE 200
 #define SHIMMY_DIALOG_HIT_BODY 300
+#define SHIMMY_DIALOG_HIT_LINK 400
 
 typedef struct {
     int kind;  /* SHIMMY_DIALOG_HIT_* or 0. */
@@ -92,7 +104,7 @@ typedef struct {
 } ShimmyDialogHit;
 
 typedef struct {
-    ShimmyDialogHit hits[SHIMMY_DIALOG_MAX_BUTTONS + SHIMMY_DIALOG_MAX_CHOICES + 1];
+    ShimmyDialogHit hits[SHIMMY_DIALOG_MAX_BUTTONS + SHIMMY_DIALOG_MAX_CHOICES + 2];
     size_t hit_count;
     ShimmyRect body_rect;
     int body_visible_lines;
@@ -109,6 +121,9 @@ bool shimmy_render_dialog(ShimmyRenderContext *ctx,
                           int width,
                           int height,
                           ShimmyDialogLayout *layout);
+
+/* Answers the brand sidebar width for a frame width, 0 for a plain dialog. */
+int shimmy_dialog_sidebar_width(const ShimmyDialogModel *m, int width);
 
 /* Answers the hit under x and y, or a hit with kind 0. */
 ShimmyDialogHit shimmy_dialog_hit_test(const ShimmyDialogLayout *layout, int x, int y);

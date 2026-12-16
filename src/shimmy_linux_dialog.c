@@ -83,8 +83,17 @@ static bool spawn_xdg_open(const char *target, char *err, size_t err_cap)
     return true;
 }
 
+static ShimmyLinuxOpenFn g_opener;
+
+void shimmy_linux_set_opener(ShimmyLinuxOpenFn opener)
+{
+    g_opener = opener;
+}
+
 bool shimmy_linux_open(const char *parent_handle, const char *target, bool folder, char *err, size_t err_cap)
 {
+    if (g_opener)
+        return g_opener(parent_handle, target, folder, err, err_cap);
     char cause[512];
     cause[0] = '\0';
     if (shimmy_portal_open(parent_handle, target, folder, cause, sizeof cause) == SHIMMY_PORTAL_CHOSEN)
@@ -103,11 +112,11 @@ static bool host_copy(ShimmyDialogHost *host, const char *text)
     char err[256];
     err[0] = '\0';
     if (!s->be->set_clipboard) {
-        fprintf(stderr, "shimmy: the %s backend has no clipboard\n", s->be->name);
+        fprintf(stderr, "the %s backend has no clipboard\n", s->be->name);
         return false;
     }
     if (!s->be->set_clipboard(s->win, text, err, sizeof err)) {
-        fprintf(stderr, "shimmy: clipboard: %s\n", err);
+        fprintf(stderr, "clipboard: %s\n", err);
         return false;
     }
     return true;
@@ -123,7 +132,7 @@ static bool host_open(DialogSession *s, const char *target, bool folder)
     err[0] = '\0';
     if (shimmy_linux_open(parent, target, folder, err, sizeof err))
         return true;
-    fprintf(stderr, "shimmy: %s\n", err);
+    fprintf(stderr, "%s\n", err);
     return false;
 }
 
@@ -231,6 +240,9 @@ static void on_event(void *userdata, const ShimmyLinuxEvent *ev)
         ShimmyDialogHit h = shimmy_dialog_hit_test(&s->layout, ev->x, ev->y);
         if (h.kind == SHIMMY_DIALOG_HIT_BUTTON && h.enabled) {
             press_button(s, h.index);
+        } else if (h.kind == SHIMMY_DIALOG_HIT_LINK && h.enabled) {
+            shimmy_dialog_open_link(s->m, &s->host);
+            s->dirty = true;
         } else if (h.kind == SHIMMY_DIALOG_HIT_CHOICE && h.enabled) {
             if (s->m->choice != h.index) {
                 s->m->choice = h.index;
@@ -354,10 +366,10 @@ int shimmy_linux_dialog_session_run(ShimmyDialogModel *m,
         fcntl(s->pipefd[i], F_SETFD, FD_CLOEXEC);
     }
     char app_id[160];
-    snprintf(app_id, sizeof app_id, "%s-dialog", (m->desc && m->desc->id && m->desc->id[0]) ? m->desc->id : "shimmy");
+    snprintf(app_id, sizeof app_id, "%s-dialog", (m->desc && m->desc->id && m->desc->id[0]) ? m->desc->id : "game");
     s->running = true;
     s->dirty = true;
-    ShimmyLinuxWindowConfig cfg = {m->window_title[0] ? m->window_title : "Shimmy", app_id, DIALOG_W, DIALOG_H,
+    ShimmyLinuxWindowConfig cfg = {m->window_title[0] ? m->window_title : shimmy_display_title(m->desc), app_id, DIALOG_W, DIALOG_H,
                                    on_event, s};
     s->win = backend->open(&cfg, err, err_cap);
     if (!s->win) {
@@ -420,6 +432,6 @@ int shimmy_dialog_run(ShimmyDialogModel *m)
     err[0] = '\0';
     int rc = shimmy_linux_dialog_run_with(m, cands, n, NULL, 0, err, sizeof err);
     if (rc != 0 && err[0])
-        fprintf(stderr, "shimmy: %s\n", err);
+        fprintf(stderr, "%s\n", err);
     return rc;
 }

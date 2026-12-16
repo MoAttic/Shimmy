@@ -227,6 +227,20 @@ const ShimmyEdition *shimmy_find_edition(const ShimmyGameDescriptor *desc, const
     return NULL;
 }
 
+const char *shimmy_display_title(const ShimmyGameDescriptor *desc)
+{
+    if (desc && desc->title && desc->title[0])
+        return desc->title;
+    return "Game";
+}
+
+const char *shimmy_support_url(const ShimmyGameDescriptor *desc)
+{
+    if (desc && desc->support_url && desc->support_url[0])
+        return desc->support_url;
+    return SHIMMY_DEFAULT_SUPPORT_URL;
+}
+
 bool shimmy_detect_installed_version(const ShimmyGameDescriptor *desc,
                                      const char *install_dir,
                                      const char *edition_key,

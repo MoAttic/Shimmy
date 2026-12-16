@@ -247,7 +247,7 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
     g.prev_abort = signal(SIGABRT, on_abort);
     g.installed = true;
     if (cfg->present == SHIMMY_CRASH_PRESENT_HELPER && !spawn_helper(err, err_cap))
-        fprintf(stderr, "shimmy: %s. The report shows on the next start instead.\n", err ? err : "helper failed");
+        fprintf(stderr, "%s. The report shows on the next start instead.\n", err ? err : "helper failed");
     return true;
 }
 
@@ -275,7 +275,7 @@ int shimmy_crash_helper_main(int argc, char **argv, const ShimmyCrashConfig *cfg
     char *end = NULL;
     unsigned long long hv = strtoull(argv[2], &end, 10);
     if (!end || *end || hv == 0) {
-        fprintf(stderr, "shimmy: crash helper got a bad handle argument\n");
+        fprintf(stderr, "crash helper got a bad handle argument\n");
         return 2;
     }
     HANDLE game = (HANDLE)(uintptr_t)hv;

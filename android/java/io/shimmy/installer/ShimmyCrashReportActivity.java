@@ -74,13 +74,13 @@ public final class ShimmyCrashReportActivity extends Activity {
         scroll.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        root.addView(ui.header(title, version, accent, "Crash Report"), ui.cardParams());
-
+        /* A plain report card: no installer header, so the screen never looks like setup. */
         LinearLayout body = ui.cardLayout();
         body.addView(ui.text(title + " closed unexpectedly", 19, ui.primaryText(), true));
-        TextView summary = ui.text("The game stopped with " + (record != null ? record.what() : "an error")
-            + ". A report was saved on this device. Nothing is sent anywhere unless you choose Report Issue.",
-            14, ui.secondaryText(), false);
+        if (!version.isEmpty()) {
+            body.addView(ui.text("Version " + version, 13, ui.secondaryText(), false));
+        }
+        TextView summary = ui.text(ShimmyCrashReport.summary(record), 14, ui.secondaryText(), false);
         LinearLayout.LayoutParams sumLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT);
         sumLp.topMargin = ui.dp(6);

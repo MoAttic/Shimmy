@@ -284,6 +284,97 @@ public final class ShimmyAndroidTests {
         check(rejectedSamePkg, "config enforces distinct installer and game package IDs");
     }
 
+    private static boolean namesLibrary(String s) {
+        return s != null && s.toLowerCase(java.util.Locale.ROOT).contains("shimmy");
+    }
+
+    private static void testPlayerFacingCopy() {
+        String summary = ShimmyCrashReport.summary(null);
+        check(summary.equals("The game stopped with an error. A report was saved on this device."),
+              "the crash summary is two plain facts");
+        check(!summary.contains("unless") && !summary.contains("Nothing is sent") && !summary.contains("anywhere"),
+              "the crash summary carries no reassurance filler");
+        check(!namesLibrary(summary), "the crash summary never names the library");
+        check(!namesLibrary(ShimmyLocalSigningKey.FALLBACK_COMMON_NAME), "the signing fallback never names the library");
+        check(!namesLibrary(ShimmyAndroidConfig.SUPPORT_CAPTION), "the support caption never names the library");
+        check(!namesLibrary(ShimmyWizardState.Step.FINISH.getTitle()), "step titles never name the library");
+    }
+
+    private static void testHeaderIconAsset() {
+        ShimmyAndroidConfig plain = makeSampleConfig();
+        ShimmyAndroidConfig.Builder b = new ShimmyAndroidConfig.Builder()
+            .gameId("icons")
+            .title("Icons")
+            .installerPackageId("io.example.icons.installer")
+            .gamePackageId("io.example.icons")
+            .targetVersion("1.0.0")
+            .templateApkAsset("base.apk")
+            .extractor(plain.getExtractor());
+        ShimmyAndroidConfig none = b.build();
+        check(none.headerIconAsset(false) == null && none.headerIconAsset(true) == null,
+              "no icon asset leaves the accent square");
+        ShimmyAndroidConfig logoOnly = b.logoAsset("installer_icon.png").build();
+        check("installer_icon.png".equals(logoOnly.headerIconAsset(false))
+                  && "installer_icon.png".equals(logoOnly.headerIconAsset(true)),
+              "the installer icon serves both headers when it is the only one");
+        ShimmyAndroidConfig both = b.gameIconAsset("game_icon.png").build();
+        check("installer_icon.png".equals(both.headerIconAsset(false)), "the installer header picks the installer icon");
+        check("game_icon.png".equals(both.headerIconAsset(true)), "the uninstaller header picks the game icon");
+        ShimmyAndroidConfig gameOnly = b.logoAsset(" ").build();
+        check("game_icon.png".equals(gameOnly.headerIconAsset(false)), "a blank installer icon falls back to the game icon");
+    }
+
+    private static void testSupportUrl() {
+        check(ShimmyAndroidConfig.DEFAULT_SUPPORT_URL.equals("https://ko-fi.com/moalawi"),
+              "default support page is ko-fi");
+        ShimmyAndroidConfig cfg = makeSampleConfig();
+        check(cfg.getSupportUrl().equals(ShimmyAndroidConfig.DEFAULT_SUPPORT_URL),
+              "a port without supportUrl links the default page");
+
+        ShimmyAndroidConfig blank = new ShimmyAndroidConfig.Builder()
+            .gameId("blank")
+            .title("Blank")
+            .installerPackageId("io.example.blank.installer")
+            .gamePackageId("io.example.blank")
+            .targetVersion("1.0.0")
+            .templateApkAsset("base.apk")
+            .extractor(cfg.getExtractor())
+            .supportUrl("   ")
+            .build();
+        check(blank.getSupportUrl().equals(ShimmyAndroidConfig.DEFAULT_SUPPORT_URL),
+              "a blank supportUrl keeps the default page");
+
+        ShimmyAndroidConfig custom = new ShimmyAndroidConfig.Builder()
+            .gameId("custom")
+            .title("Custom")
+            .installerPackageId("io.example.custom.installer")
+            .gamePackageId("io.example.custom")
+            .targetVersion("1.0.0")
+            .templateApkAsset("base.apk")
+            .extractor(cfg.getExtractor())
+            .supportUrl("https://example.org/support-custom")
+            .build();
+        check(custom.getSupportUrl().equals("https://example.org/support-custom"), "supportUrl overrides the default");
+
+        check(ShimmyAndroidConfig.DEFAULT_SUPPORT_URL.equals(cfg.supportLinkAfterUninstall(0)),
+              "a clean uninstall shows the support link");
+        check(cfg.supportLinkAfterUninstall(2) == null, "a partial uninstall shows no support link");
+        check("https://example.org/support-custom".equals(custom.supportLinkAfterUninstall(0)),
+              "the uninstall link follows supportUrl");
+
+        ShimmyWizardState st = new ShimmyWizardState(custom);
+        check(st.getSupportLink() == null, "no support link before the build");
+        st.setMediaValidation("game.z64", ShimmyMediaExtractor.ValidationResult.ok());
+        st.beginBuild();
+        check(st.getSupportLink() == null, "no support link while building");
+        st.finishBuildFailure("disk full");
+        check(st.getStep() == ShimmyWizardState.Step.FINISH && st.getSupportLink() == null,
+              "a failed build shows no support link");
+        st.finishBuildSuccess("/tmp/custom.apk");
+        check("https://example.org/support-custom".equals(st.getSupportLink()),
+              "a successful build shows the support link");
+    }
+
     private static void testWizardState() {
         ShimmyAndroidConfig cfg = makeSampleConfig();
         ShimmyWizardState st = new ShimmyWizardState(cfg);
@@ -311,6 +402,7 @@ public final class ShimmyAndroidTests {
 
         st.finishBuildSuccess("/tmp/sample.apk");
         check(st.getStep() == ShimmyWizardState.Step.FINISH && st.isBuildSucceeded(), "step -> FINISH success");
+        check(ShimmyAndroidConfig.DEFAULT_SUPPORT_URL.equals(st.getSupportLink()), "FINISH success shows the ko-fi link");
     }
 
     private static void testApkZipBuilder16KAndV2Signer() throws Exception {
@@ -591,6 +683,9 @@ public final class ShimmyAndroidTests {
         testPrereleaseOrdering();
         testAndroidConfig();
         testWizardState();
+        testSupportUrl();
+        testPlayerFacingCopy();
+        testHeaderIconAsset();
         testApkZipBuilder16KAndV2Signer();
         testLauncherIconOverride();
         testStreamingBuildAndSign();

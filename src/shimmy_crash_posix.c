@@ -317,7 +317,7 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
 
     if (cfg->present == SHIMMY_CRASH_PRESENT_HELPER && !spawn_helper(cfg, err, err_cap)) {
         /* Capture stays on. The next start still shows the report. */
-        fprintf(stderr, "shimmy: %s. The report shows on the next start instead.\n", err ? err : "helper failed");
+        fprintf(stderr, "%s. The report shows on the next start instead.\n", err ? err : "helper failed");
     }
     return true;
 }
@@ -355,7 +355,7 @@ int shimmy_crash_helper_main(int argc, char **argv, const ShimmyCrashConfig *cfg
     char *end = NULL;
     long fd = strtol(argv[2], &end, 10);
     if (!end || *end || fd < 0 || fd > 65535) {
-        fprintf(stderr, "shimmy: crash helper got a bad descriptor argument\n");
+        fprintf(stderr, "crash helper got a bad descriptor argument\n");
         return 2;
     }
     /* The game never writes to the pipe. End of file means the game process is gone. */

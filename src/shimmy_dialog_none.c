@@ -8,7 +8,7 @@
 
 int shimmy_dialog_run(ShimmyDialogModel *m)
 {
-    fprintf(stderr, "shimmy: %s: this build has no GUI (SHIMMY_BUILD_GUI=OFF)\n",
+    fprintf(stderr, "%s: this build has no window support\n",
             (m && m->heading[0]) ? m->heading : "dialog");
     return 1;
 }

@@ -957,7 +957,7 @@ static ShimmyLinuxWindow *wl_open_window(const ShimmyLinuxWindowConfig *cfg, cha
     xdg_surface_add_listener(w->xdg_surface, &xdg_surface_listener, w);
     w->toplevel = xdg_surface_get_toplevel(w->xdg_surface);
     xdg_toplevel_add_listener(w->toplevel, &toplevel_listener, w);
-    xdg_toplevel_set_title(w->toplevel, cfg->title ? cfg->title : "Shimmy Setup");
+    xdg_toplevel_set_title(w->toplevel, cfg->title ? cfg->title : "Setup");
     if (cfg->app_id)
         xdg_toplevel_set_app_id(w->toplevel, cfg->app_id);
     xdg_toplevel_set_min_size(w->toplevel, w->width, w->height);

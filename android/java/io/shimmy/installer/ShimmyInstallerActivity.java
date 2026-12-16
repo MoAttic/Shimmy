@@ -60,6 +60,7 @@ public abstract class ShimmyInstallerActivity extends Activity {
     private TextView progressStageView;
     private Button installApkButton;
     private Button launchGameButton;
+    private View supportPanel;
 
     protected abstract ShimmyAndroidConfig createShimmyConfig();
 
@@ -198,12 +199,14 @@ public abstract class ShimmyInstallerActivity extends Activity {
         ImageView logoView = new ImageView(this);
         LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(52), dp(52));
         logoLp.rightMargin = dp(14);
-        logoView.setBackground(roundedBox(config.getAccentArgb(), 0, 12));
         Bitmap logoBmp = loadLogoAsset();
         if (logoBmp != null) {
             logoView.setImageBitmap(logoBmp);
-            logoView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            logoView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        } else {
+            logoView.setBackground(roundedBox(config.getAccentArgb(), 0, 12));
         }
+        logoView.setContentDescription(config.getTitle());
         row.addView(logoView, logoLp);
 
         LinearLayout titles = new LinearLayout(this);
@@ -310,6 +313,12 @@ public abstract class ShimmyInstallerActivity extends Activity {
             darkMode ? Color.rgb(38, 46, 64) : Color.rgb(226, 232, 240), primaryTextColor());
         launchGameButton.setOnClickListener(v -> launchInstalledGame());
         card.addView(launchGameButton);
+
+        supportPanel = new ShimmyUi(this).supportPanel(config.getSupportUrl(), config.getAccentArgb());
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spLp.topMargin = dp(14);
+        card.addView(supportPanel, spLp);
         return card;
     }
 
@@ -333,7 +342,7 @@ public abstract class ShimmyInstallerActivity extends Activity {
     }
 
     private Bitmap loadLogoAsset() {
-        String asset = config.getLogoAsset();
+        String asset = config.headerIconAsset(false);
         if (asset == null || asset.isEmpty()) {
             return null;
         }
@@ -395,6 +404,7 @@ public abstract class ShimmyInstallerActivity extends Activity {
         installApkButton.setEnabled(state.isBuildSucceeded() && !state.getOutputApkPath().isEmpty());
         Intent launch = getPackageManager().getLaunchIntentForPackage(config.getGamePackageId());
         launchGameButton.setEnabled(launch != null);
+        supportPanel.setVisibility(state.getSupportLink() != null ? View.VISIBLE : View.GONE);
     }
 
     private void openMediaPicker() {

@@ -30,6 +30,9 @@ import java.util.TimeZone;
  * Zero external crypto libraries required.
  */
 public final class ShimmyLocalSigningKey {
+    /** Certificate name when the port gives no title. */
+    public static final String FALLBACK_COMMON_NAME = "Local Game Installer";
+
     private static final byte[] OID_SHA256_WITH_RSA = new byte[] {
         0x06, 0x09, 0x2A, (byte) 0x86, 0x48, (byte) 0x86, (byte) 0xF7, 0x0D, 0x01, 0x01, 0x0B
     };
@@ -94,7 +97,7 @@ public final class ShimmyLocalSigningKey {
 
     public static ShimmyLocalSigningKey generate(String commonName) throws GeneralSecurityException {
         String cn = (commonName == null || commonName.trim().isEmpty())
-            ? "Shimmy Local Installer"
+            ? FALLBACK_COMMON_NAME
             : commonName.trim();
 
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");

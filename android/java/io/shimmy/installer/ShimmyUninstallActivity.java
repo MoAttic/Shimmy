@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -40,6 +41,7 @@ public abstract class ShimmyUninstallActivity extends Activity {
     private TextView planView;
     private TextView status;
     private Button uninstall;
+    private View supportPanel;
 
     protected abstract ShimmyAndroidConfig createShimmyConfig();
 
@@ -57,8 +59,8 @@ public abstract class ShimmyUninstallActivity extends Activity {
         root.setPadding(ui.dp(20), ui.dp(24), ui.dp(20), ui.dp(28));
         scroll.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(ui.header(config.getTitle(), config.getTargetVersion(), config.getAccentArgb(), "Uninstall"),
-            ui.cardParams());
+        root.addView(ui.header(config.getTitle(), config.getTargetVersion(), config.getAccentArgb(), "Uninstall",
+            config.headerIconAsset(true)), ui.cardParams());
 
         LinearLayout card = ui.cardLayout();
         card.addView(ui.text("Uninstall " + config.getTitle(), 19, ui.primaryText(), true));
@@ -96,6 +98,11 @@ public abstract class ShimmyUninstallActivity extends Activity {
             ViewGroup.LayoutParams.WRAP_CONTENT);
         stLp.topMargin = ui.dp(10);
         card.addView(status, stLp);
+        supportPanel = ui.supportPanel(config.getSupportUrl(), config.getAccentArgb());
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT);
+        spLp.topMargin = ui.dp(14);
+        card.addView(supportPanel, spLp);
         root.addView(card, ui.cardParams());
 
         uninstall = ui.button("Uninstall", true, config.getAccentArgb());
@@ -132,6 +139,7 @@ public abstract class ShimmyUninstallActivity extends Activity {
     private void runUninstall() {
         final ShimmyUninstallPlan p = plan();
         uninstall.setEnabled(false);
+        supportPanel.setVisibility(View.GONE);
         status.setText("Removing installer files...");
         worker.execute(() -> {
             final int failed = p.executeFiles();
@@ -152,6 +160,12 @@ public abstract class ShimmyUninstallActivity extends Activity {
                 }
                 uninstall.setEnabled(true);
                 refreshPlan();
+                if (failed > 0) {
+                    status.setText(failed + " installer files could not be removed.");
+                    status.setTextColor(ui.errorText());
+                }
+                supportPanel.setVisibility(config.supportLinkAfterUninstall(failed) != null
+                    ? View.VISIBLE : View.GONE);
             });
         });
     }

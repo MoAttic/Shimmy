@@ -94,6 +94,27 @@ int main(void)
     check(plat == SHIMMY_PLATFORM_LINUX, "platform linux");
 #endif
 
+    /* Display title: the game title, or neutral copy, never the library name. */
+    check(strcmp(shimmy_display_title(NULL), "Game") == 0, "NULL descriptor shows Game");
+    ShimmyGameDescriptor td;
+    memset(&td, 0, sizeof td);
+    check(strcmp(shimmy_display_title(&td), "Game") == 0, "untitled descriptor shows Game");
+    td.title = "";
+    check(strcmp(shimmy_display_title(&td), "Game") == 0, "empty title shows Game");
+    td.title = "MonkeyWars";
+    check(strcmp(shimmy_display_title(&td), "MonkeyWars") == 0, "the game title shows");
+
+    /* Support link: the descriptor override wins, NULL or empty falls back to the default page. */
+    check(strcmp(SHIMMY_DEFAULT_SUPPORT_URL, "https://ko-fi.com/moalawi") == 0, "default support page is ko-fi");
+    check(strcmp(shimmy_support_url(NULL), SHIMMY_DEFAULT_SUPPORT_URL) == 0, "NULL descriptor uses the default");
+    ShimmyGameDescriptor sd;
+    memset(&sd, 0, sizeof sd);
+    check(strcmp(shimmy_support_url(&sd), SHIMMY_DEFAULT_SUPPORT_URL) == 0, "unset support_url uses the default");
+    sd.support_url = "";
+    check(strcmp(shimmy_support_url(&sd), SHIMMY_DEFAULT_SUPPORT_URL) == 0, "empty support_url uses the default");
+    sd.support_url = "https://example.org/support-this-port";
+    check(shimmy_support_url(&sd) == sd.support_url, "a descriptor support_url overrides the default");
+
     puts("shimmy_version tests passed.");
     return 0;
 }

@@ -3,6 +3,7 @@
 #include "shimmy/desktop.h"
 #include "shimmy/render.h"
 #include "shimmy/wizard.h"
+#include "test_shimmy_png_fixtures.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,6 +124,109 @@ int main(void)
         for (int j = i + 1; j < (int)SHIMMY_STEP_COUNT; ++j) {
             check(step_hashes[i] != step_hashes[j], "every wizard step renders a distinct framebuffer");
         }
+    }
+
+    /* Support link: a successful Finish draws a clickable underlined link, nothing else does. */
+    {
+        st.step = SHIMMY_STEP_FINISH;
+        st.install_succeeded = true;
+        ShimmyRenderLayout fl;
+        check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &fl), "render Finish with support link");
+        const ShimmyHitRegion *link = NULL;
+        size_t link_count = 0;
+        for (size_t r = 0; r < fl.region_count; ++r) {
+            if (fl.regions[r].id == SHIMMY_CTRL_SUPPORT_LINK) {
+                link = &fl.regions[r];
+                link_count++;
+            }
+        }
+        check(link_count == 1 && link->enabled, "successful Finish exposes one support link region");
+        check(link->rect.x >= fl.content_rect.x && link->rect.x + link->rect.w <= w &&
+                  link->rect.y + link->rect.h < h - 68,
+              "the support link sits in the content pane above the action bar");
+        check(link->rect.w > 60 && link->rect.h >= 20, "the support link is big enough to click");
+        int mx = link->rect.x + link->rect.w / 2;
+        int my = link->rect.y + link->rect.h / 2;
+        check(shimmy_render_hit_test(&fl, mx, my) == SHIMMY_CTRL_SUPPORT_LINK, "hit test finds the support link");
+        check(shimmy_render_hit_test(&fl, link->rect.x - 30, my) != SHIMMY_CTRL_SUPPORT_LINK,
+              "the support link stops at its text");
+
+        /* The underline row carries the link color. */
+        int ux = link->rect.x + 4 + 2;
+        int uy = link->rect.y + 5 + 14 + 1;
+        uint8_t upx[4];
+        get_pixel(rgba, w, ux, uy, upx);
+        check(upx[0] == ((SHIMMY_LINK_RGB >> 16) & 0xFF) && upx[1] == ((SHIMMY_LINK_RGB >> 8) & 0xFF) &&
+                  upx[2] == (SHIMMY_LINK_RGB & 0xFF),
+              "the support link is underlined in the link color");
+        uint64_t plain = hash_buffer(rgba, buf_sz);
+        int plain_w = link->rect.w;
+
+        ShimmyRenderOptions hover = {SHIMMY_CTRL_SUPPORT_LINK, SHIMMY_CTRL_NONE};
+        check(shimmy_render_wizard(ctx, &st, &hover, rgba, w, h, &fl), "render hovered support link");
+        get_pixel(rgba, w, ux, uy, upx);
+        check(upx[0] == ((SHIMMY_LINK_HOVER_RGB >> 16) & 0xFF) && upx[2] == (SHIMMY_LINK_HOVER_RGB & 0xFF),
+              "a hovered support link darkens");
+        check(hash_buffer(rgba, buf_sz) != plain, "hover changes the frame");
+
+        desc.support_url = "https://example.org/a-much-longer-support-page-for-this-port";
+        check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &fl), "render support link override");
+        for (size_t r = 0; r < fl.region_count; ++r)
+            if (fl.regions[r].id == SHIMMY_CTRL_SUPPORT_LINK)
+                check(fl.regions[r].rect.w > plain_w, "the override link text is drawn instead");
+        desc.support_url = NULL;
+
+        st.install_succeeded = false;
+        snprintf(st.error_message, sizeof st.error_message, "Disk full.");
+        check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &fl), "render failed Finish");
+        for (size_t r = 0; r < fl.region_count; ++r)
+            check(fl.regions[r].id != SHIMMY_CTRL_SUPPORT_LINK, "a failed Finish has no support link");
+        st.install_succeeded = true;
+        st.error_message[0] = '\0';
+
+        st.step = SHIMMY_STEP_READY;
+        check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &fl), "render Ready");
+        for (size_t r = 0; r < fl.region_count; ++r)
+            check(fl.regions[r].id != SHIMMY_CTRL_SUPPORT_LINK, "Ready has no support link");
+    }
+
+    /* Header icon: no icon draws the accent square, installer_icon_png draws the real icon, and the
+     * sidebar footer carries no library name. */
+    {
+        st.step = SHIMMY_STEP_SELECT_MEDIA;
+        ShimmyRenderLayout il;
+        uint8_t px[4];
+        check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &il), "render without an icon");
+        get_pixel(rgba, w, 26, 70, px);
+        check(px[0] == 0xF0 && px[1] == 0x48 && px[2] == 0x20, "no icon keeps the accent square");
+        int footer_ink = 0;
+        for (int y = h - 34; y < h - 12; ++y)
+            for (int x = 20; x < 240; ++x) {
+                get_pixel(rgba, w, x, y, px);
+                if (px[0] != 0x14 || px[1] != 0x18 || px[2] != 0x21)
+                    footer_ink++;
+            }
+        check(footer_ink == 0, "the sidebar footer shows no library name");
+
+        desc.installer_icon_png = k_png_teal_icon;
+        desc.installer_icon_png_size = sizeof k_png_teal_icon;
+        check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &il), "render with installer_icon_png");
+        get_pixel(rgba, w, 26, 70, px);
+        check(px[0] == 0x14 && px[1] == 0xB8 && px[2] == 0xA6, "installer_icon_png replaces the letter square");
+        get_pixel(rgba, w, 48, 52, px);
+        check(px[0] == 0x14 && px[1] == 0xB8 && px[2] == 0xA6, "the icon fills the 48 px header box");
+        check(shimmy_render_wizard(NULL, &st, NULL, rgba, w, h, &il), "render the icon without a context cache");
+        get_pixel(rgba, w, 26, 70, px);
+        check(px[1] == 0xB8, "the icon draws without a context cache too");
+        desc.installer_icon_png = NULL;
+        desc.installer_icon_png_size = 0;
+        desc.game_icon_png = k_png_teal_icon;
+        desc.game_icon_png_size = sizeof k_png_teal_icon;
+        check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &il), "render with only game_icon_png");
+        get_pixel(rgba, w, 26, 70, px);
+        check(px[1] == 0xB8, "the installer falls back to game_icon_png");
+        desc.game_icon_png = NULL;
+        desc.game_icon_png_size = 0;
     }
 
     /* Verify color-coded version badge tones render visibly different colors (Green vs Neutral vs Amber) */

@@ -328,7 +328,7 @@ size_t shimmy_crash_format_report(const ShimmyCrashRecord *rec,
         if (rec->has_program_counter && rec->program_counter >= rec->module_base)
             wr(&w, "Program counter offset: 0x%" PRIx64 "\n", rec->program_counter - rec->module_base);
     }
-    wr(&w, "Shimmy: %s\n", pick(rec->shimmy_version, NULL, "unknown"));
+    wr(&w, "Crash reporter: %s\n", pick(rec->shimmy_version, NULL, "unknown"));
     if (log_tail && log_tail[0]) {
         size_t len = strlen(log_tail);
         bool ends_nl = log_tail[len - 1] == '\n';
@@ -577,10 +577,10 @@ int shimmy_crash_check_pending(const ShimmyCrashConfig *cfg)
     int n = shimmy_crash_collect_pending(cfg, &newest, err, sizeof err);
     if (n <= 0) {
         if (err[0])
-            fprintf(stderr, "shimmy: %s\n", err);
+            fprintf(stderr, "%s\n", err);
         return n;
     }
-    fprintf(stderr, "shimmy: %s crashed. The report is in %s\n",
+    fprintf(stderr, "%s crashed. The report is in %s\n",
             pick(newest.record.title, cfg->desc ? cfg->desc->title : NULL, "The game"), newest.dir);
     if (!cfg->headless)
         shimmy_crash_show_report(cfg->desc, &newest);

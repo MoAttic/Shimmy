@@ -190,6 +190,11 @@ public final class ShimmyWizardState {
         this.step = Step.FINISH;
     }
 
+    /** The support link the Finish step shows after a successful build, or null. */
+    public String getSupportLink() {
+        return (step == Step.FINISH && buildSucceeded) ? config.getSupportUrl() : null;
+    }
+
     public void finishBuildFailure(String error) {
         this.buildSucceeded = false;
         this.outputApkPath = "";

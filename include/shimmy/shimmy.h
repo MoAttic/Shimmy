@@ -13,6 +13,12 @@ extern "C" {
 #define SHIMMY_EDITION_KEY_MAX 64
 #define SHIMMY_EDITION_LABEL_MAX 128
 
+/* Support page linked on the installer Finish screen and the uninstaller completion screen when a
+ * descriptor names none. */
+#define SHIMMY_DEFAULT_SUPPORT_URL "https://ko-fi.com/moalawi"
+/* Caption shown beside the support link. */
+#define SHIMMY_SUPPORT_CAPTION "Support the developer"
+
 typedef enum {
     SHIMMY_PLATFORM_LINUX = 0,
     SHIMMY_PLATFORM_WINDOWS = 1,
@@ -135,6 +141,10 @@ struct ShimmyGameDescriptor {
     /* New issue page for the crash dialog's Report Issue button, e.g.
      * "https://example.org/owner/game/issues/new". NULL hides the button. */
     const char *issue_url;
+
+    /* Support page opened from the clickable link at the end of install and uninstall.
+     * NULL or empty uses SHIMMY_DEFAULT_SUPPORT_URL. */
+    const char *support_url;
 };
 
 typedef struct {
@@ -157,6 +167,12 @@ bool shimmy_detect_installed_version(const ShimmyGameDescriptor *desc,
 
 /* Looks up a configured edition by key. Returns NULL if not found or single-root. */
 const ShimmyEdition *shimmy_find_edition(const ShimmyGameDescriptor *desc, const char *key);
+
+/* Answers the game title shown in windows and reports, or "Game" when the descriptor has none. */
+const char *shimmy_display_title(const ShimmyGameDescriptor *desc);
+
+/* Answers desc->support_url when it is set and not empty, else SHIMMY_DEFAULT_SUPPORT_URL. */
+const char *shimmy_support_url(const ShimmyGameDescriptor *desc);
 
 /* Returns the compile-time host platform. */
 ShimmyPlatform shimmy_platform_current(void);
