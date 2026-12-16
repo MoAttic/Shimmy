@@ -55,6 +55,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Compile and link installer resources with aapt2 against android-35 at minSdk 26
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          AAPT2="$(ls -1 "$SDK"/build-tools/*/aapt2 | sort -V | tail -n 1)"
+          ANDROID_JAR="$SDK/platforms/android-35/android.jar"
+          test -x "$AAPT2"
+          test -f "$ANDROID_JAR"
+          mkdir -p build-android/aapt2
+          sed -e 's/@SHIMMY_INSTALLER_PACKAGE_ID@/io.example.game.installer/g' \
+              -e 's/@SHIMMY_GAME_PACKAGE_ID@/io.example.game/g' \
+              -e 's/@SHIMMY_TITLE@/Example Game/g' \
+              -e 's/@SHIMMY_VERSION_CODE@/1/g' \
+              -e 's/@SHIMMY_VERSION_NAME@/1.0.0/g' \
+              -e 's/@SHIMMY_INSTALLER_ACTIVITY@/io.example.game.installer.InstallerActivity/g' \
+              -e 's/@SHIMMY_CRASH_PROCESS_BLOCK@//g' \
+              -e 's/android:minSdkVersion="[0-9]*"/android:minSdkVersion="26"/' \
+              android/templates/AndroidManifest.installer.xml.in > build-android/aapt2/AndroidManifest.xml
+          "$AAPT2" compile --dir android/res -o build-android/aapt2/res.zip 2>&1 | tee build-android/aapt2/compile.log
+          "$AAPT2" link -I "$ANDROID_JAR" --manifest build-android/aapt2/AndroidManifest.xml \
+            --min-sdk-version 26 --target-sdk-version 35 \
+            -o build-android/aapt2/installer.apk build-android/aapt2/res.zip 2>&1 | tee build-android/aapt2/link.log
+          test -f build-android/aapt2/installer.apk
+          test ! -s build-android/aapt2/compile.log
+          test ! -s build-android/aapt2/link.log
+
       - name: Compile full Android SDK Java installer template against android.jar
         run: |
           ANDROID_JAR="$(ls -1 "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/platforms/android-*/android.jar | sort -V | tail -n 1)"

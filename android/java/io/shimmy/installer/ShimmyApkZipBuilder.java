@@ -172,6 +172,102 @@ public final class ShimmyApkZipBuilder {
         }
     }
 
+    /**
+     * Replaces launcher icon PNGs that the template APK already carries with game icons, for example
+     * icons a port extracts from its ROM or disc.
+     *
+     * <p>Each key is a resource file path relative to {@code res/}: a {@code mipmap} or {@code drawable}
+     * directory with its qualifiers, then the PNG file name. Examples:
+     * {@code mipmap-mdpi/ic_launcher.png} through {@code mipmap-xxxhdpi/ic_launcher.png},
+     * {@code mipmap-xxhdpi/ic_launcher_round.png}, and the adaptive icon layers
+     * {@code drawable-xxxhdpi/ic_launcher_foreground.png} or
+     * {@code mipmap-xxxhdpi/ic_launcher_monochrome.png}.
+     *
+     * <p>A key matches the template entry {@code res/<dir>/<file>} and the entry aapt2 wrote with an
+     * implied version qualifier, {@code res/<dir>-v<N>/<file>}. Every match is replaced in place: the
+     * entry keeps its position and compression, so the APK holds each name once and the paths that
+     * {@code resources.arsc} names stay valid. New paths are never added, because the compiled resource
+     * table would not reference them.
+     *
+     * <p>Call this after {@link #importTemplateApk(InputStream)} and before {@link #writeTo(File)}.
+     *
+     * @param icons resource key to PNG bytes, applied in iteration order
+     * @return the APK entry names replaced, in the order applied
+     * @throws IllegalArgumentException when a key is malformed, its bytes are not a PNG, or the
+     *     template has no entry for it; the message names the key and the cure
+     */
+    public List<String> overrideLauncherIcons(Map<String, byte[]> icons) {
+        if (icons == null) {
+            throw new IllegalArgumentException("Launcher icon map is null. Pass an empty map for no overrides.");
+        }
+        List<String> replaced = new ArrayList<>();
+        for (Map.Entry<String, byte[]> icon : icons.entrySet()) {
+            String key = icon.getKey();
+            byte[] png = icon.getValue();
+            validateIconKey(key);
+            if (!isPng(png)) {
+                throw new IllegalArgumentException("Launcher icon " + key
+                    + " is not a PNG. Supply PNG bytes that start with the PNG signature.");
+            }
+            int slash = key.indexOf('/');
+            String dir = key.substring(0, slash);
+            String file = key.substring(slash + 1);
+            List<String> matches = new ArrayList<>();
+            for (String name : entries.keySet()) {
+                if (isIconEntryFor(name, dir, file)) {
+                    matches.add(name);
+                }
+            }
+            if (matches.isEmpty()) {
+                throw new IllegalArgumentException("Template APK has no entry res/" + key
+                    + ". Add that icon to the template resources or drop the key.");
+            }
+            for (String name : matches) {
+                EntrySpec old = entries.get(name);
+                entries.put(name, new EntrySpec(name, png.clone(), null, old.stored, old.alignment));
+                replaced.add(name);
+            }
+        }
+        return replaced;
+    }
+
+    private static final byte[] PNG_SIGNATURE = {
+        (byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'
+    };
+
+    private static boolean isPng(byte[] data) {
+        if (data == null || data.length < PNG_SIGNATURE.length) {
+            return false;
+        }
+        for (int i = 0; i < PNG_SIGNATURE.length; ++i) {
+            if (data[i] != PNG_SIGNATURE[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void validateIconKey(String key) {
+        boolean ok = key != null
+            && key.matches("(mipmap|drawable)(-[A-Za-z0-9]+)*/[a-z0-9_]+\\.png")
+            && !key.matches("[^/]*-v[0-9]+/.*");
+        if (!ok) {
+            throw new IllegalArgumentException("Launcher icon key " + key
+                + " is malformed. Use mipmap-<qualifiers>/<name>.png or drawable-<qualifiers>/<name>.png"
+                + " with no version qualifier.");
+        }
+    }
+
+    private static boolean isIconEntryFor(String entryName, String dir, String file) {
+        String prefix = "res/" + dir;
+        String suffix = "/" + file;
+        if (!entryName.startsWith(prefix) || !entryName.endsWith(suffix)) {
+            return false;
+        }
+        String middle = entryName.substring(prefix.length(), entryName.length() - suffix.length());
+        return middle.isEmpty() || middle.matches("-v[0-9]+");
+    }
+
     public ShimmyApkZipBuilder importTemplateApk(InputStream templateStream) throws IOException {
         if (templateStream == null) {
             throw new IllegalArgumentException("templateStream is required");

@@ -32,6 +32,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Collections;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -60,6 +62,29 @@ public abstract class ShimmyInstallerActivity extends Activity {
     private Button launchGameButton;
 
     protected abstract ShimmyAndroidConfig createShimmyConfig();
+
+    /**
+     * Supplies launcher icon PNGs that replace the template APK's icons in the generated game APK.
+     *
+     * <p>Override this to patch in icons a port extracts from its ROM or disc. Keys are resource
+     * paths relative to {@code res/}, such as {@code mipmap-xxhdpi/ic_launcher.png},
+     * {@code mipmap-xxhdpi/ic_launcher_round.png} or the adaptive layers
+     * {@code drawable-xxxhdpi/ic_launcher_foreground.png} and
+     * {@code mipmap-xxxhdpi/ic_launcher_monochrome.png}. Each key must name an icon the template
+     * already carries; {@link ShimmyApkZipBuilder#overrideLauncherIcons(Map)} replaces it in place
+     * before signing and fails the build, naming the key, when the template lacks it.
+     *
+     * <p>Runs on the build worker thread after {@code extractMedia} has filled {@code stageDir}, so an
+     * implementation may read files the extractor staged. The default supplies no icons.
+     *
+     * @param mediaFile the validated media the player selected
+     * @param stageDir the directory the extractor filled, later packed under {@code assets/}
+     * @return resource key to PNG bytes, or an empty map to keep the template icons
+     * @throws IOException when the icons cannot be read
+     */
+    protected Map<String, byte[]> provideLauncherIcons(File mediaFile, File stageDir) throws IOException {
+        return Collections.emptyMap();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -441,6 +466,11 @@ public abstract class ShimmyInstallerActivity extends Activity {
                 byte[] iconPng = config.getExtractor().extractAdaptiveIconPng(mediaFile);
                 if (iconPng != null && iconPng.length >= 8) {
                     builder.addStoredEntry("assets/shimmy_game_icon.png", iconPng, ShimmyApkZipBuilder.ALIGN_16K);
+                }
+                Map<String, byte[]> launcherIcons = provideLauncherIcons(mediaFile, stageDir);
+                if (launcherIcons != null && !launcherIcons.isEmpty()) {
+                    postProgress(80, "Applying game launcher icons...");
+                    builder.overrideLauncherIcons(launcherIcons);
                 }
                 builder.writeTo(unsignedApk);
 

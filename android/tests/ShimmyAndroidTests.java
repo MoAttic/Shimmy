@@ -15,9 +15,17 @@ import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
 
 /**
  * Pure-JVM unit tests for Shimmy's Android helper classes (zero Gradle, zero AndroidX).
@@ -389,6 +397,176 @@ public final class ShimmyAndroidTests {
         }
     }
 
+    private static byte[] fakePng(int tag, int length) {
+        byte[] png = new byte[length];
+        byte[] sig = { (byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
+        System.arraycopy(sig, 0, png, 0, sig.length);
+        for (int i = sig.length; i < length; ++i) {
+            png[i] = (byte) (tag + i);
+        }
+        return png;
+    }
+
+    private static byte[] readEntry(ZipFile zf, String name) throws IOException {
+        try (InputStream in = zf.getInputStream(zf.getEntry(name))) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    /** Lists every local header name in file order, so a duplicate name shows up twice. */
+    private static List<String> localEntryNames(File apk) throws IOException {
+        List<String> names = new ArrayList<>();
+        try (ZipInputStream zis = new ZipInputStream(new FileInputStream(apk))) {
+            ZipEntry ze;
+            while ((ze = zis.getNextEntry()) != null) {
+                names.add(ze.getName());
+            }
+        }
+        return names;
+    }
+
+    private static boolean refuses(Runnable action, String messagePart) {
+        try {
+            action.run();
+        } catch (IllegalArgumentException expected) {
+            return expected.getMessage() != null && expected.getMessage().contains(messagePart);
+        }
+        return false;
+    }
+
+    private static void testLauncherIconOverride() throws Exception {
+        File tmpDir = Files.createTempDirectory("shimmy_icon_test_").toFile();
+        try {
+            String[] densities = { "mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi" };
+            ShimmyApkZipBuilder tplBuilder = new ShimmyApkZipBuilder()
+                .addDeflatedEntry("AndroidManifest.xml", "MANIFEST".getBytes(StandardCharsets.UTF_8))
+                .addDeflatedEntry("classes.dex", "DEX".getBytes(StandardCharsets.UTF_8))
+                .addStoredEntry("resources.arsc", "ARSC".getBytes(StandardCharsets.UTF_8),
+                                ShimmyApkZipBuilder.ALIGN_4)
+                .addStoredEntry("lib/arm64-v8a/libgame.so", new byte[2048], ShimmyApkZipBuilder.ALIGN_16K);
+            for (int i = 0; i < densities.length; ++i) {
+                String v4 = i % 2 == 0 ? "-v4" : "";
+                tplBuilder.addStoredEntry("res/mipmap-" + densities[i] + v4 + "/ic_launcher.png",
+                                          fakePng(1, 64 + i), ShimmyApkZipBuilder.ALIGN_4);
+            }
+            tplBuilder
+                .addStoredEntry("res/mipmap-xxhdpi-v4/ic_launcher_round.png", fakePng(2, 70),
+                                ShimmyApkZipBuilder.ALIGN_4)
+                .addDeflatedEntry("res/mipmap-anydpi-v26/ic_launcher.xml",
+                                  "ADAPTIVE_XML".getBytes(StandardCharsets.UTF_8))
+                .addStoredEntry("res/drawable-xxxhdpi-v4/ic_launcher_foreground.png", fakePng(3, 80),
+                                ShimmyApkZipBuilder.ALIGN_4)
+                .addStoredEntry("res/mipmap-xxxhdpi/ic_launcher_monochrome.png", fakePng(4, 90),
+                                ShimmyApkZipBuilder.ALIGN_4)
+                .addStoredEntry("res/mipmap-xxxhdpi/ic_launcher_monochrome_alt.png", fakePng(5, 95),
+                                ShimmyApkZipBuilder.ALIGN_4);
+            File templateApk = new File(tmpDir, "template.apk");
+            tplBuilder.writeTo(templateApk);
+            List<String> templateNames = localEntryNames(templateApk);
+
+            Map<String, byte[]> icons = new LinkedHashMap<>();
+            for (int i = 0; i < densities.length; ++i) {
+                icons.put("mipmap-" + densities[i] + "/ic_launcher.png", fakePng(40 + i, 300 + i * 50));
+            }
+            icons.put("mipmap-xxhdpi/ic_launcher_round.png", fakePng(50, 333));
+            icons.put("drawable-xxxhdpi/ic_launcher_foreground.png", fakePng(60, 4321));
+            icons.put("mipmap-xxxhdpi/ic_launcher_monochrome.png", fakePng(70, 1234));
+
+            ShimmyApkZipBuilder builder = new ShimmyApkZipBuilder();
+            try (FileInputStream in = new FileInputStream(templateApk)) {
+                builder.importTemplateApk(in);
+            }
+            List<String> replaced = builder.overrideLauncherIcons(icons);
+            check(replaced.size() == icons.size(), "every launcher icon key replaced exactly one entry");
+            check(replaced.contains("res/mipmap-mdpi-v4/ic_launcher.png")
+                      && replaced.contains("res/mipmap-hdpi/ic_launcher.png"),
+                  "icon keys match entries with and without an implied version qualifier");
+            File unsigned = new File(tmpDir, "icons_unsigned.apk");
+            builder.writeTo(unsigned);
+
+            List<String> outNames = localEntryNames(unsigned);
+            check(outNames.equals(templateNames), "icon override keeps every entry once and in template order");
+            check(new HashSet<>(outNames).size() == outNames.size(), "icon override writes no duplicate entry");
+
+            try (ZipFile zf = new ZipFile(unsigned)) {
+                check(zf.size() == templateNames.size(), "central directory holds no duplicate entry");
+                for (int i = 0; i < densities.length; ++i) {
+                    String v4 = i % 2 == 0 ? "-v4" : "";
+                    String name = "res/mipmap-" + densities[i] + v4 + "/ic_launcher.png";
+                    check(Arrays.equals(readEntry(zf, name), icons.get("mipmap-" + densities[i] + "/ic_launcher.png")),
+                          "density icon replaced: " + name);
+                    check(zf.getEntry(name).getMethod() == ZipEntry.STORED, "density icon stays stored: " + name);
+                }
+                check(Arrays.equals(readEntry(zf, "res/mipmap-xxhdpi-v4/ic_launcher_round.png"),
+                                    icons.get("mipmap-xxhdpi/ic_launcher_round.png")), "round icon replaced");
+                check(Arrays.equals(readEntry(zf, "res/drawable-xxxhdpi-v4/ic_launcher_foreground.png"),
+                                    icons.get("drawable-xxxhdpi/ic_launcher_foreground.png")),
+                      "adaptive foreground replaced");
+                check(Arrays.equals(readEntry(zf, "res/mipmap-xxxhdpi/ic_launcher_monochrome.png"),
+                                    icons.get("mipmap-xxxhdpi/ic_launcher_monochrome.png")),
+                      "adaptive monochrome replaced");
+                check(Arrays.equals(readEntry(zf, "res/mipmap-xxxhdpi/ic_launcher_monochrome_alt.png"),
+                                    fakePng(5, 95)), "icon with a longer name is left alone");
+                check(Arrays.equals(readEntry(zf, "res/mipmap-anydpi-v26/ic_launcher.xml"),
+                                    "ADAPTIVE_XML".getBytes(StandardCharsets.UTF_8)),
+                      "adaptive icon XML is left alone");
+            }
+            check(ShimmyApkZipBuilder.verifyEntryAlignment(unsigned, "lib/arm64-v8a/libgame.so", 16384),
+                  "native lib stays 16 KiB aligned after icon override");
+
+            ShimmyLocalSigningKey key = ShimmyLocalSigningKey.generate("Icon Test");
+            File signed = new File(tmpDir, "icons_signed.apk");
+            ShimmyApkV2Signer.sign(unsigned, signed, key);
+            check(ShimmyApkV2Signer.verifyV2(signed), "APK with overridden icons passes v2 verification");
+            check(localEntryNames(signed).equals(templateNames), "signed APK keeps each icon entry once");
+            try (ZipFile zf = new ZipFile(signed)) {
+                check(Arrays.equals(readEntry(zf, "res/drawable-xxxhdpi-v4/ic_launcher_foreground.png"),
+                                    icons.get("drawable-xxxhdpi/ic_launcher_foreground.png")),
+                      "signed APK carries the overridden foreground");
+            }
+            long fgOffset = ShimmyApkZipBuilder.findEntryDataOffset(signed,
+                "res/drawable-xxxhdpi-v4/ic_launcher_foreground.png");
+            try (RandomAccessFile raf = new RandomAccessFile(signed, "rw")) {
+                raf.seek(fgOffset + 100);
+                int b = raf.read();
+                raf.seek(fgOffset + 100);
+                raf.write(b ^ 0x01);
+            }
+            check(!ShimmyApkV2Signer.verifyV2(signed), "tampering an overridden icon fails v2 verification");
+
+            ShimmyApkZipBuilder fresh = new ShimmyApkZipBuilder();
+            try (FileInputStream in = new FileInputStream(templateApk)) {
+                fresh.importTemplateApk(in);
+            }
+            check(refuses(() -> fresh.overrideLauncherIcons(
+                      Collections.singletonMap("mipmap-ldpi/ic_launcher.png", fakePng(9, 64))),
+                      "res/mipmap-ldpi/ic_launcher.png"),
+                  "icon key missing from the template is refused by name");
+            check(refuses(() -> fresh.overrideLauncherIcons(
+                      Collections.singletonMap("mipmap-xhdpi/ic_launcher.png",
+                                               "GIF89a not a png".getBytes(StandardCharsets.UTF_8))),
+                      "is not a PNG"),
+                  "non-PNG icon bytes are refused");
+            for (String bad : new String[] { "../mipmap-xhdpi/ic_launcher.png", "values/ic_launcher.png",
+                                             "mipmap-xhdpi-v4/ic_launcher.png", "mipmap-xhdpi/ic_launcher.webp",
+                                             "mipmap-xhdpi/sub/ic_launcher.png", "res/mipmap-xhdpi/ic_launcher.png" }) {
+                check(refuses(() -> fresh.overrideLauncherIcons(Collections.singletonMap(bad, fakePng(9, 64))),
+                              "is malformed"),
+                      "malformed icon key is refused: " + bad);
+            }
+            check(refuses(() -> fresh.overrideLauncherIcons(null), "null"), "null icon map is refused");
+            check(fresh.overrideLauncherIcons(Collections.emptyMap()).isEmpty(), "empty icon map changes nothing");
+        } finally {
+            deleteRecursive(tmpDir);
+        }
+    }
+
     private static void deleteRecursive(File f) {
         if (f == null || !f.exists()) return;
         if (f.isDirectory()) {
@@ -411,6 +589,7 @@ public final class ShimmyAndroidTests {
         testAndroidConfig();
         testWizardState();
         testApkZipBuilder16KAndV2Signer();
+        testLauncherIconOverride();
         testStreamingBuildAndSign();
         testStreamingUnderSmallHeap();
         System.out.println("ShimmyAndroidTests passed (" + passed + " assertions).");
