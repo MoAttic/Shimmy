@@ -1,0 +1,547 @@
+// SPDX-License-Identifier: MIT
+package io.shimmy.installer;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.OpenableColumns;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Pure Android SDK Material 3 DayNight installer Activity.
+ * Subclasses supply one ShimmyAndroidConfig via createShimmyConfig().
+ */
+public abstract class ShimmyInstallerActivity extends Activity {
+    private static final int REQ_PICK_MEDIA = 4101;
+
+    private ShimmyAndroidConfig config;
+    private ShimmyWizardState state;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+
+    private File stagedMediaFile;
+    private boolean darkMode;
+
+    private TextView versionBadgeView;
+    private TextView mediaStatusView;
+    private Button pickMediaButton;
+    private Button buildButton;
+    private ProgressBar progressBar;
+    private TextView progressStageView;
+    private Button installApkButton;
+    private Button launchGameButton;
+
+    protected abstract ShimmyAndroidConfig createShimmyConfig();
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        this.config = createShimmyConfig();
+        this.state = new ShimmyWizardState(config);
+        this.darkMode = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+
+        setContentView(buildRootLayout());
+        refreshInstalledVersion();
+        refreshUi();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshInstalledVersion();
+        refreshUi();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        worker.shutdownNow();
+    }
+
+    private int dp(int value) {
+        return Math.round(TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+    }
+
+    private int surfaceColor() {
+        return darkMode ? Color.rgb(15, 17, 23) : Color.rgb(248, 250, 252);
+    }
+
+    private int cardColor() {
+        return darkMode ? Color.rgb(25, 29, 38) : Color.WHITE;
+    }
+
+    private int cardStrokeColor() {
+        return darkMode ? Color.rgb(42, 49, 66) : Color.rgb(226, 232, 240);
+    }
+
+    private int primaryTextColor() {
+        return darkMode ? Color.rgb(248, 250, 252) : Color.rgb(15, 23, 42);
+    }
+
+    private int secondaryTextColor() {
+        return darkMode ? Color.rgb(148, 163, 184) : Color.rgb(71, 85, 105);
+    }
+
+    private GradientDrawable roundedBox(int fillColor, int strokeColor, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fillColor);
+        gd.setCornerRadius(dp(radiusDp));
+        if (strokeColor != 0) {
+            gd.setStroke(dp(1), strokeColor);
+        }
+        return gd;
+    }
+
+    private View buildRootLayout() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(surfaceColor());
+        scroll.setFillViewport(true);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(24), dp(20), dp(28));
+        scroll.addView(root, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        root.addView(buildHeaderCard(), cardLayoutParams());
+        root.addView(buildStep1MediaCard(), cardLayoutParams());
+        root.addView(buildStep2BuildCard(), cardLayoutParams());
+        root.addView(buildStep3InstallCard(), cardLayoutParams());
+
+        return scroll;
+    }
+
+    private LinearLayout.LayoutParams cardLayoutParams() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(14);
+        return lp;
+    }
+
+    private LinearLayout createCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        card.setBackground(roundedBox(cardColor(), cardStrokeColor(), 16));
+        return card;
+    }
+
+    private View buildHeaderCard() {
+        LinearLayout card = createCard();
+
+        View accentBar = new View(this);
+        accentBar.setBackground(roundedBox(config.getAccentArgb(), 0, 3));
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
+        barLp.bottomMargin = dp(14);
+        card.addView(accentBar, barLp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView logoView = new ImageView(this);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(52), dp(52));
+        logoLp.rightMargin = dp(14);
+        logoView.setBackground(roundedBox(config.getAccentArgb(), 0, 12));
+        Bitmap logoBmp = loadLogoAsset();
+        if (logoBmp != null) {
+            logoView.setImageBitmap(logoBmp);
+            logoView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        }
+        row.addView(logoView, logoLp);
+
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText(config.getTitle());
+        titleTv.setTextColor(primaryTextColor());
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
+        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        titles.addView(titleTv);
+
+        TextView verTv = new TextView(this);
+        verTv.setText("Target version " + config.getTargetVersion());
+        verTv.setTextColor(secondaryTextColor());
+        verTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        titles.addView(verTv);
+
+        row.addView(titles);
+        card.addView(row);
+
+        versionBadgeView = new TextView(this);
+        versionBadgeView.setPadding(dp(12), dp(8), dp(12), dp(8));
+        versionBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        versionBadgeView.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        badgeLp.topMargin = dp(12);
+        card.addView(versionBadgeView, badgeLp);
+
+        return card;
+    }
+
+    private View buildStep1MediaCard() {
+        LinearLayout card = createCard();
+        card.addView(sectionHeading("1. Select " + config.getMediaLabel()));
+
+        mediaStatusView = new TextView(this);
+        mediaStatusView.setTextColor(secondaryTextColor());
+        mediaStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stLp.topMargin = dp(6);
+        stLp.bottomMargin = dp(12);
+        card.addView(mediaStatusView, stLp);
+
+        pickMediaButton = styledButton("Choose Media File", config.getAccentArgb(), Color.WHITE);
+        pickMediaButton.setOnClickListener(v -> openMediaPicker());
+        card.addView(pickMediaButton);
+        return card;
+    }
+
+    private View buildStep2BuildCard() {
+        LinearLayout card = createCard();
+        card.addView(sectionHeading("2. Extract and Build Game APK"));
+
+        progressStageView = new TextView(this);
+        progressStageView.setText("Select verified media first.");
+        progressStageView.setTextColor(secondaryTextColor());
+        progressStageView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        psLp.topMargin = dp(6);
+        psLp.bottomMargin = dp(10);
+        card.addView(progressStageView, psLp);
+
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setProgress(0);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
+        pbLp.bottomMargin = dp(12);
+        card.addView(progressBar, pbLp);
+
+        buildButton = styledButton("Build Game APK", config.getAccentArgb(), Color.WHITE);
+        buildButton.setOnClickListener(v -> startApkBuild());
+        card.addView(buildButton);
+        return card;
+    }
+
+    private View buildStep3InstallCard() {
+        LinearLayout card = createCard();
+        card.addView(sectionHeading("3. Install and Play"));
+
+        TextView note = new TextView(this);
+        note.setText("Installs " + config.getTitle() + " (" + config.getGamePackageId()
+            + ") as a standalone app signed with your local device key.");
+        note.setTextColor(secondaryTextColor());
+        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nLp.topMargin = dp(6);
+        nLp.bottomMargin = dp(12);
+        card.addView(note, nLp);
+
+        installApkButton = styledButton("Install Game APK", config.getAccentArgb(), Color.WHITE);
+        installApkButton.setOnClickListener(v -> promptInstallApk());
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        iLp.bottomMargin = dp(10);
+        card.addView(installApkButton, iLp);
+
+        launchGameButton = styledButton("Launch " + config.getTitle(),
+            darkMode ? Color.rgb(38, 46, 64) : Color.rgb(226, 232, 240), primaryTextColor());
+        launchGameButton.setOnClickListener(v -> launchInstalledGame());
+        card.addView(launchGameButton);
+        return card;
+    }
+
+    private TextView sectionHeading(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(primaryTextColor());
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        return tv;
+    }
+
+    private Button styledButton(String text, int bgColor, int fgColor) {
+        Button btn = new Button(this);
+        btn.setText(text);
+        btn.setAllCaps(false);
+        btn.setTextColor(fgColor);
+        btn.setBackground(roundedBox(bgColor, 0, 10));
+        btn.setPadding(dp(16), dp(12), dp(16), dp(12));
+        return btn;
+    }
+
+    private Bitmap loadLogoAsset() {
+        String asset = config.getLogoAsset();
+        if (asset == null || asset.isEmpty()) {
+            return null;
+        }
+        try (InputStream in = getAssets().open(asset)) {
+            return BitmapFactory.decodeStream(in);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private void refreshInstalledVersion() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(config.getGamePackageId(), 0);
+            state.setInstalledVersion(pi.versionName);
+        } catch (PackageManager.NameNotFoundException e) {
+            state.setInstalledVersion(null);
+        }
+    }
+
+    private void refreshUi() {
+        ShimmyVersion.Summary vs = state.getVersionSummary();
+        int badgeBg;
+        int badgeFg;
+        if (vs.tone == ShimmyVersion.Tone.POSITIVE) {
+            badgeBg = darkMode ? Color.rgb(20, 66, 40) : Color.rgb(231, 247, 238);
+            badgeFg = darkMode ? Color.rgb(134, 239, 172) : Color.rgb(20, 83, 45);
+        } else if (vs.tone == ShimmyVersion.Tone.WARNING) {
+            badgeBg = darkMode ? Color.rgb(78, 45, 14) : Color.rgb(254, 243, 199);
+            badgeFg = darkMode ? Color.rgb(252, 211, 77) : Color.rgb(120, 53, 15);
+        } else {
+            badgeBg = darkMode ? Color.rgb(34, 41, 56) : Color.rgb(238, 242, 246);
+            badgeFg = darkMode ? Color.rgb(203, 213, 225) : Color.rgb(51, 65, 85);
+        }
+        versionBadgeView.setBackground(roundedBox(badgeBg, 0, 10));
+        versionBadgeView.setTextColor(badgeFg);
+        if (!state.getInstalledVersion().isEmpty()) {
+            versionBadgeView.setText(vs.label + ": " + state.getInstalledVersion()
+                + " -> " + config.getTargetVersion());
+        } else {
+            versionBadgeView.setText(vs.label + ": " + config.getTargetVersion());
+        }
+
+        if (state.getMediaDisplayName().isEmpty()) {
+            mediaStatusView.setText("Supported: " + String.join(", ", config.getMediaExtensions()));
+        } else {
+            mediaStatusView.setText(state.getMediaDisplayName() + " - " + state.getMediaStatus());
+        }
+
+        boolean building = state.getStep() == ShimmyWizardState.Step.INSTALLING;
+        pickMediaButton.setEnabled(!building);
+        buildButton.setEnabled(state.isMediaValid() && !building);
+        progressBar.setProgress(state.getProgressPercent());
+        if (!state.getErrorMessage().isEmpty()) {
+            progressStageView.setText("Error: " + state.getErrorMessage());
+        } else if (!state.getProgressStage().isEmpty()) {
+            progressStageView.setText(state.getProgressStage());
+        }
+
+        installApkButton.setEnabled(state.isBuildSucceeded() && !state.getOutputApkPath().isEmpty());
+        Intent launch = getPackageManager().getLaunchIntentForPackage(config.getGamePackageId());
+        launchGameButton.setEnabled(launch != null);
+    }
+
+    private void openMediaPicker() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(intent, REQ_PICK_MEDIA);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_PICK_MEDIA || resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        Uri uri = data.getData();
+        String name = queryDisplayName(uri);
+        mediaStatusView.setText("Validating " + name + "...");
+        worker.execute(() -> {
+            try {
+                File cacheFile = new File(getCacheDir(), "shimmy_input_" + sanitizeFileName(name));
+                copyUriToFile(uri, cacheFile);
+                ShimmyMediaExtractor.ValidationResult res = config.getExtractor().validateMedia(cacheFile);
+                mainHandler.post(() -> {
+                    stagedMediaFile = res.valid ? cacheFile : null;
+                    state.setMediaValidation(name, res);
+                    refreshUi();
+                });
+            } catch (IOException e) {
+                mainHandler.post(() -> {
+                    stagedMediaFile = null;
+                    state.setMediaValidation(name, ShimmyMediaExtractor.ValidationResult.error(e.getMessage()));
+                    refreshUi();
+                });
+            }
+        });
+    }
+
+    private void startApkBuild() {
+        if (!state.isMediaValid() || stagedMediaFile == null) {
+            return;
+        }
+        state.beginBuild();
+        refreshUi();
+
+        File mediaFile = stagedMediaFile;
+        String editionKey = state.getEditionKey();
+        worker.execute(() -> {
+            File stageDir = new File(getCacheDir(), "shimmy_stage");
+            deleteRecursive(stageDir);
+            stageDir.mkdirs();
+
+            File unsignedApk = new File(getCacheDir(), config.getGameId() + "_unsigned.apk");
+            File outDir = ShimmyApkFileProvider.getOutputDirectory(this);
+            File signedApk = new File(outDir, config.getGameId() + ".apk");
+
+            try {
+                postProgress(5, "Extracting game assets...");
+                config.getExtractor().extractMedia(mediaFile, stageDir, editionKey,
+                    (pct, stage) -> postProgress(5 + (pct * 55) / 100, stage));
+
+                postProgress(65, "Assembling 16 KiB aligned APK...");
+                ShimmyApkZipBuilder builder = new ShimmyApkZipBuilder();
+                try (InputStream tpl = getAssets().open(config.getTemplateApkAsset())) {
+                    builder.importTemplateApk(tpl);
+                }
+                builder.addDirectory("assets", stageDir, true);
+
+                byte[] iconPng = config.getExtractor().extractAdaptiveIconPng(mediaFile);
+                if (iconPng != null && iconPng.length >= 8) {
+                    builder.addStoredEntry("assets/shimmy_game_icon.png", iconPng, ShimmyApkZipBuilder.ALIGN_16K);
+                }
+                builder.writeTo(unsignedApk);
+
+                postProgress(85, "Signing APK (v2)...");
+                File keyDir = new File(getFilesDir(), "shimmy_signing");
+                ShimmyLocalSigningKey key = ShimmyLocalSigningKey.loadOrCreate(keyDir, config.getTitle());
+                ShimmyApkV2Signer.sign(unsignedApk, signedApk, key);
+
+                deleteRecursive(stageDir);
+                unsignedApk.delete();
+
+                mainHandler.post(() -> {
+                    state.finishBuildSuccess(signedApk.getAbsolutePath());
+                    refreshUi();
+                });
+            } catch (Exception e) {
+                deleteRecursive(stageDir);
+                unsignedApk.delete();
+                mainHandler.post(() -> {
+                    state.finishBuildFailure(e.getMessage());
+                    refreshUi();
+                });
+            }
+        });
+    }
+
+    private void postProgress(int percent, String stage) {
+        mainHandler.post(() -> {
+            state.updateProgress(percent, stage);
+            refreshUi();
+        });
+    }
+
+    private void promptInstallApk() {
+        if (!state.isBuildSucceeded() || state.getOutputApkPath().isEmpty()) {
+            return;
+        }
+        File apk = new File(state.getOutputApkPath());
+        Uri apkUri = ShimmyApkFileProvider.getUriForApk(config.getFileProviderAuthority(), apk.getName());
+        Intent install = new Intent(Intent.ACTION_VIEW);
+        install.setDataAndType(apkUri, ShimmyApkFileProvider.APK_MIME_TYPE);
+        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(install);
+    }
+
+    private void launchInstalledGame() {
+        Intent launch = getPackageManager().getLaunchIntentForPackage(config.getGamePackageId());
+        if (launch != null) {
+            startActivity(launch);
+        }
+    }
+
+    private String queryDisplayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String s = c.getString(idx);
+                    if (s != null && !s.isEmpty()) {
+                        return s;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        String last = uri.getLastPathSegment();
+        return last == null ? "media.bin" : last;
+    }
+
+    private void copyUriToFile(Uri uri, File dst) throws IOException {
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             FileOutputStream out = new FileOutputStream(dst)) {
+            if (in == null) {
+                throw new IOException("Unable to open selected file");
+            }
+            byte[] buf = new byte[32768];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                if (n > 0) {
+                    out.write(buf, 0, n);
+                }
+            }
+        }
+    }
+
+    private static String sanitizeFileName(String name) {
+        return name.replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+
+    private static void deleteRecursive(File f) {
+        if (f == null || !f.exists()) {
+            return;
+        }
+        if (f.isDirectory()) {
+            File[] kids = f.listFiles();
+            if (kids != null) {
+                for (File k : kids) {
+                    deleteRecursive(k);
+                }
+            }
+        }
+        f.delete();
+    }
+}

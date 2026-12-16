@@ -10,6 +10,9 @@
 extern "C" {
 #endif
 
+#define SHIMMY_EDITION_KEY_MAX 64
+#define SHIMMY_EDITION_LABEL_MAX 128
+
 typedef enum {
     SHIMMY_PLATFORM_LINUX = 0,
     SHIMMY_PLATFORM_WINDOWS = 1,
@@ -30,16 +33,105 @@ typedef enum {
     SHIMMY_TONE_WARNING = 2
 } ShimmyTone;
 
+typedef struct ShimmyGameDescriptor ShimmyGameDescriptor;
+
 typedef struct {
-    const char *id;            /* Lowercase package slug, e.g. "monkeywars" */
-    const char *title;         /* Display name, e.g. "MonkeyWars" */
-    const char *version;       /* Target version string, e.g. "1.0.0" */
-    uint32_t accent_rgb;       /* Brand accent color 0xRRGGBB */
-    const char *media_label;   /* e.g. "ROM files" or "Disc image" */
-    const char *media_filter;  /* Semicolon-delimited patterns, e.g. "*.z64;*.zip" */
-    const uint8_t *logo_png;   /* Optional embedded transparent PNG logo */
-    size_t logo_png_size;
-} ShimmyGameDescriptor;
+    const char *key;   /* Subdirectory key, e.g. "us", "eu", "jp" */
+    const char *label; /* Display label, e.g. "North America (US)" */
+} ShimmyEdition;
+
+typedef void (*ShimmyProgressFn)(int percent, const char *stage, void *userdata);
+
+/* Validates user-supplied ROM or disc image media.
+ * May populate out_edition_key and out_edition_label when multi-edition media is supported. */
+typedef bool (*ShimmyValidateMediaFn)(const char *path,
+                                      char *out_edition_key,
+                                      size_t out_edition_key_cap,
+                                      char *out_edition_label,
+                                      size_t out_edition_label_cap,
+                                      char *err,
+                                      size_t err_cap,
+                                      void *userdata);
+
+/* Extracts game assets from source_path into stage_dir. */
+typedef bool (*ShimmyExtractMediaFn)(const char *source_path,
+                                     const char *stage_dir,
+                                     const char *expected_edition,
+                                     ShimmyProgressFn progress_cb,
+                                     void *progress_userdata,
+                                     char *err,
+                                     size_t err_cap,
+                                     void *userdata);
+
+/* Optional hook to extract an RGBA8888 game icon directly from source media.
+ * Caller owns *out_rgba and frees it with free(). */
+typedef bool (*ShimmyExtractIconFn)(const char *source_path,
+                                    uint8_t **out_rgba,
+                                    int *out_w,
+                                    int *out_h,
+                                    void *userdata);
+
+/* Optional hook to place the standalone clean game binary into install_dir. */
+typedef bool (*ShimmyInstallBinaryFn)(const ShimmyGameDescriptor *desc,
+                                      const char *install_dir,
+                                      const char *edition_key,
+                                      char *err,
+                                      size_t err_cap,
+                                      void *userdata);
+
+/* Optional hook to register platform shortcuts (defaults to Shimmy desktop helper). */
+typedef bool (*ShimmyRegisterShortcutsFn)(const ShimmyGameDescriptor *desc,
+                                          const char *install_dir,
+                                          const char *binary_path,
+                                          const char *icon_path,
+                                          bool create_desktop_shortcut,
+                                          bool create_menu_shortcut,
+                                          char *err,
+                                          size_t err_cap,
+                                          void *userdata);
+
+/* Optional hook to launch the standalone game binary (defaults to Shimmy desktop helper). */
+typedef bool (*ShimmyLaunchGameFn)(const ShimmyGameDescriptor *desc,
+                                   const char *install_dir,
+                                   const char *binary_path,
+                                   char *err,
+                                   size_t err_cap,
+                                   void *userdata);
+
+struct ShimmyGameDescriptor {
+    const char *id;              /* Lowercase package slug, e.g. "examplegame" */
+    const char *title;           /* Display name, e.g. "Example Game" */
+    const char *version;         /* Target version string, e.g. "1.0.0" */
+    const char *executable_name; /* Standalone game binary base name (defaults to id) */
+    uint32_t accent_rgb;         /* Brand accent color 0xRRGGBB */
+    const char *media_label;     /* e.g. "ROM files" or "Disc image" */
+    const char *media_filter;    /* Semicolon-delimited patterns, e.g. "*.z64;*.iso;*.chd" */
+
+    /* Separate embedded PNG assets for installer chrome, installed game icon, and header banner. */
+    const uint8_t *installer_icon_png;
+    size_t installer_icon_png_size;
+    const uint8_t *game_icon_png;
+    size_t game_icon_png_size;
+    const uint8_t *title_banner_png;
+    size_t title_banner_png_size;
+
+    /* Optional per-edition subdirectory table (NULL and 0 for single-root installs). */
+    const ShimmyEdition *editions;
+    size_t edition_count;
+
+    /* Relative paths kept untouched during in-place upgrade and uninstall (e.g. saves, mods). */
+    const char *const *preserved_user_paths;
+    size_t preserved_user_path_count;
+
+    /* Pluggable game callbacks and opaque context. */
+    void *userdata;
+    ShimmyValidateMediaFn validate_media;
+    ShimmyExtractMediaFn extract_media;
+    ShimmyExtractIconFn extract_icon;
+    ShimmyInstallBinaryFn install_binary;
+    ShimmyRegisterShortcutsFn register_shortcuts;
+    ShimmyLaunchGameFn launch_game;
+};
 
 typedef struct {
     ShimmyVersionRelation relation;
@@ -51,8 +143,23 @@ typedef struct {
  * the target version string and returns relation, semantic color tone, and short label. */
 ShimmyVersionSummary shimmy_compare_versions(const char *installed, const char *target);
 
+/* Detects an installed version from version.txt in install_dir (root or per-edition subdir).
+ * Returns true if a non-empty version string was found and written into out_version. */
+bool shimmy_detect_installed_version(const ShimmyGameDescriptor *desc,
+                                     const char *install_dir,
+                                     const char *edition_key,
+                                     char *out_version,
+                                     size_t out_cap);
+
+/* Looks up a configured edition by key. Returns NULL if not found or single-root. */
+const ShimmyEdition *shimmy_find_edition(const ShimmyGameDescriptor *desc, const char *key);
+
 /* Returns the compile-time host platform. */
 ShimmyPlatform shimmy_platform_current(void);
+
+/* Launches the native 2-pane desktop GUI wizard for the current platform.
+ * Returns 0 on success or user cancel, non-zero on initialization failure. */
+int shimmy_run_gui(const ShimmyGameDescriptor *desc);
 
 #ifdef __cplusplus
 }

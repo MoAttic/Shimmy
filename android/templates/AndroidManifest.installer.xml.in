@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Parameterized Shimmy Installer APK AndroidManifest template (zero Gradle).
+     Substitute:
+       @SHIMMY_INSTALLER_PACKAGE_ID@  Distinct installer package ID (e.g. io.example.game.installer)
+       @SHIMMY_GAME_PACKAGE_ID@       Standalone game package ID (e.g. io.example.game)
+       @SHIMMY_TITLE@                 Game display name
+       @SHIMMY_VERSION_CODE@          Integer versionCode
+       @SHIMMY_VERSION_NAME@          Target version string
+       @SHIMMY_INSTALLER_ACTIVITY@    Fully-qualified ShimmyInstallerActivity subclass
+       @SHIMMY_CRASH_PROCESS_BLOCK@   Optional crash handler service/activity XML (or empty)
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="@SHIMMY_INSTALLER_PACKAGE_ID@"
+    android:versionCode="@SHIMMY_VERSION_CODE@"
+    android:versionName="@SHIMMY_VERSION_NAME@">
+
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <queries>
+        <package android:name="@SHIMMY_GAME_PACKAGE_ID@" />
+    </queries>
+
+    <application
+        android:label="@SHIMMY_TITLE@ Setup"
+        android:allowBackup="false"
+        android:theme="@style/Theme.Shimmy.DayNight">
+
+        <profileable android:shell="true" />
+
+        <activity
+            android:name="@SHIMMY_INSTALLER_ACTIVITY@"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <provider
+            android:name="io.shimmy.installer.ShimmyApkFileProvider"
+            android:authorities="@SHIMMY_INSTALLER_PACKAGE_ID@.shimmy.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        @SHIMMY_CRASH_PROCESS_BLOCK@
+    </application>
+</manifest>

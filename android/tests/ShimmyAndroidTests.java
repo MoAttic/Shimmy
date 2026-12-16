@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: MIT
+import io.shimmy.installer.ShimmyAndroidConfig;
+import io.shimmy.installer.ShimmyApkV2Signer;
+import io.shimmy.installer.ShimmyApkZipBuilder;
+import io.shimmy.installer.ShimmyLocalSigningKey;
+import io.shimmy.installer.ShimmyMediaExtractor;
+import io.shimmy.installer.ShimmyVersion;
+import io.shimmy.installer.ShimmyWizardState;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+/**
+ * Pure-JVM unit tests for Shimmy's Android helper classes (zero Gradle, zero AndroidX).
+ */
+public final class ShimmyAndroidTests {
+    private static int passed = 0;
+
+    private static void check(boolean cond, String msg) {
+        if (!cond) {
+            throw new AssertionError("FAIL: " + msg);
+        }
+        passed++;
+    }
+
+    private static void testVersionCompare() {
+        ShimmyVersion.Summary s;
+
+        s = ShimmyVersion.compare(null, "1.0.0");
+        check(s.relation == ShimmyVersion.Relation.FRESH && s.tone == ShimmyVersion.Tone.POSITIVE,
+              "fresh install is positive");
+
+        s = ShimmyVersion.compare("1.0.0", "1.1.0");
+        check(s.relation == ShimmyVersion.Relation.UPGRADE && s.tone == ShimmyVersion.Tone.POSITIVE,
+              "minor upgrade is positive");
+
+        s = ShimmyVersion.compare("1.0.3+10.gaaa", "1.0.3+15.gbbb");
+        check(s.relation == ShimmyVersion.Relation.UPGRADE && s.tone == ShimmyVersion.Tone.POSITIVE,
+              "commit count upgrade is positive");
+
+        s = ShimmyVersion.compare("0.9.0-rc.1", "0.9.0");
+        check(s.relation == ShimmyVersion.Relation.UPGRADE && s.tone == ShimmyVersion.Tone.POSITIVE,
+              "prerelease to stable upgrade");
+
+        s = ShimmyVersion.compare("1.2.0", "1.2.0");
+        check(s.relation == ShimmyVersion.Relation.SAME && s.tone == ShimmyVersion.Tone.NEUTRAL,
+              "same version is neutral");
+
+        s = ShimmyVersion.compare("2.0.0", "1.9.9");
+        check(s.relation == ShimmyVersion.Relation.DOWNGRADE && s.tone == ShimmyVersion.Tone.WARNING,
+              "downgrade is warning");
+    }
+
+    private static ShimmyAndroidConfig makeSampleConfig() {
+        ShimmyMediaExtractor dummyExtractor = new ShimmyMediaExtractor() {
+            @Override
+            public ValidationResult validateMedia(File sourceFile) {
+                return ValidationResult.ok("us", "North America (US)");
+            }
+
+            @Override
+            public void extractMedia(File sourceFile, File stageDir, String expectedEdition,
+                                     ProgressListener progress) {
+            }
+        };
+        return new ShimmyAndroidConfig.Builder()
+            .gameId("samplegame")
+            .title("Sample Game")
+            .installerPackageId("io.example.samplegame.installer")
+            .gamePackageId("io.example.samplegame")
+            .targetVersion("1.2.0")
+            .accentRgb(0xF04820)
+            .mediaLabel("ROM files")
+            .mediaExtensions(".z64", "v64", ".iso")
+            .logoAsset("brand/logo.png")
+            .templateApkAsset("template/samplegame_base.apk")
+            .extractor(dummyExtractor)
+            .build();
+    }
+
+    private static void testAndroidConfig() {
+        ShimmyAndroidConfig cfg = makeSampleConfig();
+        check(cfg.getGameId().equals("samplegame"), "config gameId");
+        check(cfg.getAccentArgb() == 0xFFF04820, "config ARGB accent");
+        check(cfg.getFileProviderAuthority().equals("io.example.samplegame.installer.shimmy.apkprovider"),
+              "config file provider authority");
+        check(cfg.matchesMediaFilename("ROM.Z64"), "config matches .Z64 case-insensitively");
+        check(cfg.matchesMediaFilename("disc.iso"), "config matches .iso");
+        check(!cfg.matchesMediaFilename("notes.txt"), "config rejects non-media extension");
+
+        boolean rejectedSamePkg = false;
+        try {
+            new ShimmyAndroidConfig.Builder()
+                .gameId("dup")
+                .title("Dup")
+                .installerPackageId("io.example.same")
+                .gamePackageId("io.example.same")
+                .targetVersion("1.0.0")
+                .templateApkAsset("base.apk")
+                .extractor(cfg.getExtractor())
+                .build();
+        } catch (IllegalArgumentException expected) {
+            rejectedSamePkg = true;
+        }
+        check(rejectedSamePkg, "config enforces distinct installer and game package IDs");
+    }
+
+    private static void testWizardState() {
+        ShimmyAndroidConfig cfg = makeSampleConfig();
+        ShimmyWizardState st = new ShimmyWizardState(cfg);
+
+        check(st.getStep() == ShimmyWizardState.Step.SELECT_MEDIA, "initial step SELECT_MEDIA");
+        check(!st.canGoBack(), "cannot go back from initial step");
+        check(!st.canGoNext(), "cannot advance without valid media");
+
+        st.setInstalledVersion("1.0.0");
+        check(st.getVersionSummary().relation == ShimmyVersion.Relation.UPGRADE, "upgrade detected");
+
+        st.setMediaValidation("bad.bin", ShimmyMediaExtractor.ValidationResult.error("Bad checksum"));
+        check(!st.isMediaValid() && !st.canGoNext(), "invalid media blocks Next");
+
+        st.setMediaValidation("game_us.z64", ShimmyMediaExtractor.ValidationResult.ok("us", "North America (US)"));
+        check(st.isMediaValid() && st.getEditionKey().equals("us"), "valid media sets edition");
+        check(st.goNext() && st.getStep() == ShimmyWizardState.Step.OPTIONS, "step -> OPTIONS");
+        check(st.goNext() && st.getStep() == ShimmyWizardState.Step.READY, "step -> READY");
+        check(st.goBack() && st.getStep() == ShimmyWizardState.Step.OPTIONS, "step <- OPTIONS");
+
+        st.beginBuild();
+        check(st.getStep() == ShimmyWizardState.Step.INSTALLING && !st.canGoNext(), "step -> INSTALLING");
+        st.updateProgress(55, "Packaging...");
+        check(st.getProgressPercent() == 55, "progress updated");
+
+        st.finishBuildSuccess("/tmp/sample.apk");
+        check(st.getStep() == ShimmyWizardState.Step.FINISH && st.isBuildSucceeded(), "step -> FINISH success");
+    }
+
+    private static void testApkZipBuilder16KAndV2Signer() throws Exception {
+        File tmpDir = Files.createTempDirectory("shimmy_android_test_").toFile();
+        try {
+            // 1. Create a fake template APK containing an old META-INF signature and an ELF stub.
+            File templateApk = new File(tmpDir, "template.apk");
+            byte[] fakeManifest = "ANDROID_BINARY_MANIFEST_STUB".getBytes(StandardCharsets.UTF_8);
+            byte[] fakeDex = "DEX_STUB_PAYLOAD_0123456789".getBytes(StandardCharsets.UTF_8);
+            byte[] fakeSo = new byte[4096];
+            for (int i = 0; i < fakeSo.length; ++i) {
+                fakeSo[i] = (byte) (i & 0xFF);
+            }
+            byte[] fakeAsset = new byte[5000];
+            for (int i = 0; i < fakeAsset.length; ++i) {
+                fakeAsset[i] = (byte) ((i * 7) & 0xFF);
+            }
+
+            new ShimmyApkZipBuilder()
+                .addDeflatedEntry("AndroidManifest.xml", fakeManifest)
+                .addDeflatedEntry("classes.dex", fakeDex)
+                .addStoredEntry("lib/arm64-v8a/libgame.so", fakeSo, ShimmyApkZipBuilder.ALIGN_16K)
+                .addDeflatedEntry("META-INF/OLD.SF", "OLD_SIG".getBytes(StandardCharsets.UTF_8))
+                .addDeflatedEntry("META-INF/OLD.RSA", "OLD_CERT".getBytes(StandardCharsets.UTF_8))
+                .writeTo(templateApk);
+
+            // 2. Import template APK, inject uncompressed 16 KiB aligned asset, and write unsigned APK.
+            File unsignedApk = new File(tmpDir, "unsigned.apk");
+            ShimmyApkZipBuilder builder = new ShimmyApkZipBuilder();
+            try (FileInputStream in = new FileInputStream(templateApk)) {
+                builder.importTemplateApk(in);
+            }
+            builder.addStoredEntry("assets/game.pak", fakeAsset, ShimmyApkZipBuilder.ALIGN_16K);
+            builder.writeTo(unsignedApk);
+
+            // Verify 16 KiB alignment of BOTH native lib (.so) and uncompressed asset.
+            long soOffset = ShimmyApkZipBuilder.findEntryDataOffset(unsignedApk, "lib/arm64-v8a/libgame.so");
+            long assetOffset = ShimmyApkZipBuilder.findEntryDataOffset(unsignedApk, "assets/game.pak");
+            check(soOffset > 0 && (soOffset % ShimmyApkZipBuilder.ALIGN_16K) == 0,
+                  "lib/arm64-v8a/libgame.so is 16 KiB aligned (offset=" + soOffset + ")");
+            check(assetOffset > 0 && (assetOffset % ShimmyApkZipBuilder.ALIGN_16K) == 0,
+                  "assets/game.pak is 16 KiB aligned (offset=" + assetOffset + ")");
+            check(ShimmyApkZipBuilder.verifyEntryAlignment(unsignedApk, "lib/arm64-v8a/libgame.so", 16384),
+                  "verifyEntryAlignment confirms 16 KiB native lib alignment");
+            check(ShimmyApkZipBuilder.verifyEntryAlignment(unsignedApk, "assets/game.pak", 16384),
+                  "verifyEntryAlignment confirms 16 KiB asset alignment");
+
+            // Verify old META-INF signatures were stripped and entries are valid ZIP entries.
+            try (ZipFile zf = new ZipFile(unsignedApk)) {
+                check(zf.getEntry("META-INF/OLD.SF") == null, "old META-INF/*.SF stripped");
+                check(zf.getEntry("META-INF/OLD.RSA") == null, "old META-INF/*.RSA stripped");
+                ZipEntry soEntry = zf.getEntry("lib/arm64-v8a/libgame.so");
+                check(soEntry != null && soEntry.getMethod() == ZipEntry.STORED, "native lib stored uncompressed");
+                ZipEntry dexEntry = zf.getEntry("classes.dex");
+                check(dexEntry != null && dexEntry.getMethod() == ZipEntry.DEFLATED, "classes.dex deflated");
+            }
+
+            // 3. Test persistent local signing key generation & reload + APK Signature Scheme v2 signing.
+            File keyDir = new File(tmpDir, "keys");
+            ShimmyLocalSigningKey key1 = ShimmyLocalSigningKey.loadOrCreate(keyDir, "Sample Game");
+            ShimmyLocalSigningKey key2 = ShimmyLocalSigningKey.loadOrCreate(keyDir, "Sample Game");
+            check(key1.getCertificate().getSerialNumber().equals(key2.getCertificate().getSerialNumber()),
+                  "local signing key persists and reloads identically");
+
+            File signedApk = new File(tmpDir, "signed.apk");
+            ShimmyApkV2Signer.sign(unsignedApk, signedApk, key2);
+
+            // Verify 16 KiB alignment is preserved AFTER v2 signing!
+            check(ShimmyApkZipBuilder.verifyEntryAlignment(signedApk, "lib/arm64-v8a/libgame.so", 16384),
+                  "16 KiB alignment preserved after APK v2 signing");
+            check(ShimmyApkZipBuilder.verifyEntryAlignment(signedApk, "assets/game.pak", 16384),
+                  "16 KiB asset alignment preserved after APK v2 signing");
+
+            // Verify v2 cryptographic signature + 1 MiB chunked SHA-256 digest!
+            check(ShimmyApkV2Signer.verifyV2(signedApk), "APK Signature Scheme v2 verification succeeds");
+
+            // Tamper with 1 byte inside signed APK entries and confirm v2 verification FAILS!
+            try (RandomAccessFile raf = new RandomAccessFile(signedApk, "rw")) {
+                raf.seek(soOffset + 10);
+                int b = raf.read();
+                raf.seek(soOffset + 10);
+                raf.write(b ^ 0xFF);
+            }
+            check(!ShimmyApkV2Signer.verifyV2(signedApk), "tampered APK fails v2 signature verification");
+        } finally {
+            deleteRecursive(tmpDir);
+        }
+    }
+
+    private static void deleteRecursive(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] kids = f.listFiles();
+            if (kids != null) {
+                for (File k : kids) deleteRecursive(k);
+            }
+        }
+        f.delete();
+    }
+
+    public static void main(String[] args) throws Exception {
+        testVersionCompare();
+        testAndroidConfig();
+        testWizardState();
+        testApkZipBuilder16KAndV2Signer();
+        System.out.println("ShimmyAndroidTests passed (" + passed + " assertions).");
+    }
+}

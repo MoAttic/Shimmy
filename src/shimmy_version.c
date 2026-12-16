@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "shimmy/shimmy.h"
+#include "shimmy/desktop.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -15,6 +16,24 @@ typedef struct {
     char prerelease[64];
     bool valid;
 } ParsedVersion;
+
+static void trim_copy(const char *src, char *dst, size_t dst_cap)
+{
+    if (!dst || dst_cap == 0)
+        return;
+    dst[0] = '\0';
+    if (!src)
+        return;
+    while (*src && isspace((unsigned char)*src))
+        ++src;
+    size_t len = strlen(src);
+    while (len > 0 && isspace((unsigned char)src[len - 1]))
+        --len;
+    if (len >= dst_cap)
+        len = dst_cap - 1;
+    memcpy(dst, src, len);
+    dst[len] = '\0';
+}
 
 static bool parse_ulong(const char **p, unsigned long *out)
 {
@@ -38,7 +57,7 @@ static ParsedVersion parse_version(const char *s)
     memset(&pv, 0, sizeof pv);
     if (!s || !s[0])
         return pv;
-    while (*s == ' ' || *s == '\t')
+    while (*s && isspace((unsigned char)*s))
         ++s;
     if (*s == 'v' || *s == 'V')
         ++s;
@@ -95,18 +114,23 @@ static int compare_parsed(const ParsedVersion *a, const ParsedVersion *b)
 
 ShimmyVersionSummary shimmy_compare_versions(const char *installed, const char *target)
 {
-    if (!installed || !installed[0]) {
+    char inst_trim[128];
+    char targ_trim[128];
+    trim_copy(installed, inst_trim, sizeof inst_trim);
+    trim_copy(target, targ_trim, sizeof targ_trim);
+
+    if (!inst_trim[0]) {
         ShimmyVersionSummary s = {SHIMMY_VER_FRESH, SHIMMY_TONE_POSITIVE, "Fresh install"};
         return s;
     }
-    if (!target || !target[0]) {
+    if (!targ_trim[0]) {
         ShimmyVersionSummary s = {SHIMMY_VER_UNKNOWN, SHIMMY_TONE_NEUTRAL, "Version unknown"};
         return s;
     }
-    ParsedVersion a = parse_version(installed);
-    ParsedVersion b = parse_version(target);
+    ParsedVersion a = parse_version(inst_trim);
+    ParsedVersion b = parse_version(targ_trim);
     if (!a.valid || !b.valid) {
-        if (strcmp(installed, target) == 0) {
+        if (strcmp(inst_trim, targ_trim) == 0) {
             ShimmyVersionSummary s = {SHIMMY_VER_SAME, SHIMMY_TONE_NEUTRAL, "Reinstall same version"};
             return s;
         }
@@ -122,12 +146,39 @@ ShimmyVersionSummary shimmy_compare_versions(const char *installed, const char *
         ShimmyVersionSummary s = {SHIMMY_VER_DOWNGRADE, SHIMMY_TONE_WARNING, "Downgrade"};
         return s;
     }
-    if (strcmp(installed, target) != 0) {
+    if (strcmp(inst_trim, targ_trim) != 0) {
         ShimmyVersionSummary s = {SHIMMY_VER_SAME, SHIMMY_TONE_NEUTRAL, "Update build"};
         return s;
     }
     ShimmyVersionSummary s = {SHIMMY_VER_SAME, SHIMMY_TONE_NEUTRAL, "Reinstall same version"};
     return s;
+}
+
+const ShimmyEdition *shimmy_find_edition(const ShimmyGameDescriptor *desc, const char *key)
+{
+    if (!desc || !desc->editions || desc->edition_count == 0 || !key || !key[0])
+        return NULL;
+    for (size_t i = 0; i < desc->edition_count; ++i) {
+        if (desc->editions[i].key && strcmp(desc->editions[i].key, key) == 0)
+            return &desc->editions[i];
+    }
+    return NULL;
+}
+
+bool shimmy_detect_installed_version(const ShimmyGameDescriptor *desc,
+                                     const char *install_dir,
+                                     const char *edition_key,
+                                     char *out_version,
+                                     size_t out_cap)
+{
+    if (out_version && out_cap > 0)
+        out_version[0] = '\0';
+    if (!install_dir || !install_dir[0] || !out_version || out_cap == 0)
+        return false;
+    const char *effective_edition = NULL;
+    if (desc && desc->editions && desc->edition_count > 0 && edition_key && edition_key[0])
+        effective_edition = edition_key;
+    return shimmy_read_version_file(install_dir, effective_edition, out_version, out_cap);
 }
 
 ShimmyPlatform shimmy_platform_current(void)

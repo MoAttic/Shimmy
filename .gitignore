@@ -1,4 +1,6 @@
+# SPDX-License-Identifier: MIT
 build/
+build-*/
 .DS_Store
 *.o
 *.a

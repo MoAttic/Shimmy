@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 name: CI
 
 on:
@@ -9,12 +10,61 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
-      - name: Configure, build, and test
+      - uses: actions/checkout@v4
+
+      - name: Install Linux and MinGW dependencies
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --parallel
-          ctest --test-dir build --output-on-failure
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libfreetype-dev libfontconfig1-dev mingw-w64
+
+      - name: Configure, build, and test Linux (including .run roundtrip, headless render, and JVM helpers)
+        run: |
+          cmake -B build-linux -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-linux --parallel
+          ctest --test-dir build-linux --output-on-failure
+
+      - name: Cross-compile Windows x86_64 with MinGW-w64
+        run: |
+          cmake -B build-mingw -DCMAKE_TOOLCHAIN_FILE=cmake/Toolchain-mingw64.cmake -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-mingw --parallel
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure, build, and test Windows (MSVC)
+        run: |
+          cmake -B build-win -DSHIMMY_BUILD_ANDROID_TESTS=OFF
+          cmake --build build-win --config Release --parallel
+          ctest --test-dir build-win -C Release --output-on-failure
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile full Android SDK Java installer template against android.jar
+        run: |
+          ANDROID_JAR="$(ls -1 "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/platforms/android-*/android.jar | sort -V | tail -n 1)"
+          test -f "$ANDROID_JAR"
+          mkdir -p build-android/classes
+          javac --release 11 -Xlint:-deprecation -cp "$ANDROID_JAR" -d build-android/classes android/java/io/shimmy/installer/*.java
+
+      - name: Run pure-JVM Android helper unit tests
+        run: |
+          mkdir -p build-android/test-classes
+          javac --release 11 -d build-android/test-classes \
+            android/java/io/shimmy/installer/ShimmyAndroidConfig.java \
+            android/java/io/shimmy/installer/ShimmyVersion.java \
+            android/java/io/shimmy/installer/ShimmyWizardState.java \
+            android/java/io/shimmy/installer/ShimmyMediaExtractor.java \
+            android/java/io/shimmy/installer/ShimmyNativeExtractor.java \
+            android/java/io/shimmy/installer/ShimmyApkZipBuilder.java \
+            android/java/io/shimmy/installer/ShimmyLocalSigningKey.java \
+            android/java/io/shimmy/installer/ShimmyApkV2Signer.java \
+            android/tests/ShimmyAndroidTests.java
+          java -cp build-android/test-classes ShimmyAndroidTests

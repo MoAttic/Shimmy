@@ -1,0 +1,131 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef SHIMMY_DESKTOP_H
+#define SHIMMY_DESKTOP_H
+
+#include "shimmy/shimmy.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Returns true if rel_path matches any entry in preserved_paths (exact or prefix match). */
+bool shimmy_path_is_preserved(const char *rel_path,
+                              const char *const *preserved_paths,
+                              size_t preserved_count);
+
+/* Reads version.txt from install_dir (or install_dir/<edition_key> when edition_key is set). */
+bool shimmy_read_version_file(const char *install_dir,
+                              const char *edition_key,
+                              char *out_version,
+                              size_t out_cap);
+
+/* Writes version.txt into install_dir (or install_dir/<edition_key> when edition_key is set). */
+bool shimmy_write_version_file(const char *install_dir,
+                               const char *edition_key,
+                               const char *version,
+                               char *err,
+                               size_t err_cap);
+
+/* Resolves default writable user-data directory:
+ * LOCALAPPDATA\<game_id> on Windows, XDG_DATA_HOME/<game_id> or HOME/.local/share/<game_id> on Linux. */
+bool shimmy_desktop_user_data_dir(const char *game_id, char *out_path, size_t out_cap);
+
+/* Resolves default user-writable install directory (zero UAC elevation required). */
+bool shimmy_desktop_default_install_dir(const char *game_id, char *out_path, size_t out_cap);
+
+/* Resolves the standalone clean game executable path inside install_dir. */
+bool shimmy_desktop_clean_binary_path(const ShimmyGameDescriptor *desc,
+                                      const char *install_dir,
+                                      char *out_path,
+                                      size_t out_cap);
+
+/* Creates directories recursively. */
+bool shimmy_desktop_mkdir_p(const char *path, char *err, size_t err_cap);
+
+/* Copies staged files into target_dir while leaving existing preserved_paths untouched. */
+bool shimmy_desktop_install_staged(const char *stage_dir,
+                                   const char *target_dir,
+                                   const char *const *preserved_paths,
+                                   size_t preserved_count,
+                                   char *err,
+                                   size_t err_cap);
+
+/* Removes installed files under install_dir. Preserved user paths remain untouched
+ * unless remove_user_data is explicitly true. */
+bool shimmy_desktop_uninstall(const char *install_dir,
+                              const char *const *preserved_paths,
+                              size_t preserved_count,
+                              bool remove_user_data,
+                              char *err,
+                              size_t err_cap);
+
+/* Checks that a shortcut target binary path contains no command-line arguments or flags. */
+bool shimmy_desktop_validate_clean_exec(const char *binary_path, char *err, size_t err_cap);
+
+/* Writes a Linux .desktop entry with Exec pointing directly to binary_path and zero arguments. */
+bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
+                                              const ShimmyGameDescriptor *desc,
+                                              const char *binary_path,
+                                              const char *working_dir,
+                                              const char *icon_name_or_path,
+                                              char *err,
+                                              size_t err_cap);
+
+/* Writes a PNG icon into <xdg_data_home>/icons/hicolor/<size>x<size>/apps/<icon_name>.png. */
+bool shimmy_desktop_write_hicolor_icon(const char *xdg_data_home,
+                                       const char *icon_name,
+                                       const uint8_t *png_bytes,
+                                       size_t png_size,
+                                       int size_px,
+                                       char *out_path,
+                                       size_t out_cap,
+                                       char *err,
+                                       size_t err_cap);
+
+#if defined(_WIN32)
+/* Creates a Windows .lnk shortcut pointing to binary_path with empty Arguments. */
+bool shimmy_desktop_write_windows_lnk(const char *lnk_path,
+                                      const char *binary_path,
+                                      const char *working_dir,
+                                      const char *icon_path,
+                                      const char *description,
+                                      char *err,
+                                      size_t err_cap);
+#endif
+
+/* Registers argument-free Desktop and Application Menu shortcuts on the current desktop OS. */
+bool shimmy_desktop_register_shortcuts(const ShimmyGameDescriptor *desc,
+                                       const char *install_dir,
+                                       const char *binary_path,
+                                       const char *icon_path,
+                                       bool create_desktop_shortcut,
+                                       bool create_menu_shortcut,
+                                       char *err,
+                                       size_t err_cap);
+
+/* Launches binary_path with zero command-line arguments and working_dir set. */
+bool shimmy_desktop_launch_binary(const char *binary_path,
+                                  const char *working_dir,
+                                  char *err,
+                                  size_t err_cap);
+
+/* Writes an RGBA8888 pixel buffer to a valid PNG file (pure C11, zero external libs). */
+bool shimmy_write_rgba_png(const char *path,
+                           const uint8_t *rgba,
+                           int width,
+                           int height,
+                           char *err,
+                           size_t err_cap);
+
+/* Checks if filename matches a semicolon-delimited filter like "*.z64;*.iso;*.zip". */
+bool shimmy_match_media_filter(const char *filename, const char *media_filter);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

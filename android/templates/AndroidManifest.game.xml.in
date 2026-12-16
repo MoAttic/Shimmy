@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Parameterized standalone Game APK AndroidManifest template (separate from installer package ID).
+     Substitute:
+       @SHIMMY_GAME_PACKAGE_ID@       Standalone game package ID (e.g. io.example.game)
+       @SHIMMY_TITLE@                 Game display name
+       @SHIMMY_VERSION_CODE@          Integer versionCode
+       @SHIMMY_VERSION_NAME@          Target version string
+       @SHIMMY_GAME_ACTIVITY@         Fully-qualified game Activity class
+       @SHIMMY_CRASH_ACTIVITY@        Optional crash reporter Activity running in :crash process
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="@SHIMMY_GAME_PACKAGE_ID@"
+    android:versionCode="@SHIMMY_VERSION_CODE@"
+    android:versionName="@SHIMMY_VERSION_NAME@">
+
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
+
+    <application
+        android:label="@SHIMMY_TITLE@"
+        android:allowBackup="true"
+        android:extractNativeLibs="false"
+        android:isGame="true">
+
+        <profileable android:shell="true" />
+
+        <activity
+            android:name="@SHIMMY_GAME_ACTIVITY@"
+            android:exported="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Optional isolated crash reporter process snippet:
+        <activity
+            android:name="@SHIMMY_CRASH_ACTIVITY@"
+            android:process=":crash"
+            android:exported="false" />
+        -->
+    </application>
+</manifest>
