@@ -92,6 +92,68 @@ static ParsedVersion parse_version(const char *s)
     return pv;
 }
 
+static bool identifier_is_numeric(const char *s, size_t len)
+{
+    if (len == 0)
+        return false;
+    for (size_t i = 0; i < len; ++i) {
+        if (!isdigit((unsigned char)s[i]))
+            return false;
+    }
+    return true;
+}
+
+/* Compares two dot-separated identifiers following SemVer 2.0 section 11. */
+static int compare_identifier(const char *a, size_t alen, const char *b, size_t blen)
+{
+    bool a_num = identifier_is_numeric(a, alen);
+    bool b_num = identifier_is_numeric(b, blen);
+    if (a_num && b_num) {
+        while (alen > 1 && *a == '0') {
+            ++a;
+            --alen;
+        }
+        while (blen > 1 && *b == '0') {
+            ++b;
+            --blen;
+        }
+        if (alen != blen)
+            return alen < blen ? -1 : 1;
+        int c = memcmp(a, b, alen);
+        return c < 0 ? -1 : (c > 0 ? 1 : 0);
+    }
+    if (a_num != b_num)
+        return a_num ? -1 : 1;
+    size_t n = alen < blen ? alen : blen;
+    int c = memcmp(a, b, n);
+    if (c != 0)
+        return c < 0 ? -1 : 1;
+    if (alen != blen)
+        return alen < blen ? -1 : 1;
+    return 0;
+}
+
+static int compare_prerelease(const char *a, const char *b)
+{
+    for (;;) {
+        const char *a_end = strchr(a, '.');
+        const char *b_end = strchr(b, '.');
+        size_t alen = a_end ? (size_t)(a_end - a) : strlen(a);
+        size_t blen = b_end ? (size_t)(b_end - b) : strlen(b);
+        int c = compare_identifier(a, alen, b, blen);
+        if (c != 0)
+            return c;
+        if (!a_end && !b_end)
+            return 0;
+        if (!a_end)
+            return -1;
+        if (!b_end)
+            return 1;
+        a = a_end + 1;
+        b = b_end + 1;
+    }
+}
+
 static int compare_parsed(const ParsedVersion *a, const ParsedVersion *b)
 {
     if (a->major != b->major)
@@ -103,9 +165,9 @@ static int compare_parsed(const ParsedVersion *a, const ParsedVersion *b)
     if (a->has_prerelease != b->has_prerelease)
         return a->has_prerelease ? -1 : 1;
     if (a->has_prerelease) {
-        int c = strcmp(a->prerelease, b->prerelease);
+        int c = compare_prerelease(a->prerelease, b->prerelease);
         if (c != 0)
-            return c < 0 ? -1 : 1;
+            return c;
     }
     if (a->commits != b->commits)
         return a->commits < b->commits ? -1 : 1;

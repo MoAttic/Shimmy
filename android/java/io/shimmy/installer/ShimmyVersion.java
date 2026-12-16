@@ -125,10 +125,67 @@ public final class ShimmyVersion {
         if (a.patch != b.patch) return Long.compare(a.patch, b.patch);
         if (a.hasPrerelease != b.hasPrerelease) return a.hasPrerelease ? -1 : 1;
         if (a.hasPrerelease) {
-            int c = a.prerelease.compareTo(b.prerelease);
-            if (c != 0) return c < 0 ? -1 : 1;
+            int c = comparePrerelease(a.prerelease, b.prerelease);
+            if (c != 0) return c;
         }
         if (a.commits != b.commits) return Long.compare(a.commits, b.commits);
+        return 0;
+    }
+
+    private static boolean isNumericIdentifier(String s) {
+        if (s.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch < '0' || ch > '9') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static int compareIdentifier(String a, String b) {
+        boolean aNum = isNumericIdentifier(a);
+        boolean bNum = isNumericIdentifier(b);
+        if (aNum && bNum) {
+            String x = stripLeadingZeros(a);
+            String y = stripLeadingZeros(b);
+            if (x.length() != y.length()) {
+                return x.length() < y.length() ? -1 : 1;
+            }
+            int c = x.compareTo(y);
+            return c < 0 ? -1 : (c > 0 ? 1 : 0);
+        }
+        if (aNum != bNum) {
+            return aNum ? -1 : 1;
+        }
+        int c = a.compareTo(b);
+        return c < 0 ? -1 : (c > 0 ? 1 : 0);
+    }
+
+    private static String stripLeadingZeros(String s) {
+        int i = 0;
+        while (i < s.length() - 1 && s.charAt(i) == '0') {
+            i++;
+        }
+        return s.substring(i);
+    }
+
+    /** SemVer 2.0 section 11: dot-separated identifiers, numeric ones compared as numbers. */
+    private static int comparePrerelease(String a, String b) {
+        String[] x = a.split("\\.", -1);
+        String[] y = b.split("\\.", -1);
+        int n = Math.min(x.length, y.length);
+        for (int i = 0; i < n; i++) {
+            int c = compareIdentifier(x[i], y[i]);
+            if (c != 0) {
+                return c;
+            }
+        }
+        if (x.length != y.length) {
+            return x.length < y.length ? -1 : 1;
+        }
         return 0;
     }
 

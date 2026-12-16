@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -15,34 +16,68 @@ import java.security.MessageDigest;
 import java.security.Signature;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
 
 /**
  * Pure-Java APK Signature Scheme v2 signer and verifier.
+ *
+ * <p>Both operations stream the APK in 1 MiB signature-scheme chunks, so heap use stays constant
+ * (a couple of reusable 1 MiB buffers plus one 32-byte digest per chunk) regardless of APK size.
  */
 public final class ShimmyApkV2Signer {
     public static final int APK_SIG_SCHEME_V2_BLOCK_ID = 0x7109871A;
     public static final int SIG_ALG_RSA_PKCS1_V1_5_SHA256 = 0x0103;
     private static final int CHUNK_SIZE = 1024 * 1024;
+    private static final int EOCD_MIN_SIZE = 22;
+    private static final int MAX_SIGNING_BLOCK = 16 * 1024 * 1024;
+    private static final long ZIP32_MAX = 0xFFFFFFFFL;
     private static final byte[] APK_SIG_BLOCK_MAGIC =
         "APK Sig Block 42".getBytes(StandardCharsets.US_ASCII);
 
     private ShimmyApkV2Signer() {
     }
 
-    private static final class ZipSections {
-        final byte[] entriesSection;
-        final byte[] cdSection;
-        final byte[] eocdSection;
+    /** Locations of the three ZIP sections inside an unsigned or signed APK file. */
+    private static final class Layout {
         final long cdOffset;
+        final long cdSize;
+        final long eocdOffset;
+        final byte[] eocd;
 
-        ZipSections(byte[] entriesSection, byte[] cdSection, byte[] eocdSection, long cdOffset) {
-            this.entriesSection = entriesSection;
-            this.cdSection = cdSection;
-            this.eocdSection = eocdSection;
+        Layout(long cdOffset, long cdSize, long eocdOffset, byte[] eocd) {
             this.cdOffset = cdOffset;
+            this.cdSize = cdSize;
+            this.eocdOffset = eocdOffset;
+            this.eocd = eocd;
+        }
+    }
+
+    /** Accumulates per-chunk digests for the v2 top-level content digest. */
+    private static final class ChunkDigester {
+        private final MessageDigest sha;
+        private final ByteArrayOutputStream digests = new ByteArrayOutputStream();
+        private int count;
+
+        ChunkDigester() throws GeneralSecurityException {
+            sha = MessageDigest.getInstance("SHA-256");
+        }
+
+        void addChunk(byte[] buf, int len) {
+            sha.reset();
+            sha.update((byte) 0xA5);
+            sha.update(le32(len));
+            sha.update(buf, 0, len);
+            byte[] d = sha.digest();
+            digests.write(d, 0, d.length);
+            count++;
+        }
+
+        byte[] finish() {
+            sha.reset();
+            sha.update((byte) 0x5A);
+            sha.update(le32(count));
+            sha.update(digests.toByteArray());
+            return sha.digest();
         }
     }
 
@@ -51,37 +86,56 @@ public final class ShimmyApkV2Signer {
         if (inputApk == null || outputApk == null || key == null) {
             throw new IllegalArgumentException("inputApk, outputApk, and key are required");
         }
-        ZipSections zip = readZipSections(inputApk);
-        byte[] eocdForDigest = patchEocdCdOffset(zip.eocdSection, (int) zip.entriesSection.length);
-        byte[] contentDigest = computeChunkedSha256(zip.entriesSection, zip.cdSection, eocdForDigest);
+        if (inputApk.getCanonicalFile().equals(outputApk.getCanonicalFile())) {
+            throw new IllegalArgumentException("inputApk and outputApk must differ");
+        }
+        byte[] buf = new byte[CHUNK_SIZE];
+        try (RandomAccessFile in = new RandomAccessFile(inputApk, "r")) {
+            Layout zip = readLayout(in);
+            ChunkDigester digester = new ChunkDigester();
 
-        byte[] digestItem = lenPrefixed(concat(le32(SIG_ALG_RSA_PKCS1_V1_5_SHA256), lenPrefixed(contentDigest)));
-        byte[] digests = lenPrefixed(digestItem);
-        byte[] certs = lenPrefixed(lenPrefixed(key.getCertificateDer()));
-        byte[] attrs = lenPrefixed(new byte[0]);
-        byte[] signedData = concat(digests, certs, attrs);
+            File parent = outputApk.getAbsoluteFile().getParentFile();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                throw new IOException("Failed to create output directory: " + parent);
+            }
 
-        Signature rsa = Signature.getInstance("SHA256withRSA");
-        rsa.initSign(key.getPrivateKey());
-        rsa.update(signedData);
-        byte[] sigBytes = rsa.sign();
+            try (OutputStream out = new FileOutputStream(outputApk)) {
+                // Section 1 is hashed and copied in the same pass.
+                streamSection(in, 0L, zip.cdOffset, buf, digester, out);
+                // Sections 3 and 4 are hashed now and the central directory is copied after the block.
+                streamSection(in, zip.cdOffset, zip.cdSize, buf, digester, null);
+                byte[] eocdForDigest = patchEocdCdOffset(zip.eocd, zip.cdOffset);
+                digestBytes(eocdForDigest, digester);
+                byte[] contentDigest = digester.finish();
 
-        byte[] sigItem = lenPrefixed(concat(le32(SIG_ALG_RSA_PKCS1_V1_5_SHA256), lenPrefixed(sigBytes)));
-        byte[] signatures = lenPrefixed(sigItem);
-        byte[] pubKey = lenPrefixed(key.getPublicKey().getEncoded());
+                byte[] digestItem = lenPrefixed(concat(le32(SIG_ALG_RSA_PKCS1_V1_5_SHA256),
+                                                       lenPrefixed(contentDigest)));
+                byte[] digests = lenPrefixed(digestItem);
+                byte[] certs = lenPrefixed(lenPrefixed(key.getCertificateDer()));
+                byte[] attrs = lenPrefixed(new byte[0]);
+                byte[] signedData = concat(digests, certs, attrs);
 
-        byte[] signer = lenPrefixed(concat(lenPrefixed(signedData), signatures, pubKey));
-        byte[] v2Value = lenPrefixed(signer);
-        byte[] signingBlock = buildSigningBlock(v2Value);
+                Signature rsa = Signature.getInstance("SHA256withRSA");
+                rsa.initSign(key.getPrivateKey());
+                rsa.update(signedData);
+                byte[] sigBytes = rsa.sign();
 
-        byte[] patchedEocd = patchEocdCdOffset(zip.eocdSection,
-            zip.entriesSection.length + signingBlock.length);
+                byte[] sigItem = lenPrefixed(concat(le32(SIG_ALG_RSA_PKCS1_V1_5_SHA256), lenPrefixed(sigBytes)));
+                byte[] signatures = lenPrefixed(sigItem);
+                byte[] pubKey = lenPrefixed(key.getPublicKey().getEncoded());
 
-        try (FileOutputStream out = new FileOutputStream(outputApk)) {
-            out.write(zip.entriesSection);
-            out.write(signingBlock);
-            out.write(zip.cdSection);
-            out.write(patchedEocd);
+                byte[] signer = lenPrefixed(concat(lenPrefixed(signedData), signatures, pubKey));
+                byte[] v2Value = lenPrefixed(signer);
+                byte[] signingBlock = buildSigningBlock(v2Value);
+
+                long newCdOffset = zip.cdOffset + signingBlock.length;
+                if (newCdOffset > ZIP32_MAX) {
+                    throw new IOException("Signed APK exceeds the 4 GiB ZIP limit");
+                }
+                out.write(signingBlock);
+                streamSection(in, zip.cdOffset, zip.cdSize, buf, null, out);
+                out.write(patchEocdCdOffset(zip.eocd, newCdOffset));
+            }
         }
     }
 
@@ -89,106 +143,110 @@ public final class ShimmyApkV2Signer {
      * Verifies the APK Signature Scheme v2 block, RSA-SHA256 signature, and 1 MiB chunked content digest.
      */
     public static boolean verifyV2(File signedApk) throws IOException, GeneralSecurityException {
-        byte[] all = readFile(signedApk);
-        int eocdOff = findEocdOffset(all);
-        if (eocdOff < 0) {
-            return false;
-        }
-        int cdSize = readLe32(all, eocdOff + 12);
-        int cdOffset = readLe32(all, eocdOff + 16);
-        if (cdOffset < 32 || cdOffset + cdSize > eocdOff) {
-            return false;
-        }
-
-        // Check APK Signing Block magic immediately before Central Directory.
-        int magicOff = cdOffset - 16;
-        if (!Arrays.equals(Arrays.copyOfRange(all, magicOff, cdOffset), APK_SIG_BLOCK_MAGIC)) {
-            return false;
-        }
-        long blockSizeFooter = readLe64(all, cdOffset - 24);
-        long blockStartLong = cdOffset - 8L - blockSizeFooter;
-        if (blockStartLong < 0 || blockStartLong > Integer.MAX_VALUE) {
-            return false;
-        }
-        int blockStart = (int) blockStartLong;
-        long blockSizeHeader = readLe64(all, blockStart);
-        if (blockSizeHeader != blockSizeFooter) {
-            return false;
-        }
-
-        // Locate 0x7109871A pair.
-        byte[] v2Value = null;
-        int pos = blockStart + 8;
-        int pairsEnd = cdOffset - 24;
-        while (pos + 12 <= pairsEnd) {
-            long pairLen = readLe64(all, pos);
-            pos += 8;
-            if (pairLen < 4 || pos + pairLen > pairsEnd) {
+        try (RandomAccessFile in = new RandomAccessFile(signedApk, "r")) {
+            Layout zip = readLayoutOrNull(in);
+            if (zip == null) {
                 return false;
             }
-            int id = readLe32(all, pos);
-            byte[] val = Arrays.copyOfRange(all, pos + 4, (int) (pos + pairLen));
-            pos += (int) pairLen;
-            if (id == APK_SIG_SCHEME_V2_BLOCK_ID) {
-                v2Value = val;
-                break;
+            long cdOffset = zip.cdOffset;
+            if (cdOffset < 32 || cdOffset + zip.cdSize > zip.eocdOffset) {
+                return false;
             }
-        }
-        if (v2Value == null) {
-            return false;
-        }
 
-        ByteBuffer buf = ByteBuffer.wrap(v2Value).order(ByteOrder.LITTLE_ENDIAN);
-        ByteBuffer signers = getLenPrefixed(buf);
-        if (!signers.hasRemaining()) {
-            return false;
+            // The APK Signing Block ends with a size field and magic immediately before the Central Directory.
+            byte[] footer = new byte[24];
+            in.seek(cdOffset - 24);
+            in.readFully(footer);
+            if (!Arrays.equals(Arrays.copyOfRange(footer, 8, 24), APK_SIG_BLOCK_MAGIC)) {
+                return false;
+            }
+            long blockSizeFooter = readLe64(footer, 0);
+            long blockStart = cdOffset - 8L - blockSizeFooter;
+            long blockLen = cdOffset - blockStart;
+            if (blockStart < 0 || blockLen < 32 || blockLen > MAX_SIGNING_BLOCK) {
+                return false;
+            }
+            byte[] block = new byte[(int) blockLen];
+            in.seek(blockStart);
+            in.readFully(block);
+            if (readLe64(block, 0) != blockSizeFooter) {
+                return false;
+            }
+
+            // Locate 0x7109871A pair.
+            byte[] v2Value = null;
+            int pos = 8;
+            int pairsEnd = block.length - 24;
+            while (pos + 12 <= pairsEnd) {
+                long pairLen = readLe64(block, pos);
+                pos += 8;
+                if (pairLen < 4 || pos + pairLen > pairsEnd) {
+                    return false;
+                }
+                int id = readLe32(block, pos);
+                byte[] val = Arrays.copyOfRange(block, pos + 4, (int) (pos + pairLen));
+                pos += (int) pairLen;
+                if (id == APK_SIG_SCHEME_V2_BLOCK_ID) {
+                    v2Value = val;
+                    break;
+                }
+            }
+            if (v2Value == null) {
+                return false;
+            }
+
+            ByteBuffer buf = ByteBuffer.wrap(v2Value).order(ByteOrder.LITTLE_ENDIAN);
+            ByteBuffer signers = getLenPrefixed(buf);
+            if (!signers.hasRemaining()) {
+                return false;
+            }
+            ByteBuffer signer = getLenPrefixed(signers);
+            byte[] signedDataBytes = getLenPrefixedBytes(signer);
+            ByteBuffer signatures = getLenPrefixed(signer);
+            byte[] pubKeyBytes = getLenPrefixedBytes(signer);
+            if (pubKeyBytes.length == 0) {
+                return false;
+            }
+
+            ByteBuffer sd = ByteBuffer.wrap(signedDataBytes).order(ByteOrder.LITTLE_ENDIAN);
+            ByteBuffer digests = getLenPrefixed(sd);
+            ByteBuffer certs = getLenPrefixed(sd);
+            if (!digests.hasRemaining() || !certs.hasRemaining()) {
+                return false;
+            }
+
+            ByteBuffer firstDigest = getLenPrefixed(digests);
+            int digestAlg = firstDigest.getInt();
+            byte[] expectedDigest = getLenPrefixedBytes(firstDigest);
+            if (digestAlg != SIG_ALG_RSA_PKCS1_V1_5_SHA256) {
+                return false;
+            }
+
+            byte[] certDer = getLenPrefixedBytes(certs);
+            CertificateFactory cf = CertificateFactory.getInstance("X.509");
+            X509Certificate cert = (X509Certificate) cf.generateCertificate(new ByteArrayInputStream(certDer));
+
+            ByteBuffer firstSig = getLenPrefixed(signatures);
+            int sigAlg = firstSig.getInt();
+            byte[] sigBytes = getLenPrefixedBytes(firstSig);
+            if (sigAlg != SIG_ALG_RSA_PKCS1_V1_5_SHA256) {
+                return false;
+            }
+
+            Signature verifier = Signature.getInstance("SHA256withRSA");
+            verifier.initVerify(cert.getPublicKey());
+            verifier.update(signedDataBytes);
+            if (!verifier.verify(sigBytes)) {
+                return false;
+            }
+
+            byte[] chunk = new byte[CHUNK_SIZE];
+            ChunkDigester digester = new ChunkDigester();
+            streamSection(in, 0L, blockStart, chunk, digester, null);
+            streamSection(in, cdOffset, zip.cdSize, chunk, digester, null);
+            digestBytes(patchEocdCdOffset(zip.eocd, blockStart), digester);
+            return Arrays.equals(expectedDigest, digester.finish());
         }
-        ByteBuffer signer = getLenPrefixed(signers);
-        byte[] signedDataBytes = getLenPrefixedBytes(signer);
-        ByteBuffer signatures = getLenPrefixed(signer);
-        byte[] pubKeyBytes = getLenPrefixedBytes(signer);
-        if (pubKeyBytes.length == 0) {
-            return false;
-        }
-
-        ByteBuffer sd = ByteBuffer.wrap(signedDataBytes).order(ByteOrder.LITTLE_ENDIAN);
-        ByteBuffer digests = getLenPrefixed(sd);
-        ByteBuffer certs = getLenPrefixed(sd);
-        if (!digests.hasRemaining() || !certs.hasRemaining()) {
-            return false;
-        }
-
-        ByteBuffer firstDigest = getLenPrefixed(digests);
-        int digestAlg = firstDigest.getInt();
-        byte[] expectedDigest = getLenPrefixedBytes(firstDigest);
-        if (digestAlg != SIG_ALG_RSA_PKCS1_V1_5_SHA256) {
-            return false;
-        }
-
-        byte[] certDer = getLenPrefixedBytes(certs);
-        CertificateFactory cf = CertificateFactory.getInstance("X.509");
-        X509Certificate cert = (X509Certificate) cf.generateCertificate(new ByteArrayInputStream(certDer));
-
-        ByteBuffer firstSig = getLenPrefixed(signatures);
-        int sigAlg = firstSig.getInt();
-        byte[] sigBytes = getLenPrefixedBytes(firstSig);
-        if (sigAlg != SIG_ALG_RSA_PKCS1_V1_5_SHA256) {
-            return false;
-        }
-
-        Signature verifier = Signature.getInstance("SHA256withRSA");
-        verifier.initVerify(cert.getPublicKey());
-        verifier.update(signedDataBytes);
-        if (!verifier.verify(sigBytes)) {
-            return false;
-        }
-
-        byte[] section1 = Arrays.copyOfRange(all, 0, blockStart);
-        byte[] section3 = Arrays.copyOfRange(all, cdOffset, cdOffset + cdSize);
-        byte[] section4 = patchEocdCdOffset(Arrays.copyOfRange(all, eocdOff, all.length), blockStart);
-        byte[] actualDigest = computeChunkedSha256(section1, section3, section4);
-
-        return Arrays.equals(expectedDigest, actualDigest);
     }
 
     private static byte[] buildSigningBlock(byte[] v2Value) {
@@ -204,54 +262,71 @@ public final class ShimmyApkV2Signer {
         return out.toByteArray();
     }
 
-    private static byte[] computeChunkedSha256(byte[] s1, byte[] s3, byte[] s4) throws GeneralSecurityException {
-        List<byte[]> chunkDigests = new ArrayList<>();
-        MessageDigest sha = MessageDigest.getInstance("SHA-256");
-        byte[][] sections = new byte[][] { s1, s3, s4 };
-        for (byte[] sec : sections) {
-            int offset = 0;
-            while (offset < sec.length) {
-                int len = Math.min(CHUNK_SIZE, sec.length - offset);
-                sha.reset();
-                sha.update((byte) 0xA5);
-                sha.update(le32(len));
-                sha.update(sec, offset, len);
-                chunkDigests.add(sha.digest());
-                offset += len;
+    /**
+     * Reads [start, start+length) of the file in chunks of at most 1 MiB. Each chunk is added to the
+     * digester when one is given and written to out when one is given.
+     */
+    private static void streamSection(RandomAccessFile in, long start, long length, byte[] buf,
+                                      ChunkDigester digester, OutputStream out) throws IOException {
+        in.seek(start);
+        long remaining = length;
+        while (remaining > 0) {
+            int len = (int) Math.min((long) CHUNK_SIZE, remaining);
+            in.readFully(buf, 0, len);
+            if (digester != null) {
+                digester.addChunk(buf, len);
             }
+            if (out != null) {
+                out.write(buf, 0, len);
+            }
+            remaining -= len;
         }
-        sha.reset();
-        sha.update((byte) 0x5A);
-        sha.update(le32(chunkDigests.size()));
-        for (byte[] d : chunkDigests) {
-            sha.update(d);
-        }
-        return sha.digest();
     }
 
-    private static ZipSections readZipSections(File apk) throws IOException {
-        byte[] all = readFile(apk);
-        int eocdOff = findEocdOffset(all);
-        if (eocdOff < 0) {
-            throw new IOException("ZIP End of Central Directory not found");
+    private static void digestBytes(byte[] data, ChunkDigester digester) {
+        int offset = 0;
+        while (offset < data.length) {
+            int len = Math.min(CHUNK_SIZE, data.length - offset);
+            digester.addChunk(Arrays.copyOfRange(data, offset, offset + len), len);
+            offset += len;
         }
-        int cdSize = readLe32(all, eocdOff + 12);
-        int cdOffset = readLe32(all, eocdOff + 16);
-        if (cdOffset < 0 || cdSize < 0 || cdOffset + cdSize > eocdOff) {
-            throw new IOException("Invalid ZIP Central Directory bounds");
+    }
+
+    private static Layout readLayout(RandomAccessFile in) throws IOException {
+        Layout layout = readLayoutOrNull(in);
+        if (layout == null) {
+            throw new IOException("ZIP End of Central Directory not found or central directory bounds invalid");
         }
-        byte[] entries = Arrays.copyOfRange(all, 0, cdOffset);
-        byte[] cd = Arrays.copyOfRange(all, cdOffset, cdOffset + cdSize);
-        byte[] eocd = Arrays.copyOfRange(all, eocdOff, all.length);
-        return new ZipSections(entries, cd, eocd, cdOffset);
+        return layout;
+    }
+
+    private static Layout readLayoutOrNull(RandomAccessFile in) throws IOException {
+        long fileLen = in.length();
+        int tailLen = (int) Math.min(fileLen, (long) EOCD_MIN_SIZE + 65535);
+        if (tailLen < EOCD_MIN_SIZE) {
+            return null;
+        }
+        byte[] tail = new byte[tailLen];
+        in.seek(fileLen - tailLen);
+        in.readFully(tail);
+        int eocdPos = findEocdOffset(tail);
+        if (eocdPos < 0) {
+            return null;
+        }
+        long eocdOffset = fileLen - tailLen + eocdPos;
+        long cdSize = readLe32(tail, eocdPos + 12) & ZIP32_MAX;
+        long cdOffset = readLe32(tail, eocdPos + 16) & ZIP32_MAX;
+        if (cdOffset + cdSize > eocdOffset) {
+            return null;
+        }
+        return new Layout(cdOffset, cdSize, eocdOffset, Arrays.copyOfRange(tail, eocdPos, tailLen));
     }
 
     private static int findEocdOffset(byte[] data) {
-        int minPos = Math.max(0, data.length - 22 - 65535);
-        for (int pos = data.length - 22; pos >= minPos; --pos) {
+        for (int pos = data.length - EOCD_MIN_SIZE; pos >= 0; --pos) {
             if (readLe32(data, pos) == 0x06054B50) {
                 int commentLen = (data[pos + 20] & 0xFF) | ((data[pos + 21] & 0xFF) << 8);
-                if (pos + 22 + commentLen == data.length) {
+                if (pos + EOCD_MIN_SIZE + commentLen == data.length) {
                     return pos;
                 }
             }
@@ -259,9 +334,9 @@ public final class ShimmyApkV2Signer {
         return -1;
     }
 
-    private static byte[] patchEocdCdOffset(byte[] eocd, int newCdOffset) {
+    private static byte[] patchEocdCdOffset(byte[] eocd, long newCdOffset) {
         byte[] copy = eocd.clone();
-        byte[] offBytes = le32(newCdOffset);
+        byte[] offBytes = le32((int) newCdOffset);
         System.arraycopy(offBytes, 0, copy, 16, 4);
         return copy;
     }
@@ -333,13 +408,5 @@ public final class ShimmyApkV2Signer {
             pos += p.length;
         }
         return out;
-    }
-
-    private static byte[] readFile(File f) throws IOException {
-        try (RandomAccessFile raf = new RandomAccessFile(f, "r")) {
-            byte[] buf = new byte[(int) raf.length()];
-            raf.readFully(buf);
-            return buf;
-        }
     }
 }

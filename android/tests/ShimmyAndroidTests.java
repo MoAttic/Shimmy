@@ -9,10 +9,13 @@ import io.shimmy.installer.ShimmyWizardState;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -55,6 +58,165 @@ public final class ShimmyAndroidTests {
         s = ShimmyVersion.compare("2.0.0", "1.9.9");
         check(s.relation == ShimmyVersion.Relation.DOWNGRADE && s.tone == ShimmyVersion.Tone.WARNING,
               "downgrade is warning");
+    }
+
+    private static void testPrereleaseOrdering() {
+        check(ShimmyVersion.compare("0.1.0-beta.2", "0.1.0-beta.10").relation == ShimmyVersion.Relation.UPGRADE,
+              "beta.2 sorts below beta.10");
+        check(ShimmyVersion.compare("0.1.0-beta.10", "0.1.0-beta.2").relation == ShimmyVersion.Relation.DOWNGRADE,
+              "beta.10 sorts above beta.2");
+        check(ShimmyVersion.compare("1.0.0-alpha.1", "1.0.0-alpha.beta").relation == ShimmyVersion.Relation.UPGRADE,
+              "numeric identifier sorts below alphanumeric");
+        check(ShimmyVersion.compare("1.0.0-alpha.beta", "1.0.0-alpha.1").relation == ShimmyVersion.Relation.DOWNGRADE,
+              "alphanumeric identifier sorts above numeric");
+        check(ShimmyVersion.compare("1.0.0-rc.1", "1.0.0-rc.1.0").relation == ShimmyVersion.Relation.UPGRADE,
+              "shorter prefix sorts lower");
+        check(ShimmyVersion.compare("1.0.0-rc.1.0", "1.0.0-rc.1").relation == ShimmyVersion.Relation.DOWNGRADE,
+              "longer set sorts higher when prefix equal");
+        check(ShimmyVersion.compare("1.0.0-alpha", "1.0.0-alpha.1").relation == ShimmyVersion.Relation.UPGRADE,
+              "alpha sorts below alpha.1");
+        check(ShimmyVersion.compare("1.0.0-alpha.9", "1.0.0-beta").relation == ShimmyVersion.Relation.UPGRADE,
+              "alpha.9 sorts below beta");
+        check(ShimmyVersion.compare("1.0.0-beta.11", "1.0.0-rc.1").relation == ShimmyVersion.Relation.UPGRADE,
+              "beta.11 sorts below rc.1");
+        check(ShimmyVersion.compare("1.0.0-beta.99999999999999999999999",
+                                    "1.0.0-beta.100000000000000000000000").relation
+                  == ShimmyVersion.Relation.UPGRADE,
+              "huge numeric identifiers compare without overflow");
+        check(ShimmyVersion.compare("1.0.0-beta.2", "1.0.0-beta.2").relation == ShimmyVersion.Relation.SAME,
+              "equal prerelease is same");
+    }
+
+    private static void fillPseudoRandom(File f, long bytes, long seed) throws IOException {
+        byte[] buf = new byte[65536];
+        long state = seed;
+        try (FileOutputStream out = new FileOutputStream(f)) {
+            long left = bytes;
+            while (left > 0) {
+                int n = (int) Math.min((long) buf.length, left);
+                for (int i = 0; i < n; ++i) {
+                    state = state * 6364136223846793005L + 1442695040888963407L;
+                    buf[i] = (byte) (state >>> 56);
+                }
+                out.write(buf, 0, n);
+                left -= n;
+            }
+        }
+    }
+
+    private static long crcOfFile(File f) throws IOException {
+        CRC32 crc = new CRC32();
+        byte[] buf = new byte[65536];
+        try (FileInputStream in = new FileInputStream(f)) {
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                crc.update(buf, 0, n);
+            }
+        }
+        return crc.getValue();
+    }
+
+    /**
+     * Builds a file-backed APK with multi-megabyte entries, signs it, and checks the result.
+     * Nothing here holds an entry in memory, so it also runs under a tiny heap.
+     */
+    private static void runStreamingScenario(File dir, long assetBytes) throws Exception {
+        File soFile = new File(dir, "libbig.so");
+        File pakFile = new File(dir, "disc.pak");
+        File textFile = new File(dir, "notes.txt");
+        fillPseudoRandom(soFile, 3L * 1024 * 1024 + 123, 11L);
+        fillPseudoRandom(pakFile, assetBytes, 22L);
+        try (FileOutputStream out = new FileOutputStream(textFile)) {
+            byte[] line = "compressible line of text for deflate\n".getBytes(StandardCharsets.UTF_8);
+            for (int i = 0; i < 100000; ++i) {
+                out.write(line);
+            }
+        }
+
+        File unsigned = new File(dir, "stream_unsigned.apk");
+        new ShimmyApkZipBuilder()
+            .addDeflatedEntry("AndroidManifest.xml", "MANIFEST".getBytes(StandardCharsets.UTF_8))
+            .addFile("lib/arm64-v8a/libbig.so", soFile, true)
+            .addFile("assets/disc.pak", pakFile, true)
+            .addFile("assets/notes.txt", textFile, false)
+            .writeTo(unsigned);
+
+        check(ShimmyApkZipBuilder.verifyEntryAlignment(unsigned, "lib/arm64-v8a/libbig.so", 16384),
+              "streamed native lib is 16 KiB aligned");
+        check(ShimmyApkZipBuilder.verifyEntryAlignment(unsigned, "assets/disc.pak", 16384),
+              "streamed stored asset is 16 KiB aligned");
+
+        try (ZipFile zf = new ZipFile(unsigned)) {
+            ZipEntry pak = zf.getEntry("assets/disc.pak");
+            check(pak != null && pak.getMethod() == ZipEntry.STORED && pak.getSize() == assetBytes,
+                  "streamed asset stored with exact length");
+            check(pak.getCrc() == crcOfFile(pakFile), "streamed asset CRC matches source file");
+            ZipEntry txt = zf.getEntry("assets/notes.txt");
+            check(txt != null && txt.getMethod() == ZipEntry.DEFLATED && txt.getCompressedSize() < txt.getSize() / 4,
+                  "streamed text entry is deflated");
+            check(txt.getCrc() == crcOfFile(textFile), "deflated entry CRC matches source file");
+            byte[] buf = new byte[65536];
+            for (String name : new String[] { "lib/arm64-v8a/libbig.so", "assets/disc.pak", "assets/notes.txt" }) {
+                long total = 0L;
+                try (InputStream in = zf.getInputStream(zf.getEntry(name))) {
+                    int n;
+                    while ((n = in.read(buf)) >= 0) {
+                        total += n;
+                    }
+                }
+                check(total == zf.getEntry(name).getSize(), "entry reads back in full with valid CRC: " + name);
+            }
+        }
+
+        ShimmyLocalSigningKey key = ShimmyLocalSigningKey.generate("Stream Test");
+        File signed = new File(dir, "stream_signed.apk");
+        ShimmyApkV2Signer.sign(unsigned, signed, key);
+        check(ShimmyApkV2Signer.verifyV2(signed), "streamed APK passes v2 verification");
+        check(ShimmyApkZipBuilder.verifyEntryAlignment(signed, "lib/arm64-v8a/libbig.so", 16384),
+              "streamed native lib stays 16 KiB aligned after signing");
+        check(ShimmyApkZipBuilder.verifyEntryAlignment(signed, "assets/disc.pak", 16384),
+              "streamed asset stays 16 KiB aligned after signing");
+        try (ZipFile zf = new ZipFile(signed)) {
+            check(zf.getEntry("assets/disc.pak").getCrc() == crcOfFile(pakFile),
+                  "signed APK still opens as a ZIP with intact entries");
+        }
+
+        long pakOffset = ShimmyApkZipBuilder.findEntryDataOffset(signed, "assets/disc.pak");
+        try (RandomAccessFile raf = new RandomAccessFile(signed, "rw")) {
+            long at = pakOffset + assetBytes / 2;
+            raf.seek(at);
+            int b = raf.read();
+            raf.seek(at);
+            raf.write(b ^ 0x01);
+        }
+        check(!ShimmyApkV2Signer.verifyV2(signed), "tampering a byte in a streamed chunk fails verification");
+    }
+
+    private static void testStreamingBuildAndSign() throws Exception {
+        File tmpDir = Files.createTempDirectory("shimmy_stream_test_").toFile();
+        try {
+            runStreamingScenario(tmpDir, 9L * 1024 * 1024 + 4567);
+        } finally {
+            deleteRecursive(tmpDir);
+        }
+    }
+
+    /** Re-runs the streaming scenario in a child JVM with an 8 MiB heap cap to prove O(1) memory. */
+    private static void testStreamingUnderSmallHeap() throws Exception {
+        File tmpDir = Files.createTempDirectory("shimmy_stream_heap_").toFile();
+        try {
+            String javaBin = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
+            ProcessBuilder pb = new ProcessBuilder(javaBin, "-Xmx8m", "-cp", System.getProperty("java.class.path"),
+                                                   "ShimmyAndroidTests", "--stream-child", tmpDir.getAbsolutePath());
+            pb.redirectErrorStream(true);
+            pb.redirectOutput(new File(tmpDir, "child.log"));
+            int rc = pb.start().waitFor();
+            String log = new String(Files.readAllBytes(new File(tmpDir, "child.log").toPath()),
+                                    StandardCharsets.UTF_8);
+            check(rc == 0, "streaming build and sign succeeds under -Xmx8m: " + log);
+        } finally {
+            deleteRecursive(tmpDir);
+        }
     }
 
     private static ShimmyAndroidConfig makeSampleConfig() {
@@ -239,10 +401,18 @@ public final class ShimmyAndroidTests {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 2 && args[0].equals("--stream-child")) {
+            runStreamingScenario(new File(args[1]), 64L * 1024 * 1024 + 321);
+            System.out.println("stream child ok (" + passed + " assertions).");
+            return;
+        }
         testVersionCompare();
+        testPrereleaseOrdering();
         testAndroidConfig();
         testWizardState();
         testApkZipBuilder16KAndV2Signer();
+        testStreamingBuildAndSign();
+        testStreamingUnderSmallHeap();
         System.out.println("ShimmyAndroidTests passed (" + passed + " assertions).");
     }
 }

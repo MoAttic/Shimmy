@@ -29,18 +29,21 @@ public final class ShimmyApkZipBuilder {
     public static final int ALIGN_4 = 4;
     public static final int ALIGN_16K = 16384;
 
+    private static final int COPY_CHUNK = 64 * 1024;
     private static final int METHOD_STORED = 0;
     private static final int METHOD_DEFLATED = 8;
 
     private static final class EntrySpec {
         final String name;
         final byte[] rawData;
+        final File file;
         final boolean stored;
         final int alignment;
 
-        EntrySpec(String name, byte[] rawData, boolean stored, int alignment) {
+        EntrySpec(String name, byte[] rawData, File file, boolean stored, int alignment) {
             this.name = name;
             this.rawData = rawData;
+            this.file = file;
             this.stored = stored;
             this.alignment = alignment;
         }
@@ -51,12 +54,12 @@ public final class ShimmyApkZipBuilder {
         final byte[] nameBytes;
         final int method;
         final long crc32;
-        final int compressedSize;
-        final int uncompressedSize;
+        final long compressedSize;
+        final long uncompressedSize;
         final long localHeaderOffset;
 
         WrittenEntry(String name, byte[] nameBytes, int method, long crc32,
-                     int compressedSize, int uncompressedSize, long localHeaderOffset) {
+                     long compressedSize, long uncompressedSize, long localHeaderOffset) {
             this.name = name;
             this.nameBytes = nameBytes;
             this.method = method;
@@ -101,8 +104,13 @@ public final class ShimmyApkZipBuilder {
     public ShimmyApkZipBuilder addStoredEntry(String name, byte[] data, int alignment) {
         validateName(name);
         int effAlign = Math.max(alignment, requires16KAlignment(name, true) ? ALIGN_16K : ALIGN_4);
-        entries.put(name, new EntrySpec(name, data == null ? new byte[0] : data, true, effAlign));
+        entries.put(name, new EntrySpec(name, data == null ? new byte[0] : data, null, true, effAlign));
         return this;
+    }
+
+    private static boolean isNativeLib(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.startsWith("lib/") && lower.endsWith(".so");
     }
 
     public ShimmyApkZipBuilder addDeflatedEntry(String name, byte[] data) {
@@ -110,17 +118,27 @@ public final class ShimmyApkZipBuilder {
         if (name.toLowerCase(Locale.ROOT).startsWith("lib/") && name.toLowerCase(Locale.ROOT).endsWith(".so")) {
             return addStoredEntry(name, data, ALIGN_16K);
         }
-        entries.put(name, new EntrySpec(name, data == null ? new byte[0] : data, false, ALIGN_NONE));
+        entries.put(name, new EntrySpec(name, data == null ? new byte[0] : data, null, false, ALIGN_NONE));
         return this;
     }
 
+    /**
+     * Adds a file-backed entry. The file is never loaded into the heap: its CRC-32 and length are
+     * computed by streaming it in 64 KiB chunks when the APK is written, and the bytes are copied
+     * straight from the file to the output.
+     */
     public ShimmyApkZipBuilder addFile(String entryName, File file, boolean stored) throws IOException {
-        byte[] data = readAllBytes(file);
-        if (stored || (entryName.toLowerCase(Locale.ROOT).startsWith("lib/")
-                       && entryName.toLowerCase(Locale.ROOT).endsWith(".so"))) {
-            return addStoredEntry(entryName, data, requires16KAlignment(entryName, true) ? ALIGN_16K : ALIGN_4);
+        validateName(entryName);
+        if (file == null || !file.isFile()) {
+            throw new IOException("Not a regular file: " + file);
         }
-        return addDeflatedEntry(entryName, data);
+        if (stored || isNativeLib(entryName)) {
+            int align = requires16KAlignment(entryName, true) ? ALIGN_16K : ALIGN_4;
+            entries.put(entryName, new EntrySpec(entryName, null, file, true, align));
+        } else {
+            entries.put(entryName, new EntrySpec(entryName, null, file, false, ALIGN_NONE));
+        }
+        return this;
     }
 
     public ShimmyApkZipBuilder addDirectory(String entryPrefix, File dir, boolean stored) throws IOException {
@@ -191,54 +209,57 @@ public final class ShimmyApkZipBuilder {
         try (OutputStream out = new BufferedOutputStream(new FileOutputStream(outputApk))) {
             for (EntrySpec spec : entries.values()) {
                 byte[] nameBytes = spec.name.getBytes(StandardCharsets.UTF_8);
-                CRC32 crc = new CRC32();
-                crc.update(spec.rawData);
-                long crcVal = crc.getValue();
-
+                long crcVal;
+                long rawLen;
+                long payloadLen;
+                byte[] payload = null;
+                File payloadFile = null;
+                File tempFile = null;
                 int method;
-                byte[] payload;
                 int align;
-                if (spec.stored) {
-                    method = METHOD_STORED;
-                    payload = spec.rawData;
-                    align = Math.max(ALIGN_NONE, spec.alignment);
-                } else {
-                    method = METHOD_DEFLATED;
-                    payload = deflateRaw(spec.rawData);
-                    align = ALIGN_NONE;
+                try {
+                    if (spec.file == null) {
+                        CRC32 crc = new CRC32();
+                        crc.update(spec.rawData);
+                        crcVal = crc.getValue();
+                        rawLen = spec.rawData.length;
+                        if (spec.stored) {
+                            payload = spec.rawData;
+                        } else {
+                            payload = deflateRaw(spec.rawData);
+                        }
+                        payloadLen = payload.length;
+                    } else if (spec.stored) {
+                        long[] stat = crcAndLength(spec.file);
+                        crcVal = stat[0];
+                        rawLen = stat[1];
+                        payloadFile = spec.file;
+                        payloadLen = rawLen;
+                    } else {
+                        tempFile = File.createTempFile("shimmy_deflate_", ".tmp", tempDirFor(outputApk));
+                        long[] stat = deflateFileTo(spec.file, tempFile);
+                        crcVal = stat[0];
+                        rawLen = stat[1];
+                        payloadLen = stat[2];
+                        payloadFile = tempFile;
+                    }
+                    requireZip32(spec.name, rawLen);
+                    requireZip32(spec.name, payloadLen);
+
+                    if (spec.stored) {
+                        method = METHOD_STORED;
+                        align = Math.max(ALIGN_NONE, spec.alignment);
+                    } else {
+                        method = METHOD_DEFLATED;
+                        align = ALIGN_NONE;
+                    }
+                    offset = writeEntry(out, spec, nameBytes, method, align, crcVal, rawLen, payloadLen,
+                                        payload, payloadFile, offset, written);
+                } finally {
+                    if (tempFile != null && !tempFile.delete()) {
+                        tempFile.deleteOnExit();
+                    }
                 }
-
-                int padLen = 0;
-                if (method == METHOD_STORED && align > 1) {
-                    long unalignedDataOffset = offset + 30L + nameBytes.length;
-                    padLen = (int) ((align - (unalignedDataOffset % align)) % align);
-                }
-
-                long lfhOffset = offset;
-                ByteArrayOutputStream lfh = new ByteArrayOutputStream(30 + nameBytes.length + padLen);
-                writeLe32(lfh, 0x04034B50);
-                writeLe16(lfh, 20);
-                writeLe16(lfh, 0);
-                writeLe16(lfh, method);
-                writeLe16(lfh, 0);
-                writeLe16(lfh, 0);
-                writeLe32(lfh, (int) crcVal);
-                writeLe32(lfh, payload.length);
-                writeLe32(lfh, spec.rawData.length);
-                writeLe16(lfh, nameBytes.length);
-                writeLe16(lfh, padLen);
-                lfh.write(nameBytes);
-                if (padLen > 0) {
-                    lfh.write(new byte[padLen]);
-                }
-
-                byte[] lfhBytes = lfh.toByteArray();
-                out.write(lfhBytes);
-                out.write(payload);
-                offset += lfhBytes.length + payload.length;
-
-                written.add(new WrittenEntry(spec.name, nameBytes, method, crcVal,
-                                             payload.length, spec.rawData.length, lfhOffset));
             }
 
             long cdOffset = offset;
@@ -252,8 +273,8 @@ public final class ShimmyApkZipBuilder {
                 writeLe16(cd, 0);
                 writeLe16(cd, 0);
                 writeLe32(cd, (int) we.crc32);
-                writeLe32(cd, we.compressedSize);
-                writeLe32(cd, we.uncompressedSize);
+                writeLe32(cd, (int) we.compressedSize);
+                writeLe32(cd, (int) we.uncompressedSize);
                 writeLe16(cd, we.nameBytes.length);
                 writeLe16(cd, 0);
                 writeLe16(cd, 0);
@@ -277,6 +298,123 @@ public final class ShimmyApkZipBuilder {
             writeLe16(eocd, 0);
             out.write(eocd.toByteArray());
         }
+    }
+
+    private static File tempDirFor(File outputApk) {
+        File parent = outputApk.getAbsoluteFile().getParentFile();
+        return parent != null ? parent : new File(System.getProperty("java.io.tmpdir"));
+    }
+
+    private static void requireZip32(String name, long value) throws IOException {
+        if (value < 0 || value > 0xFFFFFFFFL) {
+            throw new IOException("Entry exceeds the 4 GiB ZIP limit: " + name);
+        }
+    }
+
+    /** Streams a file once in 64 KiB chunks and returns {crc32, length}. */
+    private static long[] crcAndLength(File file) throws IOException {
+        CRC32 crc = new CRC32();
+        byte[] buf = new byte[COPY_CHUNK];
+        long total = 0L;
+        try (InputStream in = new FileInputStream(file)) {
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                crc.update(buf, 0, n);
+                total += n;
+            }
+        }
+        return new long[] { crc.getValue(), total };
+    }
+
+    /** Deflates src into dst in 64 KiB chunks and returns {crc32, rawLength, deflatedLength}. */
+    private static long[] deflateFileTo(File src, File dst) throws IOException {
+        CRC32 crc = new CRC32();
+        Deflater deflater = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
+        byte[] inBuf = new byte[COPY_CHUNK];
+        byte[] outBuf = new byte[COPY_CHUNK];
+        long raw = 0L;
+        long packed = 0L;
+        try (InputStream in = new FileInputStream(src);
+             OutputStream out = new FileOutputStream(dst)) {
+            int n;
+            while ((n = in.read(inBuf)) >= 0) {
+                if (n == 0) {
+                    continue;
+                }
+                crc.update(inBuf, 0, n);
+                raw += n;
+                deflater.setInput(inBuf, 0, n);
+                while (!deflater.needsInput()) {
+                    int d = deflater.deflate(outBuf);
+                    if (d > 0) {
+                        out.write(outBuf, 0, d);
+                        packed += d;
+                    }
+                }
+            }
+            deflater.finish();
+            while (!deflater.finished()) {
+                int d = deflater.deflate(outBuf);
+                if (d > 0) {
+                    out.write(outBuf, 0, d);
+                    packed += d;
+                }
+            }
+        } finally {
+            deflater.end();
+        }
+        return new long[] { crc.getValue(), raw, packed };
+    }
+
+    private static long writeEntry(OutputStream out, EntrySpec spec, byte[] nameBytes, int method, int align,
+                                   long crcVal, long rawLen, long payloadLen, byte[] payload,
+                                   File payloadFile, long offset, List<WrittenEntry> written)
+        throws IOException {
+        int padLen = 0;
+        if (method == METHOD_STORED && align > 1) {
+            long unalignedDataOffset = offset + 30L + nameBytes.length;
+            padLen = (int) ((align - (unalignedDataOffset % align)) % align);
+        }
+        requireZip32(spec.name, offset);
+
+        ByteArrayOutputStream lfh = new ByteArrayOutputStream(30 + nameBytes.length + padLen);
+        writeLe32(lfh, 0x04034B50);
+        writeLe16(lfh, 20);
+        writeLe16(lfh, 0);
+        writeLe16(lfh, method);
+        writeLe16(lfh, 0);
+        writeLe16(lfh, 0);
+        writeLe32(lfh, (int) crcVal);
+        writeLe32(lfh, (int) payloadLen);
+        writeLe32(lfh, (int) rawLen);
+        writeLe16(lfh, nameBytes.length);
+        writeLe16(lfh, padLen);
+        lfh.write(nameBytes);
+        if (padLen > 0) {
+            lfh.write(new byte[padLen]);
+        }
+        byte[] lfhBytes = lfh.toByteArray();
+        out.write(lfhBytes);
+
+        if (payload != null) {
+            out.write(payload);
+        } else {
+            long copied = 0L;
+            byte[] buf = new byte[COPY_CHUNK];
+            try (InputStream in = new FileInputStream(payloadFile)) {
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    out.write(buf, 0, n);
+                    copied += n;
+                }
+            }
+            if (copied != payloadLen) {
+                throw new IOException("Entry changed while writing: " + spec.name);
+            }
+        }
+
+        written.add(new WrittenEntry(spec.name, nameBytes, method, crcVal, payloadLen, rawLen, offset));
+        return offset + lfhBytes.length + payloadLen;
     }
 
     /**
@@ -337,12 +475,6 @@ public final class ShimmyApkZipBuilder {
         }
         deflater.end();
         return out.toByteArray();
-    }
-
-    private static byte[] readAllBytes(File f) throws IOException {
-        try (InputStream in = new FileInputStream(f)) {
-            return readStream(in);
-        }
     }
 
     private static byte[] readStream(InputStream in) throws IOException {
