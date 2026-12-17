@@ -29,7 +29,6 @@ if(SHIMMY_BUILD_RUNTIME)
 endif()
 
 option(SHIMMY_BUILD_GUI "Build the native desktop GUI (Wayland first on Linux, Win32 on Windows)" ON)
-option(SHIMMY_BUILD_EXAMPLES "Build minimal example consumer targets" ON)
 option(SHIMMY_BUILD_ANDROID_TESTS "Build and run pure-JVM Android helper unit tests when javac/java are found" ON)
 
 set(SHIMMY_SOURCES
@@ -191,34 +190,6 @@ if(UNIX AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
     include(cmake/ShimmyRunBundle.cmake)
 endif()
 
-if(SHIMMY_BUILD_EXAMPLES)
-    add_executable(minimal_game examples/minimal_game/minimal_game.c)
-    target_link_libraries(minimal_game PRIVATE shimmy)
-    if(NOT MSVC)
-        target_compile_options(minimal_game PRIVATE -Wall -Wextra -Werror)
-    endif()
-
-    if(SHIMMY_WIN32_GUI OR SHIMMY_LINUX_GUI)
-        add_executable(minimal_installer examples/minimal_game/minimal_installer.c)
-        target_link_libraries(minimal_installer PRIVATE shimmy)
-        if(NOT MSVC)
-            target_compile_options(minimal_installer PRIVATE -Wall -Wextra -Werror)
-        endif()
-        shimmy_add_win32_manifest_and_icon(TARGET minimal_installer TITLE "Minimal Game Setup" VERSION "1.0.0")
-
-        if(TARGET shimmy_pack_run)
-            shimmy_add_run_bundle(
-                TARGET minimal_game_run_bundle
-                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/minimal-game-1.0.0.run"
-                INSTALLER minimal_installer
-                GAME_BINARY minimal_game
-                GAME_ID "minimal-game"
-                VERSION "1.0.0"
-            )
-        endif()
-    endif()
-endif()
-
 include(CTest)
 if(BUILD_TESTING)
     function(shimmy_add_c_test test_name source_file)
@@ -292,9 +263,6 @@ if(BUILD_TESTING)
 
         # The core binaries must run on a system with zero X11 libraries installed.
         set(SHIMMY_NO_X11_BINARIES $<TARGET_FILE:test_shimmy_linux_backend>)
-        if(TARGET minimal_installer)
-            list(APPEND SHIMMY_NO_X11_BINARIES $<TARGET_FILE:minimal_installer>)
-        endif()
         add_test(NAME test_shimmy_core_links_no_x11
             COMMAND ${CMAKE_COMMAND}
                 "-DBINARIES=${SHIMMY_NO_X11_BINARIES}"

@@ -38,6 +38,4 @@ size_t shimmy_crash_build_header(const ShimmyGameDescriptor *desc,
  * or 0 when buf is too small. */
 size_t shimmy_crash_compose_record(char *buf, size_t cap, const char *header, size_t header_len, const ShimmyCrashCapture *c);
 
-const char *shimmy_crash_library_version(void);
-
 #endif

@@ -3,29 +3,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Shimmy
 
-Native installer, uninstaller, and crash reporter library for game ports on Windows, Linux, and Android.
-
-![Installer, uninstaller, and crash report across Windows, Linux, and Android](assets/shimmy-matrix.png)
-
-- **Install modes**: Standard (guided wizard, `version.txt`, per-user data, shortcuts) and Portable (select **Install portable mode** in Step 2, `portable.txt` beside binary, `user/` data, no shortcuts). Never elevates.
-- **Uninstaller**: `game --uninstall` GUI or `--silent` (`--keep-user-data` / `--remove-everything`).
-- **Crash reporter**: async-signal-safe capture, shown on next start or via pre-spawned helper.
-- **Multi-media**: set `multi_media` and Select Media keeps a list of up to 16 validated discs or ROMs with Add and Clear. `extract_media_set` extracts them in one call.
-- **Android**: a port ships no Java. It writes plain C extractor callbacks with [`shimmy/android_jni.h`](include/shimmy/android_jni.h) and packages with [`cmake/ShimmyAndroidApk.cmake`](cmake/ShimmyAndroidApk.cmake), which writes `shimmy-installer.properties` and `shimmy-game.properties` for the stock installer, uninstaller, launcher, NativeActivity and SDL3 Activities.
-
-## Port installer
-
-A port supplies only its descriptor (media validation, extraction, brand assets). Its installer `main()` is one call:
-
-```c
-int main(int argc, char **argv) { return shimmy_installer_main(&game, argc, argv); }
-```
-
-Packaging needs no `.rc` or `.manifest` file in the port:
-
-```cmake
-shimmy_add_win32_manifest_and_icon(TARGET game_installer TITLE "Game Setup" VERSION 1.0.0 ICON_ICO game.ico)
-```
+Native installer, uninstaller, and crash reporter library for Windows, Linux, and Android game ports.
 
 ## Build
 
@@ -35,4 +13,6 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-API headers live in [`include/shimmy`](include/shimmy). Full example in [`examples/minimal_game`](examples/minimal_game). Licensed under [MIT](LICENSE).
+## License
+
+[MIT](LICENSE)

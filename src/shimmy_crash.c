@@ -28,11 +28,6 @@ static void set_err(char *err, size_t cap, const char *msg)
         snprintf(err, cap, "%s", msg);
 }
 
-const char *shimmy_crash_library_version(void)
-{
-    return SHIMMY_LIBRARY_VERSION;
-}
-
 /* ---- names ---- */
 
 const char *shimmy_crash_signal_name(int sig)
