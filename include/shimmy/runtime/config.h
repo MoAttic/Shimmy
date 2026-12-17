@@ -27,6 +27,12 @@ typedef struct {
  * Streams use key=value lines and the current numeric locale. */
 bool shimmy_config_load(FILE *file, ShimmySetting *settings, size_t count);
 bool shimmy_config_save(FILE *file, const ShimmySetting *settings, size_t count);
+
+/* Path forms of load and save. Save writes path.tmp, flushes, then renames over path, so a
+ * reload of the page (WASMFS OPFS under shimmy_files_persist_mount) never sees a torn file.
+ * Load of a missing file returns false and leaves the settings alone. */
+bool shimmy_config_load_path(const char *path, ShimmySetting *settings, size_t count);
+bool shimmy_config_save_path(const char *path, const ShimmySetting *settings, size_t count);
 #ifdef __cplusplus
 }
 #endif

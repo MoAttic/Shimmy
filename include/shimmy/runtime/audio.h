@@ -13,6 +13,9 @@ typedef struct {
     SDL_AudioStream *stream;
     SDL_AudioDeviceID device;
     float gain;
+    /* Browsers keep audio suspended until a user gesture. False until one arrives (always true
+     * outside a browser). shimmy_audio_write still queues samples while locked. */
+    bool unlocked;
 } ShimmyAudio;
 
 /* Open once, then forward device events even if the initial open failed. */

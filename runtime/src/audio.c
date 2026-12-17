@@ -23,9 +23,76 @@ static bool connect_output(ShimmyAudio *audio) {
     return false;
 }
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <emscripten/html5.h>
+
+/* The shell page records every AudioContext the page makes in Module.shimmyAudioContexts. */
+EM_JS(int, shimmy_js_resume_audio, (void), {
+    var list = (typeof Module !== "undefined" && Module.shimmyAudioContexts) || [];
+    var running = list.length > 0;
+    for (var i = 0; i < list.length; i++) {
+        if (list[i].state !== "running") {
+            list[i].resume();
+            running = running && list[i].state === "running";
+        }
+    }
+    return running ? 1 : 0;
+});
+
+static ShimmyAudio *gesture_target;
+
+static bool on_gesture(void *user) {
+    ShimmyAudio *audio = user;
+    if (audio != gesture_target)
+        return false;
+    shimmy_js_resume_audio();
+    if (audio->stream)
+        SDL_ResumeAudioStreamDevice(audio->stream);
+    audio->unlocked = true;
+    /* Returning false lets the page see the gesture too. The listeners stay until the unlock. */
+    emscripten_set_click_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, NULL, false, NULL);
+    emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, NULL, false, NULL);
+    emscripten_set_touchend_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, NULL, false, NULL);
+    gesture_target = NULL;
+    return false;
+}
+
+static bool on_click(int type, const EmscriptenMouseEvent *event, void *user) {
+    (void)type;
+    (void)event;
+    return on_gesture(user);
+}
+
+static bool on_key(int type, const EmscriptenKeyboardEvent *event, void *user) {
+    (void)type;
+    (void)event;
+    return on_gesture(user);
+}
+
+static bool on_touch(int type, const EmscriptenTouchEvent *event, void *user) {
+    (void)type;
+    (void)event;
+    return on_gesture(user);
+}
+
+static void arm_gesture(ShimmyAudio *audio) {
+    audio->unlocked = false;
+    gesture_target = audio;
+    emscripten_set_click_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, audio, false, on_click);
+    emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, audio, false, on_key);
+    emscripten_set_touchend_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, audio, false, on_touch);
+}
+#endif
+
 bool shimmy_audio_open(ShimmyAudio *audio, SDL_AudioSpec spec) {
-    *audio = (ShimmyAudio){.spec = spec, .gain = 1};
-    return connect_output(audio);
+    *audio = (ShimmyAudio){.spec = spec, .gain = 1, .unlocked = true};
+    bool ok = connect_output(audio);
+#ifdef __EMSCRIPTEN__
+    if (ok && !shimmy_js_resume_audio())
+        arm_gesture(audio);
+#endif
+    return ok;
 }
 
 bool shimmy_audio_write(ShimmyAudio *audio, const void *samples, int bytes) {

@@ -2,8 +2,45 @@
 
 #include "shimmy/runtime/video.h"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+
+EM_JS(int, shimmy_js_has_webgpu, (void), { return typeof navigator !== "undefined" && !!navigator.gpu ? 1 : 0; });
+
+bool shimmy_video_webgpu_available(void) { return shimmy_js_has_webgpu() != 0; }
+#else
+bool shimmy_video_webgpu_available(void) { return false; }
+#endif
+
+SDL_Window *shimmy_video_open_api(const char *title, int w, int h, ShimmyVideoApi api) {
+    if (api == SHIMMY_VIDEO_WEBGPU && !shimmy_video_webgpu_available()) {
+        SDL_SetError("WebGPU is not available in this environment");
+        return NULL;
+    }
+    SDL_PropertiesID props = SDL_CreateProperties();
+    if (!props)
+        return NULL;
+    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, h);
+    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+    if (api == SHIMMY_VIDEO_WEBGL2) {
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true);
+    }
+#ifdef SDL_PROP_WINDOW_CREATE_EMSCRIPTEN_FILL_DOCUMENT_BOOLEAN
+    /* The shell page gives the canvas the whole viewport. */
+    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_EMSCRIPTEN_FILL_DOCUMENT_BOOLEAN, true);
+#endif
+    SDL_Window *window = SDL_CreateWindowWithProperties(props);
+    SDL_DestroyProperties(props);
+    return window;
+}
+
 SDL_Window *shimmy_video_open(const char *title, int w, int h) {
-    return SDL_CreateWindow(title, w, h, SDL_WINDOW_RESIZABLE);
+    return shimmy_video_open_api(title, w, h, SHIMMY_VIDEO_SOFTWARE);
 }
 
 SDL_DisplayMode **shimmy_video_modes(SDL_Window *window, int *count) {
@@ -17,6 +54,24 @@ bool shimmy_video_fullscreen(SDL_Window *window, bool enable, const SDL_DisplayM
 
 bool shimmy_video_resize(SDL_Window *window, int w, int h) {
     return w > 0 && h > 0 && SDL_SetWindowSize(window, w, h);
+}
+
+bool shimmy_video_viewport(SDL_Window *window, int logical_w, int logical_h, ShimmyViewport *out) {
+    int pw = 0, ph = 0;
+    if (!out || logical_w <= 0 || logical_h <= 0 || !SDL_GetWindowSizeInPixels(window, &pw, &ph) ||
+        pw <= 0 || ph <= 0)
+        return false;
+    /* Compare pw/ph with logical_w/logical_h by cross multiplication in 64 bits. */
+    if ((int64_t)pw * logical_h >= (int64_t)ph * logical_w) {
+        out->h = ph;
+        out->w = (int)((int64_t)ph * logical_w / logical_h);
+    } else {
+        out->w = pw;
+        out->h = (int)((int64_t)pw * logical_h / logical_w);
+    }
+    out->x = (pw - out->w) / 2;
+    out->y = (ph - out->h) / 2;
+    return true;
 }
 
 bool shimmy_video_present(SDL_Window *window, SDL_Surface *frame) {

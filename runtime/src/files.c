@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "shimmy/runtime/files.h"
 
+#include <errno.h>
 #include <string.h>
 #include <stdlib.h>
 #ifdef _WIN32
@@ -95,6 +96,68 @@ static FILE *read_layer(const char *root, const char *name) {
     return file;
 }
 #endif
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <emscripten/wasmfs.h>
+
+/* The OPFS backend blocks on a worker that only a page with OPFS and cross-origin isolation has. */
+EM_JS(int, shimmy_js_opfs_ready, (void), {
+    return typeof navigator !== "undefined" && navigator.storage && navigator.storage.getDirectory &&
+                   typeof SharedArrayBuffer !== "undefined" && (typeof crossOriginIsolated === "undefined" || crossOriginIsolated)
+               ? 1
+               : 0;
+});
+
+bool shimmy_files_persist_mount(const char *mount_path) {
+    if (!mount_path || !*mount_path || !shimmy_js_opfs_ready())
+        return false;
+    backend_t opfs = wasmfs_create_opfs_backend();
+    if (!opfs)
+        return false;
+    if (wasmfs_create_directory(mount_path, 0777, opfs) != 0)
+        return false;
+    char inbox[512];
+    int n = snprintf(inbox, sizeof inbox, "%s/inbox", mount_path);
+    if (n < 0 || (size_t)n >= sizeof inbox)
+        return false;
+    return mkdir(inbox, 0777) == 0 || errno == EEXIST;
+}
+#else
+bool shimmy_files_persist_mount(const char *mount_path) {
+    if (!mount_path || !*mount_path)
+        return false;
+    char inbox[512];
+    int n = snprintf(inbox, sizeof inbox, "%s/inbox", mount_path);
+    if (n < 0 || (size_t)n >= sizeof inbox)
+        return false;
+#ifdef _WIN32
+    CreateDirectoryA(mount_path, NULL);
+    CreateDirectoryA(inbox, NULL);
+    return GetFileAttributesA(inbox) != INVALID_FILE_ATTRIBUTES;
+#else
+    if (mkdir(mount_path, 0777) != 0 && errno != EEXIST)
+        return false;
+    return mkdir(inbox, 0777) == 0 || errno == EEXIST;
+#endif
+}
+#endif
+
+static ShimmyFileReady upload_ready;
+static void *upload_arg;
+
+void shimmy_files_on_upload(ShimmyFileReady ready, void *arg) {
+    upload_ready = ready;
+    upload_arg = arg;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void shimmy_files_upload_done(const char *path, uint64_t size) {
+    if (upload_ready)
+        upload_ready(upload_arg, path, size);
+}
+
 FILE *shimmy_files_open(const ShimmyFiles *files, const char *name) {
     if (!files || (files->count && !files->mods) || !valid(name))
         return NULL;

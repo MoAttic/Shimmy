@@ -102,3 +102,33 @@ bool shimmy_config_save(FILE *file, const ShimmySetting *settings, size_t count)
     }
     return fflush(file) == 0;
 }
+
+bool shimmy_config_load_path(const char *path, ShimmySetting *settings, size_t count) {
+    FILE *file = path ? fopen(path, "rb") : NULL;
+    if (!file)
+        return false;
+    bool ok = shimmy_config_load(file, settings, count);
+    fclose(file);
+    return ok;
+}
+
+bool shimmy_config_save_path(const char *path, const ShimmySetting *settings, size_t count) {
+    if (!path || strlen(path) > 500)
+        return false;
+    char temp[512];
+    snprintf(temp, sizeof temp, "%s.tmp", path);
+    FILE *file = fopen(temp, "wb");
+    if (!file)
+        return false;
+    bool ok = shimmy_config_save(file, settings, count);
+    ok = fclose(file) == 0 && ok;
+    if (ok) {
+#ifdef _WIN32
+        remove(path);
+#endif
+        ok = rename(temp, path) == 0;
+    }
+    if (!ok)
+        remove(temp);
+    return ok;
+}

@@ -11,6 +11,20 @@ extern "C" {
 /* Destroy with SDL_DestroyWindow. Free the mode list with SDL_free.
  * A null fullscreen mode selects the desktop resolution. */
 SDL_Window *shimmy_video_open(const char *title, int w, int h);
+
+/* Which graphics API the window is created for. SOFTWARE keeps shimmy_video_present usable.
+ * WEBGL2 asks for an OpenGL ES 3.0 context (WebGL2 in a browser). WEBGPU creates a plain canvas
+ * for a WebGPU swap chain and needs shimmy_video_webgpu_available (browser builds only). */
+typedef enum { SHIMMY_VIDEO_SOFTWARE, SHIMMY_VIDEO_WEBGL2, SHIMMY_VIDEO_WEBGPU } ShimmyVideoApi;
+SDL_Window *shimmy_video_open_api(const char *title, int w, int h, ShimmyVideoApi api);
+bool shimmy_video_webgpu_available(void);
+
+/* The largest centered rectangle of the logical aspect ratio inside the window in pixels.
+ * Use it for glViewport or a WebGPU viewport after every resize. */
+typedef struct {
+    int x, y, w, h;
+} ShimmyViewport;
+bool shimmy_video_viewport(SDL_Window *window, int logical_w, int logical_h, ShimmyViewport *out);
 SDL_DisplayMode **shimmy_video_modes(SDL_Window *window, int *count);
 bool shimmy_video_fullscreen(SDL_Window *window, bool enable, const SDL_DisplayMode *mode);
 bool shimmy_video_resize(SDL_Window *window, int w, int h);
