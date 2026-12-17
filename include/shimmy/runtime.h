@@ -9,4 +9,5 @@
 #include "runtime/clock.h"
 #include "runtime/files.h"
 #include "runtime/config.h"
+#include "runtime/cpu_budget.h"
 #endif

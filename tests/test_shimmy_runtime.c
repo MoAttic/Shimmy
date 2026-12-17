@@ -162,6 +162,14 @@ static void config(void) {
     fclose(f);
 }
 
+static void cpu_budget(void) {
+    ShimmyCpuBudget b;
+    shimmy_runtime_probe_cpu_budget(&b);
+    CHECK(b.online_cpus >= 1.0 && b.effective_cpus > 0.0 && b.recommended_workers >= 1);
+    CHECK(shimmy_runtime_effective_cpu_count() > 0.0);
+    CHECK(shimmy_runtime_recommended_worker_threads(4) >= 1);
+}
+
 int main(void) {
     CHECK(SDL_Init(SDL_INIT_AUDIO | SDL_INIT_VIDEO | SDL_INIT_GAMEPAD));
     CHECK(!strcmp(SDL_GetCurrentVideoDriver(), "dummy"));
@@ -172,6 +180,7 @@ int main(void) {
     timing();
     files();
     config();
+    cpu_budget();
     SDL_Quit();
     return 0;
 }
