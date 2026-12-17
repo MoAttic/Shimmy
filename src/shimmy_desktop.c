@@ -1199,8 +1199,13 @@ bool shimmy_desktop_write_windows_lnk(const char *lnk_path,
     w_desc[0] = L'\0';
     if (working_dir && working_dir[0])
         utf8_to_wide(working_dir, w_dir, MAX_PATH);
-    if (icon_path && icon_path[0])
-        utf8_to_wide(icon_path, w_ico, MAX_PATH);
+    /* Explorer draws a blank page for a PNG IconLocation or a forward slash path, so a .png
+     * falls back to the binary's resource 0 and the chosen path gets backslashes. */
+    int icon_index = 0;
+    const char *icon_location = shimmy_desktop_windows_icon_location(icon_path, binary_path, &icon_index);
+    char icon_backslashed[SHIMMY_EXEC_TEXT_MAX];
+    if (shimmy_desktop_windows_backslashes(icon_location, icon_backslashed, sizeof icon_backslashed))
+        utf8_to_wide(icon_backslashed, w_ico, MAX_PATH);
     if (description && description[0])
         utf8_to_wide(description, w_desc, 256);
 
@@ -1222,7 +1227,7 @@ bool shimmy_desktop_write_windows_lnk(const char *lnk_path,
     if (w_dir[0])
         IShellLinkW_SetWorkingDirectory(link, w_dir);
     if (w_ico[0])
-        IShellLinkW_SetIconLocation(link, w_ico, 0);
+        IShellLinkW_SetIconLocation(link, w_ico, icon_index);
     if (w_desc[0])
         IShellLinkW_SetDescription(link, w_desc);
 
@@ -1415,51 +1420,54 @@ static void put_be32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)(v & 0xFFu);
 }
 
-static bool write_png_chunk(FILE *f, const char type[4], const uint8_t *data, size_t len)
+/* Appends one PNG chunk (length, type, data, CRC) at dst and answers the bytes written. */
+static size_t put_png_chunk(uint8_t *dst, const char type[4], const uint8_t *data, size_t len)
 {
-    uint8_t hdr[8];
-    put_be32(hdr, (uint32_t)len);
-    memcpy(hdr + 4, type, 4);
-    if (fwrite(hdr, 1, 8, f) != 8)
-        return false;
-    if (len > 0 && fwrite(data, 1, len, f) != len)
-        return false;
+    put_be32(dst, (uint32_t)len);
+    memcpy(dst + 4, type, 4);
+    if (len > 0)
+        memcpy(dst + 8, data, len);
 
     uint32_t crc = 0xFFFFFFFFu;
-    for (int i = 0; i < 4; ++i) {
-        crc ^= (uint8_t)type[i];
+    for (size_t i = 0; i < 4 + len; ++i) {
+        crc ^= dst[4 + i];
         for (int b = 0; b < 8; ++b)
             crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
     }
-    for (size_t i = 0; i < len; ++i) {
-        crc ^= data[i];
-        for (int b = 0; b < 8; ++b)
-            crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
-    }
-    crc ^= 0xFFFFFFFFu;
-
-    uint8_t crc_buf[4];
-    put_be32(crc_buf, crc);
-    return fwrite(crc_buf, 1, 4, f) == 4;
+    put_be32(dst + 8 + len, crc ^ 0xFFFFFFFFu);
+    return 12 + len;
 }
 
-bool shimmy_write_rgba_png(const char *path,
-                           const uint8_t *rgba,
-                           int width,
-                           int height,
-                           char *err,
-                           size_t err_cap)
+static bool write_whole_file(const char *path, const uint8_t *data, size_t size)
 {
-    if (!path || !rgba || width <= 0 || height <= 0) {
-        set_err(err, err_cap, "invalid PNG image parameters");
+    FILE *f = fopen(path, "wb");
+    if (!f)
         return false;
+    bool ok = fwrite(data, 1, size, f) == size;
+    if (fclose(f) != 0)
+        ok = false;
+    return ok;
+}
+
+/* Encodes RGBA8888 pixels into a malloc'd PNG the caller frees. */
+static uint8_t *encode_rgba_png(const uint8_t *rgba,
+                                int width,
+                                int height,
+                                size_t *out_size,
+                                char *err,
+                                size_t err_cap)
+{
+    *out_size = 0;
+    if (!rgba || width <= 0 || height <= 0) {
+        set_err(err, err_cap, "invalid PNG image parameters");
+        return NULL;
     }
     size_t row_bytes = (size_t)width * 4u + 1u;
     size_t raw_size = row_bytes * (size_t)height;
     uint8_t *raw = (uint8_t *)malloc(raw_size);
     if (!raw) {
         set_err(err, err_cap, "out of memory encoding PNG");
-        return false;
+        return NULL;
     }
     for (int y = 0; y < height; ++y) {
         uint8_t *dst = raw + (size_t)y * row_bytes;
@@ -1475,7 +1483,7 @@ bool shimmy_write_rgba_png(const char *path,
     if (!zbuf) {
         free(raw);
         set_err(err, err_cap, "out of memory encoding PNG zlib stream");
-        return false;
+        return NULL;
     }
 
     size_t pos = 0;
@@ -1503,12 +1511,6 @@ bool shimmy_write_rgba_png(const char *path,
     pos += 4;
     free(raw);
 
-    FILE *f = fopen(path, "wb");
-    if (!f) {
-        free(zbuf);
-        set_err(err, err_cap, "failed to open PNG output file");
-        return false;
-    }
     static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
     uint8_t ihdr[13];
     put_be32(ihdr, (uint32_t)width);
@@ -1519,17 +1521,209 @@ bool shimmy_write_rgba_png(const char *path,
     ihdr[11] = 0; /* filter */
     ihdr[12] = 0; /* interlace */
 
-    bool ok = fwrite(sig, 1, 8, f) == 8 &&
-              write_png_chunk(f, "IHDR", ihdr, sizeof ihdr) &&
-              write_png_chunk(f, "IDAT", zbuf, pos) &&
-              write_png_chunk(f, "IEND", NULL, 0);
-    if (fclose(f) != 0)
-        ok = false;
+    size_t png_cap = sizeof sig + (12 + sizeof ihdr) + (12 + pos) + 12;
+    uint8_t *png = (uint8_t *)malloc(png_cap);
+    if (!png) {
+        free(zbuf);
+        set_err(err, err_cap, "out of memory encoding PNG");
+        return NULL;
+    }
+    size_t n = 0;
+    memcpy(png, sig, sizeof sig);
+    n += sizeof sig;
+    n += put_png_chunk(png + n, "IHDR", ihdr, sizeof ihdr);
+    n += put_png_chunk(png + n, "IDAT", zbuf, pos);
+    n += put_png_chunk(png + n, "IEND", NULL, 0);
     free(zbuf);
+    *out_size = n;
+    return png;
+}
+
+bool shimmy_write_rgba_png(const char *path,
+                           const uint8_t *rgba,
+                           int width,
+                           int height,
+                           char *err,
+                           size_t err_cap)
+{
+    if (!path) {
+        set_err(err, err_cap, "invalid PNG image parameters");
+        return false;
+    }
+    size_t png_size = 0;
+    uint8_t *png = encode_rgba_png(rgba, width, height, &png_size, err, err_cap);
+    if (!png)
+        return false;
+    bool ok = write_whole_file(path, png, png_size);
+    free(png);
     if (!ok) {
         set_err(err, err_cap, "failed writing PNG file");
         return false;
     }
+    return true;
+}
+
+/* --- Windows .ico holding one PNG image, and the shortcut icon choice --- */
+
+static void put_le16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+}
+
+static void put_le32(uint8_t *p, uint32_t v)
+{
+    put_le16(p, (uint16_t)(v & 0xFFFFu));
+    put_le16(p + 2, (uint16_t)((v >> 16) & 0xFFFFu));
+}
+
+static uint32_t get_be32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+bool shimmy_desktop_path_is_png(const char *path)
+{
+    if (!path)
+        return false;
+    size_t len = strlen(path);
+    if (len < 5)
+        return false;
+    const char *ext = path + len - 4;
+    return ext[0] == '.' && tolower((unsigned char)ext[1]) == 'p' &&
+           tolower((unsigned char)ext[2]) == 'n' && tolower((unsigned char)ext[3]) == 'g';
+}
+
+const char *shimmy_desktop_windows_icon_location(const char *icon_path,
+                                                 const char *binary_path,
+                                                 int *out_index)
+{
+    if (out_index)
+        *out_index = 0;
+    if (!icon_path || !icon_path[0] || shimmy_desktop_path_is_png(icon_path))
+        return binary_path;
+    return icon_path;
+}
+
+bool shimmy_desktop_windows_backslashes(const char *path, char *out, size_t out_cap)
+{
+    if (!out || out_cap == 0)
+        return false;
+    out[0] = '\0';
+    if (!path)
+        return false;
+    size_t len = strlen(path);
+    if (len >= out_cap)
+        return false;
+    for (size_t i = 0; i <= len; ++i)
+        out[i] = path[i] == '/' ? '\\' : path[i];
+    return true;
+}
+
+bool shimmy_write_png_ico(const char *path,
+                          const uint8_t *png_bytes,
+                          size_t png_size,
+                          char *err,
+                          size_t err_cap)
+{
+    static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    if (!path || !path[0] || !png_bytes || png_size < 24 || png_size > 0xFFFFFFFFu - 22u ||
+        memcmp(png_bytes, sig, sizeof sig) != 0 || memcmp(png_bytes + 12, "IHDR", 4) != 0) {
+        set_err(err, err_cap, "icon image is not a PNG");
+        return false;
+    }
+    uint32_t w = get_be32(png_bytes + 16);
+    uint32_t h = get_be32(png_bytes + 20);
+    if (w == 0 || h == 0) {
+        set_err(err, err_cap, "icon PNG has no pixels");
+        return false;
+    }
+
+    /* ICONDIR then one ICONDIRENTRY. A side of 256 or more is stored as 0. */
+    uint8_t head[22];
+    put_le16(head, 0);
+    put_le16(head + 2, 1);
+    put_le16(head + 4, 1);
+    head[6] = (uint8_t)(w >= 256 ? 0 : w);
+    head[7] = (uint8_t)(h >= 256 ? 0 : h);
+    head[8] = 0;
+    head[9] = 0;
+    put_le16(head + 10, 1);
+    put_le16(head + 12, 32);
+    put_le32(head + 14, (uint32_t)png_size);
+    put_le32(head + 18, (uint32_t)sizeof head);
+
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        set_err(err, err_cap, "failed to open icon output file");
+        return false;
+    }
+    bool ok = fwrite(head, 1, sizeof head, f) == sizeof head &&
+              fwrite(png_bytes, 1, png_size, f) == png_size;
+    if (fclose(f) != 0)
+        ok = false;
+    if (!ok) {
+        set_err(err, err_cap, "failed writing icon file");
+        return false;
+    }
+    return true;
+}
+
+bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
+                                       const char *id,
+                                       const uint8_t *rgba,
+                                       int width,
+                                       int height,
+                                       const uint8_t *png_bytes,
+                                       size_t png_size,
+                                       bool windows_ico,
+                                       char *out_path,
+                                       size_t out_cap,
+                                       char *err,
+                                       size_t err_cap)
+{
+    if (out_path && out_cap > 0)
+        out_path[0] = '\0';
+    if (!install_dir || !install_dir[0] || !out_path || out_cap == 0) {
+        set_err(err, err_cap, "invalid shortcut icon parameters");
+        return false;
+    }
+    bool from_rgba = rgba && width > 0 && height > 0;
+    if (!from_rgba && (!png_bytes || png_size < 8)) {
+        set_err(err, err_cap, "no shortcut icon image");
+        return false;
+    }
+
+    char path[SHIMMY_EXEC_TEXT_MAX];
+    int pn = snprintf(path, sizeof path, "%s/%s.%s", install_dir, (id && id[0]) ? id : "icon",
+                      windows_ico ? "ico" : "png");
+    if (pn < 0 || (size_t)pn >= sizeof path || (size_t)pn >= out_cap) {
+        set_err(err, err_cap, "shortcut icon path too long");
+        return false;
+    }
+
+    uint8_t *encoded = NULL;
+    const uint8_t *png = png_bytes;
+    size_t size = png_size;
+    if (from_rgba) {
+        encoded = encode_rgba_png(rgba, width, height, &size, err, err_cap);
+        if (!encoded)
+            return false;
+        png = encoded;
+    }
+
+    bool ok;
+    if (windows_ico) {
+        ok = shimmy_write_png_ico(path, png, size, err, err_cap);
+    } else {
+        ok = write_whole_file(path, png, size);
+        if (!ok)
+            set_err(err, err_cap, "failed writing shortcut icon file");
+    }
+    free(encoded);
+    if (!ok)
+        return false;
+    snprintf(out_path, out_cap, "%s", path);
     return true;
 }
 

@@ -113,8 +113,45 @@ bool shimmy_desktop_write_hicolor_icon(const char *xdg_data_home,
                                        char *err,
                                        size_t err_cap);
 
+/* Answers whether path names a .png file, in any letter case. */
+bool shimmy_desktop_path_is_png(const char *path);
+
+/* Picks the IconLocation of a Windows .lnk. Explorer draws a blank page for a PNG path, so an
+ * empty or .png icon_path answers binary_path with resource index 0. Any other icon_path is kept. */
+const char *shimmy_desktop_windows_icon_location(const char *icon_path,
+                                                 const char *binary_path,
+                                                 int *out_index);
+
+/* Copies path into out with every forward slash turned into a backslash, the form a Windows
+ * .lnk IconLocation needs. Answers false when path is NULL or out is too small. */
+bool shimmy_desktop_windows_backslashes(const char *path, char *out, size_t out_cap);
+
+/* Writes a Windows .ico file holding one image that is the given PNG (Vista and later). */
+bool shimmy_write_png_ico(const char *path,
+                          const uint8_t *png_bytes,
+                          size_t png_size,
+                          char *err,
+                          size_t err_cap);
+
+/* Saves the shortcut icon of an install as <install_dir>/<id>.ico when windows_ico, else
+ * <install_dir>/<id>.png. The image comes from RGBA pixels when given, else from PNG bytes.
+ * Answers false with out_path empty when there is no image or the write fails. */
+bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
+                                       const char *id,
+                                       const uint8_t *rgba,
+                                       int width,
+                                       int height,
+                                       const uint8_t *png_bytes,
+                                       size_t png_size,
+                                       bool windows_ico,
+                                       char *out_path,
+                                       size_t out_cap,
+                                       char *err,
+                                       size_t err_cap);
+
 #if defined(_WIN32)
-/* Creates a Windows .lnk shortcut pointing to binary_path with empty Arguments. */
+/* Creates a Windows .lnk shortcut pointing to binary_path with empty Arguments. The icon is
+ * icon_path, or binary_path resource 0 when icon_path is empty or a .png. */
 bool shimmy_desktop_write_windows_lnk(const char *lnk_path,
                                       const char *binary_path,
                                       const char *working_dir,

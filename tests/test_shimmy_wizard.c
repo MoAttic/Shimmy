@@ -34,6 +34,7 @@ typedef struct {
     int launch_calls;
     int last_progress;
     char shortcut_binary[512];
+    char shortcut_icon[512];
 } MockCtx;
 
 static bool mock_validate(const char *path,
@@ -118,6 +119,29 @@ static bool mock_extract_icon(const char *source_path,
     return true;
 }
 
+/* The shortcut icon is <id>.ico holding a PNG on Windows and <id>.png on Linux. */
+static void check_shortcut_icon(const char *icon_path)
+{
+    size_t len = strlen(icon_path);
+    uint8_t head[30] = {0};
+    FILE *f = fopen(icon_path, "rb");
+    check(f != NULL, "shortcut icon file exists");
+    size_t n = fread(head, 1, sizeof head, f);
+    fclose(f);
+#if defined(_WIN32)
+    check(len > 4 && strcmp(icon_path + len - 4, ".ico") == 0, "Windows shortcut icon is an .ico");
+    check(n == sizeof head && head[0] == 0 && head[1] == 0 && head[2] == 1 && head[3] == 0 &&
+              head[4] == 1 && head[5] == 0,
+          "Windows shortcut icon has an ICONDIR with one image");
+    check(head[22] == 137 && head[23] == 'P' && head[24] == 'N' && head[25] == 'G',
+          "Windows shortcut icon image is a PNG");
+#else
+    check(len > 4 && strcmp(icon_path + len - 4, ".png") == 0, "Linux shortcut icon is a .png");
+    check(n >= 4 && head[0] == 137 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G',
+          "Linux shortcut icon is PNG bytes");
+#endif
+}
+
 static bool mock_install_bin(const ShimmyGameDescriptor *desc,
                              const char *install_dir,
                              const char *edition_key,
@@ -155,12 +179,12 @@ static bool mock_register_shortcuts(const ShimmyGameDescriptor *desc,
 {
     (void)desc;
     (void)install_dir;
-    (void)icon_path;
     (void)create_desktop_shortcut;
     (void)create_menu_shortcut;
     MockCtx *ctx = (MockCtx *)userdata;
     ctx->shortcut_calls++;
     snprintf(ctx->shortcut_binary, sizeof ctx->shortcut_binary, "%s", binary_path);
+    snprintf(ctx->shortcut_icon, sizeof ctx->shortcut_icon, "%s", icon_path ? icon_path : "");
     return shimmy_desktop_validate_clean_exec(binary_path, err, err_cap);
 }
 
@@ -686,6 +710,7 @@ int main(void)
           "all install callbacks invoked");
     check(mctx.last_progress == 100, "progress reached 100%");
     check(strstr(mctx.shortcut_binary, "wizgame") != NULL, "shortcut points to clean game binary");
+    check_shortcut_icon(mctx.shortcut_icon);
 
     /* Verify version.txt updated and save file preserved */
     char updated_ver[64];

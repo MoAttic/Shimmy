@@ -643,26 +643,20 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
                                      state->installed_binary_path,
                                      sizeof state->installed_binary_path);
 
-    /* Save extracted game icon (or embedded game_icon_png) for shortcuts. */
-    state->installed_icon_path[0] = '\0';
-    if (state->extracted_icon_rgba && state->extracted_icon_w > 0 && state->extracted_icon_h > 0) {
-        char icon_out[SHIMMY_PATH_MAX];
-        int in = snprintf(icon_out, sizeof icon_out, "%s/%s.png", state->install_dir, desc->id ? desc->id : "icon");
-        if (in > 0 && (size_t)in < sizeof icon_out &&
-            shimmy_write_rgba_png(icon_out, state->extracted_icon_rgba,
-                                  state->extracted_icon_w, state->extracted_icon_h, NULL, 0)) {
-            snprintf(state->installed_icon_path, sizeof state->installed_icon_path, "%s", icon_out);
-        }
-    } else if (desc->game_icon_png && desc->game_icon_png_size >= 8) {
-        char icon_out[SHIMMY_PATH_MAX];
-        int in = snprintf(icon_out, sizeof icon_out, "%s/%s.png", state->install_dir, desc->id ? desc->id : "icon");
-        FILE *f = (in > 0 && (size_t)in < sizeof icon_out) ? fopen(icon_out, "wb") : NULL;
-        if (f) {
-            if (fwrite(desc->game_icon_png, 1, desc->game_icon_png_size, f) == desc->game_icon_png_size)
-                snprintf(state->installed_icon_path, sizeof state->installed_icon_path, "%s", icon_out);
-            fclose(f);
-        }
-    }
+    /* Save extracted game icon (or embedded game_icon_png) for shortcuts. A Windows .lnk needs
+     * an .ico (Explorer shows a blank page for a PNG). A Linux .desktop keeps the PNG. */
+#if defined(_WIN32)
+    const bool icon_as_ico = true;
+#else
+    const bool icon_as_ico = false;
+#endif
+    shimmy_desktop_save_shortcut_icon(state->install_dir, desc->id,
+                                      state->extracted_icon_rgba,
+                                      state->extracted_icon_w, state->extracted_icon_h,
+                                      desc->game_icon_png, desc->game_icon_png_size,
+                                      icon_as_ico,
+                                      state->installed_icon_path, sizeof state->installed_icon_path,
+                                      NULL, 0);
 
     report_progress(&bridge, 90, "Writing version marker...");
     if (desc->version && desc->version[0]) {

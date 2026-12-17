@@ -11,7 +11,10 @@
 #include <string.h>
 
 #if defined(_WIN32)
+#define COBJMACROS
 #include <windows.h>
+#include <objbase.h>
+#include <shobjidl.h>
 #else
 #include <sys/stat.h>
 #include <unistd.h>
@@ -42,6 +45,185 @@ static bool read_text_file(const char *path, char *out, size_t cap)
     fclose(f);
     out[n] = '\0';
     return true;
+}
+
+static size_t read_bin_file(const char *path, uint8_t *out, size_t cap)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    size_t n = fread(out, 1, cap, f);
+    fclose(f);
+    return n;
+}
+
+static bool ends_with(const char *s, const char *suffix)
+{
+    size_t a = strlen(s);
+    size_t b = strlen(suffix);
+    return a >= b && strcmp(s + a - b, suffix) == 0;
+}
+
+static unsigned le16(const uint8_t *p)
+{
+    return (unsigned)p[0] | ((unsigned)p[1] << 8);
+}
+
+static unsigned long le32(const uint8_t *p)
+{
+    return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
+           ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
+}
+
+#if defined(_WIN32)
+/* Loads a saved .lnk and answers its IconLocation path and index. */
+static bool read_lnk_icon(const char *lnk_path, char *out, size_t out_cap, int *out_index)
+{
+    wchar_t w_lnk[MAX_PATH];
+    wchar_t w_ico[MAX_PATH];
+    if (MultiByteToWideChar(CP_UTF8, 0, lnk_path, -1, w_lnk, MAX_PATH) <= 0)
+        return false;
+    HRESULT hr_init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    bool uninit = (hr_init == S_OK || hr_init == S_FALSE);
+    IShellLinkW *link = NULL;
+    IPersistFile *pf = NULL;
+    bool ok = false;
+    w_ico[0] = L'\0';
+    if (SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER,
+                                   &IID_IShellLinkW, (void **)&link)) && link) {
+        if (SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&pf)) && pf) {
+            if (SUCCEEDED(IPersistFile_Load(pf, w_lnk, STGM_READ)) &&
+                SUCCEEDED(IShellLinkW_GetIconLocation(link, w_ico, MAX_PATH, out_index)))
+                ok = WideCharToMultiByte(CP_UTF8, 0, w_ico, -1, out, (int)out_cap, NULL, NULL) > 0;
+            IPersistFile_Release(pf);
+        }
+        IShellLinkW_Release(link);
+    }
+    if (uninit)
+        CoUninitialize();
+    return ok;
+}
+#endif
+
+/* Checks an .ico file holds exactly one directory entry whose image is the given PNG. */
+static void check_png_ico(const char *ico_path, const uint8_t *png, size_t png_sz, unsigned side)
+{
+    uint8_t buf[4096];
+    size_t n = read_bin_file(ico_path, buf, sizeof buf);
+    check(n == 22 + png_sz, "ico size is header plus PNG");
+    check(le16(buf) == 0 && le16(buf + 2) == 1 && le16(buf + 4) == 1, "ICONDIR reserved 0, type 1, one image");
+    check(buf[6] == (side >= 256 ? 0 : side) && buf[7] == (side >= 256 ? 0 : side), "ICONDIRENTRY width and height");
+    check(le16(buf + 10) == 1 && le16(buf + 12) == 32, "ICONDIRENTRY planes 1 and 32 bpp");
+    check(le32(buf + 14) == png_sz && le32(buf + 18) == 22, "ICONDIRENTRY size and offset");
+    check(memcmp(buf + 22, png, png_sz) == 0, "ico image is the PNG bytes");
+}
+
+static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *rgba,
+                                       const uint8_t *png, size_t png_sz)
+{
+    char err[256] = {0};
+
+    check(shimmy_desktop_path_is_png("C:/Games/monkeywars/monkeywars.png"), ".png path is PNG");
+    check(shimmy_desktop_path_is_png("C:\\Games\\MW\\ICON.PNG"), ".PNG path is PNG in any case");
+    check(!shimmy_desktop_path_is_png("C:/Games/monkeywars/monkeywars.ico"), ".ico path is not PNG");
+    check(!shimmy_desktop_path_is_png("png"), "bare png word is not a PNG path");
+    check(!shimmy_desktop_path_is_png(NULL), "NULL is not a PNG path");
+
+    const char *bin = "C:/Games/monkeywars/monkeywars.exe";
+    int index = -1;
+    const char *loc = shimmy_desktop_windows_icon_location("C:/Games/monkeywars/monkeywars.png", bin, &index);
+    check(loc == bin && index == 0, "PNG icon falls back to binary resource 0");
+    index = -1;
+    loc = shimmy_desktop_windows_icon_location("", bin, &index);
+    check(loc == bin && index == 0, "empty icon falls back to binary resource 0");
+    index = -1;
+    loc = shimmy_desktop_windows_icon_location(NULL, bin, &index);
+    check(loc == bin && index == 0, "NULL icon falls back to binary resource 0");
+    index = -1;
+    const char *ico = "C:/Games/monkeywars/monkeywars.ico";
+    loc = shimmy_desktop_windows_icon_location(ico, bin, &index);
+    check(loc == ico && index == 0, ".ico icon is kept");
+
+    char slashed[64];
+    check(shimmy_desktop_windows_backslashes("C:/Games/monkeywars/monkeywars.ico", slashed, sizeof slashed) &&
+              strcmp(slashed, "C:\\Games\\monkeywars\\monkeywars.ico") == 0,
+          "forward slashes become backslashes");
+    check(shimmy_desktop_windows_backslashes("C:\\Games/mw\\mw.ico", slashed, sizeof slashed) &&
+              strcmp(slashed, "C:\\Games\\mw\\mw.ico") == 0,
+          "mixed separators become backslashes");
+    check(!shimmy_desktop_windows_backslashes("C:/a/b.ico", slashed, 4), "short buffer refuses");
+    check(!shimmy_desktop_windows_backslashes(NULL, slashed, sizeof slashed), "NULL path refuses");
+
+    char ico_path[640];
+    snprintf(ico_path, sizeof ico_path, "%s/direct.ico", tmp_root);
+    check(shimmy_write_png_ico(ico_path, png, png_sz, err, sizeof err), "write PNG ico");
+    check_png_ico(ico_path, png, png_sz, 4);
+    static const uint8_t not_png[16] = {'G', 'I', 'F', '8', '9', 'a'};
+    check(!shimmy_write_png_ico(ico_path, not_png, sizeof not_png, err, sizeof err), "ico refuses non-PNG bytes");
+
+    /* Windows install from RGBA pixels writes <id>.ico holding the encoded PNG. */
+    char out[640];
+    check(shimmy_desktop_save_shortcut_icon(tmp_root, "mw", rgba, 4, 4, NULL, 0, true,
+                                            out, sizeof out, err, sizeof err),
+          "save Windows shortcut icon from RGBA");
+    check(ends_with(out, "/mw.ico"), "Windows shortcut icon is <id>.ico");
+    uint8_t ico_buf[4096];
+    size_t ico_n = read_bin_file(out, ico_buf, sizeof ico_buf);
+    check(ico_n == 22 + png_sz && memcmp(ico_buf + 22, png, png_sz) == 0, "RGBA ico holds the encoded PNG");
+    check_png_ico(out, png, png_sz, 4);
+
+    /* Windows install from embedded PNG bytes writes <id>.ico too. */
+    check(shimmy_desktop_save_shortcut_icon(tmp_root, "mwpng", NULL, 0, 0, png, png_sz, true,
+                                            out, sizeof out, err, sizeof err),
+          "save Windows shortcut icon from PNG bytes");
+    check(ends_with(out, "/mwpng.ico"), "Windows PNG shortcut icon is <id>.ico");
+    check_png_ico(out, png, png_sz, 4);
+
+    /* Linux keeps writing <id>.png for the .desktop Icon. */
+    check(shimmy_desktop_save_shortcut_icon(tmp_root, "mwlin", NULL, 0, 0, png, png_sz, false,
+                                            out, sizeof out, err, sizeof err),
+          "save Linux shortcut icon from PNG bytes");
+    check(ends_with(out, "/mwlin.png"), "Linux shortcut icon is <id>.png");
+    uint8_t lin_buf[4096];
+    size_t lin_n = read_bin_file(out, lin_buf, sizeof lin_buf);
+    check(lin_n == png_sz && memcmp(lin_buf, png, png_sz) == 0, "Linux icon is the PNG bytes");
+    check(shimmy_desktop_save_shortcut_icon(tmp_root, "mwlinrgba", rgba, 4, 4, NULL, 0, false,
+                                            out, sizeof out, err, sizeof err),
+          "save Linux shortcut icon from RGBA");
+    lin_n = read_bin_file(out, lin_buf, sizeof lin_buf);
+    check(ends_with(out, "/mwlinrgba.png") && lin_n == png_sz && memcmp(lin_buf, png, png_sz) == 0,
+          "Linux RGBA icon is <id>.png with the encoded PNG");
+
+    check(!shimmy_desktop_save_shortcut_icon(tmp_root, "none", NULL, 0, 0, NULL, 0, true,
+                                             out, sizeof out, err, sizeof err) && out[0] == '\0',
+          "no icon source writes nothing");
+
+#if defined(_WIN32)
+    /* A real .lnk never carries a PNG IconLocation. */
+    char slashed_ico[640];
+    char self_path[MAX_PATH];
+    check(GetModuleFileNameA(NULL, self_path, MAX_PATH) > 0, "own module path");
+    char lnk_path[640];
+    snprintf(lnk_path, sizeof lnk_path, "%s\\png_icon.lnk", tmp_root);
+    char png_icon[640];
+    snprintf(png_icon, sizeof png_icon, "%s\\mw.png", tmp_root);
+    check(shimmy_desktop_write_windows_lnk(lnk_path, self_path, tmp_root, png_icon, "MW", err, sizeof err),
+          "write .lnk with PNG icon path");
+    char got[MAX_PATH];
+    int got_index = -1;
+    check(read_lnk_icon(lnk_path, got, sizeof got, &got_index), "read .lnk icon location");
+    check(_stricmp(got, self_path) == 0 && got_index == 0, ".lnk PNG icon falls back to binary resource 0");
+
+    /* A forward slash .ico path (the wizard joins with '/') is stored with backslashes. */
+    snprintf(lnk_path, sizeof lnk_path, "%s\\ico_icon.lnk", tmp_root);
+    snprintf(ico_path, sizeof ico_path, "%s/mw.ico", tmp_root);
+    check(shimmy_desktop_write_windows_lnk(lnk_path, self_path, tmp_root, ico_path, "MW", err, sizeof err),
+          "write .lnk with ico icon path");
+    check(read_lnk_icon(lnk_path, got, sizeof got, &got_index), "read .lnk ico location");
+    check(shimmy_desktop_windows_backslashes(ico_path, slashed_ico, sizeof slashed_ico), "backslash ico path");
+    check(strchr(got, '/') == NULL, ".lnk icon location has no forward slash");
+    check(_stricmp(got, slashed_ico) == 0 && got_index == 0, ".lnk keeps the .ico icon with backslashes");
+#endif
 }
 
 int main(void)
@@ -203,6 +385,8 @@ int main(void)
                                             hicolor_out, sizeof hicolor_out, err, sizeof err),
           "write hicolor icon");
     check(strstr(hicolor_out, "icons/hicolor/256x256/apps/sample.png") != NULL, "hicolor path layout");
+
+    test_windows_shortcut_icon(tmp_root, tiny_rgba, png_bytes, png_sz);
 
     check(shimmy_match_media_filter("game.Z64", "*.z64;*.v64;*.iso"), "case-insensitive media filter match");
     check(shimmy_match_media_filter("/dir/disc.chd", "*.iso;*.bin;*.chd"), "basename media filter match");
