@@ -1,0 +1,24 @@
+direction: down
+
+page: Browser page {
+  shell: Generic shell
+  drop: Drop zone
+  card: Plain crash card
+  shell -> drop
+  shell -> card: error or abort
+}
+
+stream: File.slice stream
+opfs: OPFS through WASMFS
+game: Game on the Shimmy runtime {
+  loop: Frame callback
+  video: Canvas and viewport
+  audio: Audio after first gesture
+  loop -> video
+  loop -> audio
+}
+
+page.drop -> stream: dropped files
+stream -> opfs: one chunk at a time
+opfs -> game.loop: inbox and settings
+game.loop -> page.card: abort

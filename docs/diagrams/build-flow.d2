@@ -1,0 +1,24 @@
+direction: down
+
+port: Port repository {
+  cmake: CMake project
+}
+
+fetch: Fetch Shimmy at a pinned commit
+native: Native build {
+  gui: Installer, uninstaller, crash dialogs
+  pack: Single file run bundle
+}
+android: Android build {
+  apk: APK with Shimmy Activities
+}
+web: Emscripten build {
+  runtime: Runtime with SDL3 port
+  bundle: index.html, index.js, index.wasm, serve.py
+}
+
+port.cmake -> fetch
+fetch -> native
+fetch -> android
+fetch -> web
+web.runtime -> web.bundle

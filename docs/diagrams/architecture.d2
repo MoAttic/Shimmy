@@ -1,0 +1,43 @@
+direction: down
+
+port: Game port {
+  game: Game code
+  adapter: Port adapter
+  game -> adapter
+}
+
+kit: Shimmy {
+  installer: Installer and uninstaller
+  crash: Crash reporter
+  desktop: Shortcuts and paths
+  runtime: Shared runtime {
+    video
+    audio
+    input
+    clock
+    files
+    config
+  }
+  web: Web bundle
+  apk: Android packaging
+}
+
+targets: Platforms {
+  windows: Windows
+  linux: Linux
+  android: Android
+  browser: Browser
+}
+
+port.adapter -> kit.installer
+port.adapter -> kit.crash
+port.adapter -> kit.runtime
+kit.installer -> kit.desktop
+kit.installer -> targets.windows
+kit.installer -> targets.linux
+kit.apk -> targets.android
+kit.runtime -> targets.windows
+kit.runtime -> targets.linux
+kit.runtime -> targets.android
+kit.runtime -> kit.web
+kit.web -> targets.browser
