@@ -118,8 +118,7 @@ static void check_png_ico(const char *ico_path, const uint8_t *png, size_t png_s
     check(memcmp(buf + 22, png, png_sz) == 0, "ico image is the PNG bytes");
 }
 
-static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *rgba,
-                                       const uint8_t *png, size_t png_sz)
+static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *png, size_t png_sz)
 {
     char err[256] = {0};
 
@@ -161,40 +160,34 @@ static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *rgba
     static const uint8_t not_png[16] = {'G', 'I', 'F', '8', '9', 'a'};
     check(!shimmy_write_png_ico(ico_path, not_png, sizeof not_png, err, sizeof err), "ico refuses non-PNG bytes");
 
-    /* Windows install from RGBA pixels writes <id>.ico holding the encoded PNG. */
+    /* Windows install from PNG bytes writes <id>.ico holding that PNG. */
     char out[640];
-    check(shimmy_desktop_save_shortcut_icon(tmp_root, "mw", rgba, 4, 4, NULL, 0, true,
+    check(shimmy_desktop_save_shortcut_icon(tmp_root, "mw", png, png_sz, true,
                                             out, sizeof out, err, sizeof err),
-          "save Windows shortcut icon from RGBA");
+          "save Windows shortcut icon from PNG bytes");
     check(ends_with(out, "/mw.ico"), "Windows shortcut icon is <id>.ico");
     uint8_t ico_buf[4096];
     size_t ico_n = read_bin_file(out, ico_buf, sizeof ico_buf);
-    check(ico_n == 22 + png_sz && memcmp(ico_buf + 22, png, png_sz) == 0, "RGBA ico holds the encoded PNG");
+    check(ico_n == 22 + png_sz && memcmp(ico_buf + 22, png, png_sz) == 0, "ico holds the PNG bytes");
     check_png_ico(out, png, png_sz, 4);
 
     /* Windows install from embedded PNG bytes writes <id>.ico too. */
-    check(shimmy_desktop_save_shortcut_icon(tmp_root, "mwpng", NULL, 0, 0, png, png_sz, true,
+    check(shimmy_desktop_save_shortcut_icon(tmp_root, "mwpng", png, png_sz, true,
                                             out, sizeof out, err, sizeof err),
           "save Windows shortcut icon from PNG bytes");
     check(ends_with(out, "/mwpng.ico"), "Windows PNG shortcut icon is <id>.ico");
     check_png_ico(out, png, png_sz, 4);
 
     /* Linux keeps writing <id>.png for the .desktop Icon. */
-    check(shimmy_desktop_save_shortcut_icon(tmp_root, "mwlin", NULL, 0, 0, png, png_sz, false,
+    check(shimmy_desktop_save_shortcut_icon(tmp_root, "mwlin", png, png_sz, false,
                                             out, sizeof out, err, sizeof err),
           "save Linux shortcut icon from PNG bytes");
     check(ends_with(out, "/mwlin.png"), "Linux shortcut icon is <id>.png");
     uint8_t lin_buf[4096];
     size_t lin_n = read_bin_file(out, lin_buf, sizeof lin_buf);
     check(lin_n == png_sz && memcmp(lin_buf, png, png_sz) == 0, "Linux icon is the PNG bytes");
-    check(shimmy_desktop_save_shortcut_icon(tmp_root, "mwlinrgba", rgba, 4, 4, NULL, 0, false,
-                                            out, sizeof out, err, sizeof err),
-          "save Linux shortcut icon from RGBA");
-    lin_n = read_bin_file(out, lin_buf, sizeof lin_buf);
-    check(ends_with(out, "/mwlinrgba.png") && lin_n == png_sz && memcmp(lin_buf, png, png_sz) == 0,
-          "Linux RGBA icon is <id>.png with the encoded PNG");
 
-    check(!shimmy_desktop_save_shortcut_icon(tmp_root, "none", NULL, 0, 0, NULL, 0, true,
+    check(!shimmy_desktop_save_shortcut_icon(tmp_root, "none", NULL, 0, true,
                                              out, sizeof out, err, sizeof err) && out[0] == '\0',
           "no icon source writes nothing");
 
@@ -206,9 +199,9 @@ static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *rgba
     snprintf(kept_ico, sizeof kept_ico, "%s/mwinst.ico", tmp_root);
     remove(kept_png);
     remove(kept_ico);
-    check(shimmy_desktop_save_install_icons(tmp_root, "mwinst", rgba, 4, 4, NULL, 0, true,
+    check(shimmy_desktop_save_install_icons(tmp_root, "mwinst", png, png_sz, true,
                                             out, sizeof out, err, sizeof err),
-          "save Windows install icons from RGBA");
+          "save Windows install icons from PNG bytes");
     check(ends_with(out, "/mwinst.ico") && !shimmy_desktop_path_is_png(out), "Windows shortcut icon stays the .ico");
     check_png_ico(kept_ico, png, png_sz, 4);
     lin_n = read_bin_file(kept_png, lin_buf, sizeof lin_buf);
@@ -219,7 +212,7 @@ static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *rgba
     snprintf(kept_ico, sizeof kept_ico, "%s/mwinstlin.ico", tmp_root);
     remove(kept_png);
     remove(kept_ico);
-    check(shimmy_desktop_save_install_icons(tmp_root, "mwinstlin", NULL, 0, 0, png, png_sz, false,
+    check(shimmy_desktop_save_install_icons(tmp_root, "mwinstlin", png, png_sz, false,
                                             out, sizeof out, err, sizeof err),
           "save Linux install icons from PNG bytes");
     check(ends_with(out, "/mwinstlin.png"), "Linux shortcut icon is <id>.png");
@@ -227,7 +220,7 @@ static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *rgba
     check(lin_n == png_sz && memcmp(lin_buf, png, png_sz) == 0, "Linux install writes <id>.png");
     check(read_bin_file(kept_ico, lin_buf, sizeof lin_buf) == 0, "Linux install writes no .ico");
 
-    check(!shimmy_desktop_save_install_icons(tmp_root, "none", NULL, 0, 0, NULL, 0, true,
+    check(!shimmy_desktop_save_install_icons(tmp_root, "none", NULL, 0, true,
                                              out, sizeof out, err, sizeof err) && out[0] == '\0',
           "no install icon source writes nothing");
 
@@ -419,7 +412,7 @@ int main(void)
           "write hicolor icon");
     check(strstr(hicolor_out, "icons/hicolor/256x256/apps/sample.png") != NULL, "hicolor path layout");
 
-    test_windows_shortcut_icon(tmp_root, tiny_rgba, png_bytes, png_sz);
+    test_windows_shortcut_icon(tmp_root, png_bytes, png_sz);
 
     check(shimmy_match_media_filter("game.Z64", "*.z64;*.v64;*.iso"), "case-insensitive media filter match");
     check(shimmy_match_media_filter("/dir/disc.chd", "*.iso;*.bin;*.chd"), "basename media filter match");

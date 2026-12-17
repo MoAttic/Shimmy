@@ -378,18 +378,13 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
     FillRect(hdc, &vdiv, br_div);
     FillRect(hdc, &bdiv, br_div);
 
-    /* Sidebar brand icon, title, version pill. The media's own icon wins, then the descriptor's
-     * installer icon, then an accent square with the title's first letter. */
+    /* Sidebar brand icon, title, version pill. The descriptor's installer icon, else an accent
+     * square with the title's first letter. */
     HGDIOBJ old_br;
     HGDIOBJ old_pen;
     const char *title_utf8 = shimmy_display_title(w->state.desc);
     SetBkMode(hdc, TRANSPARENT);
-    if (w->state.extracted_icon_rgba && w->state.extracted_icon_w > 0 && w->state.extracted_icon_h > 0) {
-        uint8_t media_icon[48 * 48 * 4];
-        shimmy_rgba_scale(w->state.extracted_icon_rgba, w->state.extracted_icon_w, w->state.extracted_icon_h,
-                          media_icon, 48, 48);
-        shimmy_win32_paint_icon(hdc, 24, 28, 48, media_icon, RGB(0x14, 0x18, 0x21));
-    } else if (w->has_icon) {
+    if (w->has_icon) {
         shimmy_win32_paint_icon(hdc, 24, 28, 48, w->icon, RGB(0x14, 0x18, 0x21));
     } else {
         HPEN p_accent = CreatePen(PS_SOLID, 1, accent);

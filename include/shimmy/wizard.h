@@ -59,10 +59,6 @@ typedef struct {
     char installed_binary_path[SHIMMY_PATH_MAX];
     char installed_icon_path[SHIMMY_PATH_MAX];
 
-    uint8_t *extracted_icon_rgba;
-    int extracted_icon_w;
-    int extracted_icon_h;
-
     /* Multi-media list, used when desc->multi_media is true. media_valid is media_count > 0 and
      * media_path mirrors the last item added. edition_key stays empty: the install is single-root. */
     ShimmyMediaItem media_items[SHIMMY_MAX_MEDIA_ITEMS];

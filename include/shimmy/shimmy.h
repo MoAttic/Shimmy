@@ -78,14 +78,6 @@ typedef bool (*ShimmyExtractMediaSetFn)(const char *const *paths,
                                         size_t err_cap,
                                         void *userdata);
 
-/* Optional hook to extract an RGBA8888 game icon directly from source media.
- * Caller owns *out_rgba and frees it with free(). */
-typedef bool (*ShimmyExtractIconFn)(const char *source_path,
-                                    uint8_t **out_rgba,
-                                    int *out_w,
-                                    int *out_h,
-                                    void *userdata);
-
 /* Optional hook to place the standalone clean game binary into install_dir. */
 typedef bool (*ShimmyInstallBinaryFn)(const ShimmyGameDescriptor *desc,
                                       const char *install_dir,
@@ -142,7 +134,6 @@ struct ShimmyGameDescriptor {
     void *userdata;
     ShimmyValidateMediaFn validate_media;
     ShimmyExtractMediaFn extract_media;
-    ShimmyExtractIconFn extract_icon;
     ShimmyInstallBinaryFn install_binary;
     ShimmyRegisterShortcutsFn register_shortcuts;
     ShimmyLaunchGameFn launch_game;

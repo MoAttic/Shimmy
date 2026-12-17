@@ -101,23 +101,13 @@ static bool mock_extract(const char *source_path,
     return true;
 }
 
-static bool mock_extract_icon(const char *source_path,
-                              uint8_t **out_rgba,
-                              int *out_w,
-                              int *out_h,
-                              void *userdata)
-{
-    (void)source_path;
-    (void)userdata;
-    uint8_t *px = (uint8_t *)malloc(16 * 16 * 4);
-    if (!px)
-        return false;
-    memset(px, 0xEE, 16 * 16 * 4);
-    *out_rgba = px;
-    *out_w = 16;
-    *out_h = 16;
-    return true;
-}
+/* A 1x1 PNG standing in for the descriptor's embedded game icon. */
+static const uint8_t game_icon_png[] = {
+    0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 'I', 'D', 'A', 'T', 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+    0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 'I', 'E',
+    'N', 'D', 0xAE, 0x42, 0x60, 0x82};
 
 /* The shortcut icon is <id>.ico holding a PNG on Windows and <id>.png on Linux. */
 static void check_shortcut_icon(const char *icon_path)
@@ -388,7 +378,6 @@ static void test_multi_media_list(void)
     desc.edition_count = 2;
     desc.userdata = &mctx;
     desc.validate_media = mock_validate;
-    desc.extract_icon = mock_extract_icon;
     desc.multi_media = true;
 
     ShimmyWizardState st;
@@ -400,7 +389,6 @@ static void test_multi_media_list(void)
     check(strcmp(st.media_items[0].edition_key, "us") == 0, "item carries its edition key");
     check(strcmp(st.media_status, "1 media item verified.") == 0, "status counts one item");
     check(st.edition_key[0] == '\0', "a multi-media state keeps no single edition");
-    check(st.extracted_icon_rgba != NULL, "the first item supplies the preview icon");
     check(shimmy_wizard_can_go_next(&st), "a valid item enables Next");
 
     check(!shimmy_wizard_add_media(&st, "/tmp/other_us.iso"), "same edition key is a duplicate");
@@ -423,11 +411,9 @@ static void test_multi_media_list(void)
     check(!shimmy_wizard_remove_media(&st, 5), "remove out of range refused");
     check(shimmy_wizard_remove_media(&st, 0), "remove first item");
     check(st.media_count == 1 && strcmp(st.media_items[0].edition_key, "eu") == 0, "list shifted down");
-    check(st.extracted_icon_rgba != NULL, "icon stays while items remain");
 
     shimmy_wizard_clear_media(&st);
     check(st.media_count == 0 && !st.media_valid && st.media_path[0] == '\0', "clear empties the list");
-    check(st.extracted_icon_rgba == NULL, "clear drops the preview icon");
     check(!shimmy_wizard_can_go_next(&st), "clear disables Next");
     check(shimmy_wizard_choose_media(&st, "/tmp/disc_us.iso") && st.media_count == 1,
           "choose adds for a multi-media descriptor");
@@ -435,7 +421,6 @@ static void test_multi_media_list(void)
 
     /* Without edition keys, duplicates are found by normalized path. */
     desc.validate_media = mock_validate_plain;
-    desc.extract_icon = NULL;
     shimmy_wizard_init(&st, &desc);
     check(shimmy_wizard_add_media(&st, "/tmp/a/./x.iso"), "path item added");
     check(!shimmy_wizard_add_media(&st, "/tmp//a/x.iso"), "doubled slash is the same path");
@@ -651,7 +636,8 @@ int main(void)
         .userdata = &mctx,
         .validate_media = mock_validate,
         .extract_media = mock_extract,
-        .extract_icon = mock_extract_icon,
+        .game_icon_png = game_icon_png,
+        .game_icon_png_size = sizeof game_icon_png,
         .install_binary = mock_install_bin,
         .register_shortcuts = mock_register_shortcuts,
         .launch_game = mock_launch
@@ -680,10 +666,9 @@ int main(void)
     check(!shimmy_wizard_set_media(&st, "/tmp/bad_image.iso"), "invalid media rejected");
     check(!shimmy_wizard_can_go_next(&st), "next still disabled on invalid media");
 
-    /* Valid US media enables Next and extracts preview icon */
+    /* Valid US media enables Next */
     check(shimmy_wizard_set_media(&st, "/tmp/game_us.z64"), "valid media accepted");
     check(strcmp(st.edition_key, "us") == 0, "detected us edition key");
-    check(st.extracted_icon_rgba != NULL && st.extracted_icon_w == 16, "extracted preview icon");
     check(shimmy_wizard_can_go_next(&st), "next enabled after valid media");
 
     /* Advance to Destination and Options */

@@ -41,12 +41,7 @@ void shimmy_wizard_init(ShimmyWizardState *state, const ShimmyGameDescriptor *de
 
 void shimmy_wizard_destroy(ShimmyWizardState *state)
 {
-    if (!state)
-        return;
-    free(state->extracted_icon_rgba);
-    state->extracted_icon_rgba = NULL;
-    state->extracted_icon_w = 0;
-    state->extracted_icon_h = 0;
+    (void)state;
 }
 
 const char *shimmy_wizard_step_title(ShimmyWizardStep step)
@@ -104,10 +99,6 @@ bool shimmy_wizard_set_media(ShimmyWizardState *state, const char *media_path)
     state->edition_key[0] = '\0';
     state->edition_label[0] = '\0';
     state->media_status[0] = '\0';
-    free(state->extracted_icon_rgba);
-    state->extracted_icon_rgba = NULL;
-    state->extracted_icon_w = 0;
-    state->extracted_icon_h = 0;
 
     if (!media_path || !media_path[0]) {
         state->media_path[0] = '\0';
@@ -148,30 +139,8 @@ bool shimmy_wizard_set_media(ShimmyWizardState *state, const char *media_path)
         snprintf(state->media_status, sizeof state->media_status, "Media verified.");
     }
 
-    if (state->desc->extract_icon) {
-        uint8_t *rgba = NULL;
-        int w = 0;
-        int h = 0;
-        if (state->desc->extract_icon(media_path, &rgba, &w, &h, state->desc->userdata) &&
-            rgba && w > 0 && h > 0) {
-            state->extracted_icon_rgba = rgba;
-            state->extracted_icon_w = w;
-            state->extracted_icon_h = h;
-        } else {
-            free(rgba);
-        }
-    }
-
     shimmy_wizard_refresh_version(state);
     return true;
-}
-
-static void drop_extracted_icon(ShimmyWizardState *state)
-{
-    free(state->extracted_icon_rgba);
-    state->extracted_icon_rgba = NULL;
-    state->extracted_icon_w = 0;
-    state->extracted_icon_h = 0;
 }
 
 /* Lexical form used to compare two media paths: forward slashes, no empty, "." or ".." segments,
@@ -310,20 +279,6 @@ bool shimmy_wizard_add_media(ShimmyWizardState *state, const char *media_path)
     }
 
     state->media_items[state->media_count++] = item;
-    if (state->media_count == 1 && state->desc->extract_icon) {
-        uint8_t *rgba = NULL;
-        int w = 0;
-        int h = 0;
-        drop_extracted_icon(state);
-        if (state->desc->extract_icon(media_path, &rgba, &w, &h, state->desc->userdata) &&
-            rgba && w > 0 && h > 0) {
-            state->extracted_icon_rgba = rgba;
-            state->extracted_icon_w = w;
-            state->extracted_icon_h = h;
-        } else {
-            free(rgba);
-        }
-    }
     media_list_status(state);
     shimmy_wizard_refresh_version(state);
     return true;
@@ -337,8 +292,6 @@ bool shimmy_wizard_remove_media(ShimmyWizardState *state, size_t index)
             (state->media_count - index - 1) * sizeof state->media_items[0]);
     state->media_count--;
     memset(&state->media_items[state->media_count], 0, sizeof state->media_items[0]);
-    if (state->media_count == 0)
-        drop_extracted_icon(state);
     media_list_status(state);
     shimmy_wizard_refresh_version(state);
     return true;
@@ -352,7 +305,6 @@ void shimmy_wizard_clear_media(ShimmyWizardState *state)
     state->media_count = 0;
     state->edition_key[0] = '\0';
     state->edition_label[0] = '\0';
-    drop_extracted_icon(state);
     media_list_status(state);
     shimmy_wizard_refresh_version(state);
 }
@@ -643,7 +595,7 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
                                      state->installed_binary_path,
                                      sizeof state->installed_binary_path);
 
-    /* Save extracted game icon (or embedded game_icon_png) as <id>.png for the uninstaller
+    /* Save the embedded game_icon_png as <id>.png for the uninstaller
      * sidebar and the Linux .desktop. A Windows .lnk needs an .ico (Explorer shows a blank page
      * for a PNG), so Windows writes <id>.ico beside it and the shortcut points at the .ico. */
 #if defined(_WIN32)
@@ -652,8 +604,6 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
     const bool icon_as_ico = false;
 #endif
     shimmy_desktop_save_install_icons(state->install_dir, desc->id,
-                                      state->extracted_icon_rgba,
-                                      state->extracted_icon_w, state->extracted_icon_h,
                                       desc->game_icon_png, desc->game_icon_png_size,
                                       icon_as_ico,
                                       state->installed_icon_path, sizeof state->installed_icon_path,

@@ -134,13 +134,10 @@ bool shimmy_write_png_ico(const char *path,
                           size_t err_cap);
 
 /* Saves the shortcut icon of an install as <install_dir>/<id>.ico when windows_ico, else
- * <install_dir>/<id>.png. The image comes from RGBA pixels when given, else from PNG bytes.
+ * <install_dir>/<id>.png. The image is the given PNG bytes.
  * Answers false with out_path empty when there is no image or the write fails. */
 bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
                                        const char *id,
-                                       const uint8_t *rgba,
-                                       int width,
-                                       int height,
                                        const uint8_t *png_bytes,
                                        size_t png_size,
                                        bool windows_ico,
@@ -155,9 +152,6 @@ bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
  * the .png. Answers false with shortcut_path empty when there is no image or a write fails. */
 bool shimmy_desktop_save_install_icons(const char *install_dir,
                                        const char *id,
-                                       const uint8_t *rgba,
-                                       int width,
-                                       int height,
                                        const uint8_t *png_bytes,
                                        size_t png_size,
                                        bool windows_ico,

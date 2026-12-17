@@ -188,21 +188,6 @@ void shimmy_draw_stroke_rect(uint8_t *rgba, int buf_w, int buf_h, ShimmyRect r, 
     shimmy_draw_fill_rect(rgba, buf_w, buf_h, right, argb);
 }
 
-static void blit_rgba_scaled(uint8_t *dst, int dst_w, int dst_h, ShimmyRect r,
-                             const uint8_t *src, int src_w, int src_h)
-{
-    if (!dst || !src || src_w <= 0 || src_h <= 0 || r.w <= 0 || r.h <= 0)
-        return;
-    for (int dy = 0; dy < r.h; ++dy) {
-        int sy = (dy * src_h) / r.h;
-        for (int dx = 0; dx < r.w; ++dx) {
-            int sx = (dx * src_w) / r.w;
-            const uint8_t *sp = src + ((size_t)sy * (size_t)src_w + (size_t)sx) * 4u;
-            blend_pixel(dst, dst_w, dst_h, r.x + dx, r.y + dy, sp[0], sp[1], sp[2], sp[3]);
-        }
-    }
-}
-
 int shimmy_draw_text(ShimmyRenderContext *ctx,
                      uint8_t *rgba,
                      int buf_w,
@@ -592,14 +577,7 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
 
     /* Brand icon badge + game title + version pill on sidebar */
     ShimmyRect icon_box = {24, 28, 48, 48};
-    if (state->extracted_icon_rgba && state->extracted_icon_w > 0 && state->extracted_icon_h > 0) {
-        shimmy_draw_rounded_rect(rgba_out, width, height, icon_box, 10, 0xFF1F2633u);
-        ShimmyRect inner_icon = {icon_box.x + 4, icon_box.y + 4, icon_box.w - 8, icon_box.h - 8};
-        blit_rgba_scaled(rgba_out, width, height, inner_icon,
-                         state->extracted_icon_rgba, state->extracted_icon_w, state->extracted_icon_h);
-    } else {
-        shimmy_draw_brand_icon(ctx, rgba_out, width, height, icon_box, desc, false);
-    }
+    shimmy_draw_brand_icon(ctx, rgba_out, width, height, icon_box, desc, false);
 
     const char *title = shimmy_display_title(desc);
     shimmy_draw_text(ctx, rgba_out, width, height, 24, 92, 20, 0xF8FAFCu, title, sidebar_w - 40);

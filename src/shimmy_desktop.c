@@ -1671,9 +1671,6 @@ bool shimmy_write_png_ico(const char *path,
 
 bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
                                        const char *id,
-                                       const uint8_t *rgba,
-                                       int width,
-                                       int height,
                                        const uint8_t *png_bytes,
                                        size_t png_size,
                                        bool windows_ico,
@@ -1688,8 +1685,7 @@ bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
         set_err(err, err_cap, "invalid shortcut icon parameters");
         return false;
     }
-    bool from_rgba = rgba && width > 0 && height > 0;
-    if (!from_rgba && (!png_bytes || png_size < 8)) {
+    if (!png_bytes || png_size < 8) {
         set_err(err, err_cap, "no shortcut icon image");
         return false;
     }
@@ -1702,25 +1698,14 @@ bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
         return false;
     }
 
-    uint8_t *encoded = NULL;
-    const uint8_t *png = png_bytes;
-    size_t size = png_size;
-    if (from_rgba) {
-        encoded = encode_rgba_png(rgba, width, height, &size, err, err_cap);
-        if (!encoded)
-            return false;
-        png = encoded;
-    }
-
     bool ok;
     if (windows_ico) {
-        ok = shimmy_write_png_ico(path, png, size, err, err_cap);
+        ok = shimmy_write_png_ico(path, png_bytes, png_size, err, err_cap);
     } else {
-        ok = write_whole_file(path, png, size);
+        ok = write_whole_file(path, png_bytes, png_size);
         if (!ok)
             set_err(err, err_cap, "failed writing shortcut icon file");
     }
-    free(encoded);
     if (!ok)
         return false;
     snprintf(out_path, out_cap, "%s", path);
@@ -1729,9 +1714,6 @@ bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
 
 bool shimmy_desktop_save_install_icons(const char *install_dir,
                                        const char *id,
-                                       const uint8_t *rgba,
-                                       int width,
-                                       int height,
                                        const uint8_t *png_bytes,
                                        size_t png_size,
                                        bool windows_ico,
@@ -1741,7 +1723,7 @@ bool shimmy_desktop_save_install_icons(const char *install_dir,
                                        size_t err_cap)
 {
     char png_path[SHIMMY_EXEC_TEXT_MAX];
-    if (!shimmy_desktop_save_shortcut_icon(install_dir, id, rgba, width, height, png_bytes, png_size, false,
+    if (!shimmy_desktop_save_shortcut_icon(install_dir, id, png_bytes, png_size, false,
                                            png_path, sizeof png_path, err, err_cap)) {
         if (shortcut_path && shortcut_cap > 0)
             shortcut_path[0] = '\0';
@@ -1757,7 +1739,7 @@ bool shimmy_desktop_save_install_icons(const char *install_dir,
         snprintf(shortcut_path, shortcut_cap, "%s", png_path);
         return true;
     }
-    return shimmy_desktop_save_shortcut_icon(install_dir, id, rgba, width, height, png_bytes, png_size, true,
+    return shimmy_desktop_save_shortcut_icon(install_dir, id, png_bytes, png_size, true,
                                              shortcut_path, shortcut_cap, err, err_cap);
 }
 
