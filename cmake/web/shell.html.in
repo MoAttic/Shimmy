@@ -1,0 +1,171 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>@SHIMMY_WEB_TITLE@</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #e8e8e8; overflow: hidden;
+               font: 16px/1.4 system-ui, "Segoe UI", Roboto, sans-serif; }
+  canvas#canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+  .card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(30rem, 90vw);
+          background: #1b1b1f; border: 1px solid #44444c; border-radius: 10px; padding: 1.25rem 1.5rem; }
+  .card h1 { margin: 0 0 .5rem; font-size: 1.15rem; }
+  .card p { margin: .25rem 0; color: #bdbdc6; }
+  .card pre { max-height: 12rem; overflow: auto; background: #0d0d10; padding: .6rem; border-radius: 6px;
+              font: 12px/1.35 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+  .card button { margin: .5rem .5rem 0 0; padding: .45rem .9rem; border: 1px solid #5a5a66; border-radius: 6px;
+                 background: #2a2a31; color: inherit; font: inherit; cursor: pointer; }
+  #drop { border-style: dashed; text-align: center; }
+  #drop.over { border-color: #f57873; background: #25191a; }
+  #bar { height: 6px; background: #2a2a31; border-radius: 3px; margin-top: .75rem; overflow: hidden; }
+  #bar div { height: 100%; width: 0; background: #f57873; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+
+<div id="status" class="card" hidden><p id="statusText">Loading</p></div>
+
+<div id="drop" class="card" hidden>
+  <h1 id="dropTitle">Add your game files</h1>
+  <p>Drop @SHIMMY_WEB_ACCEPT_TEXT@ here, or choose them. They stay on this device and are kept between visits.</p>
+  <input id="pick" type="file" multiple accept="@SHIMMY_WEB_ACCEPT@" hidden>
+  <button id="pickButton" type="button">Choose files</button>
+  <div id="bar" hidden><div></div></div>
+  <p id="dropStatus"></p>
+</div>
+
+<div id="crash" class="card" role="alertdialog" aria-labelledby="crashTitle" hidden>
+  <h1 id="crashTitle">The game stopped</h1>
+  <p id="crashMessage"></p>
+  <pre id="crashLog"></pre>
+  <button id="crashCopy" type="button">Copy details</button>
+  <button id="crashReload" type="button">Reload</button>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var persistDir = "@SHIMMY_WEB_PERSIST_DIR@";
+  var hasInbox = @SHIMMY_WEB_HAS_INBOX@;
+  var chunkBytes = @SHIMMY_WEB_CHUNK_BYTES@;
+  var log = [];
+  var crashed = false;
+
+  function $(id) { return document.getElementById(id); }
+  function remember(line) { log.push(String(line)); if (log.length > 60) log.shift(); }
+
+  /* Browsers keep audio suspended until a gesture. The runtime resumes every context listed here. */
+  var contexts = [];
+  ["AudioContext", "webkitAudioContext"].forEach(function (name) {
+    var Native = window[name];
+    if (!Native) return;
+    var Wrapped = function (options) {
+      var ctx = new Native(options);
+      contexts.push(ctx);
+      return ctx;
+    };
+    Wrapped.prototype = Native.prototype;
+    window[name] = Wrapped;
+  });
+
+  function showCrash(message) {
+    if (crashed) return;
+    crashed = true;
+    $("status").hidden = true;
+    $("drop").hidden = true;
+    $("crashMessage").textContent = message;
+    $("crashLog").textContent = log.slice(-40).join("\n");
+    $("crash").hidden = false;
+  }
+  $("crashReload").onclick = function () { location.reload(); };
+  $("crashCopy").onclick = function () {
+    var text = $("crashMessage").textContent + "\n\n" + $("crashLog").textContent + "\n\n" + navigator.userAgent;
+    if (navigator.clipboard) navigator.clipboard.writeText(text);
+  };
+  window.addEventListener("error", function (e) { showCrash(e.message || "Unexpected error"); });
+  window.addEventListener("unhandledrejection", function (e) {
+    var r = e.reason;
+    showCrash(r && r.message ? r.message : String(r));
+  });
+
+  var canvas = $("canvas");
+  canvas.addEventListener("webglcontextlost", function (e) {
+    e.preventDefault();
+    showCrash("The graphics context was lost.");
+  });
+
+  var Module = {
+    canvas: canvas,
+    shimmyAudioContexts: contexts,
+    print: function (t) { remember(t); console.log(t); },
+    printErr: function (t) { remember(t); console.warn(t); },
+    onAbort: function (what) { showCrash("The program aborted: " + what); },
+    setStatus: function (t) {
+      if (crashed) return;
+      $("statusText").textContent = t || "";
+      $("status").hidden = !t;
+    },
+    monitorRunDependencies: function () {},
+    onRuntimeInitialized: function () { setupDrop(); }
+  };
+  window.Module = Module;
+
+  function setupDrop() {
+    if (!hasInbox) return;
+    var FS = Module.FS;
+    var existing = [];
+    try { existing = FS.readdir(persistDir + "/inbox").filter(function (n) { return n !== "." && n !== ".."; }); }
+    catch (e) { /* The game has not mounted the folder yet. */ }
+    var drop = $("drop");
+    drop.hidden = existing.length > 0;
+    ["dragenter", "dragover"].forEach(function (t) {
+      window.addEventListener(t, function (e) { e.preventDefault(); drop.hidden = false; drop.classList.add("over"); });
+    });
+    ["dragleave", "drop"].forEach(function (t) {
+      window.addEventListener(t, function (e) { e.preventDefault(); drop.classList.remove("over"); });
+    });
+    window.addEventListener("drop", function (e) { receive(e.dataTransfer.files); });
+    $("pickButton").onclick = function () { $("pick").click(); };
+    $("pick").onchange = function (e) { receive(e.target.files); };
+  }
+
+  /* Streams each file into the persistent inbox with File.slice, one chunk at a time, so a large
+   * file never sits whole in JavaScript memory. */
+  async function receive(files) {
+    var FS = Module.FS;
+    var bar = $("bar");
+    var fill = bar.firstElementChild;
+    bar.hidden = false;
+    for (var i = 0; i < files.length; i++) {
+      var file = files[i];
+      var name = file.name.replace(/[\\/:]/g, "_");
+      var path = persistDir + "/inbox/" + name;
+      $("dropStatus").textContent = "Adding " + name;
+      var stream = FS.open(path, "w");
+      try {
+        for (var offset = 0; offset < file.size; offset += chunkBytes) {
+          var buffer = await file.slice(offset, offset + chunkBytes).arrayBuffer();
+          var bytes = new Uint8Array(buffer);
+          FS.write(stream, bytes, 0, bytes.length, offset);
+          fill.style.width = Math.floor(((offset + bytes.length) / Math.max(file.size, 1)) * 100) + "%";
+        }
+      } finally {
+        FS.close(stream);
+      }
+      Module.ccall("shimmy_files_upload_done", null, ["string", "number"], [path, BigInt(file.size)]);
+      remember("Added " + path + " (" + file.size + " bytes)");
+    }
+    bar.hidden = true;
+    fill.style.width = "0";
+    $("dropStatus").textContent = "Done";
+    $("drop").hidden = true;
+  }
+})();
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

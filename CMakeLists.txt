@@ -8,8 +8,21 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
 option(SHIMMY_BUILD_RUNTIME "Build shared SDL3 game services" OFF)
+if(EMSCRIPTEN)
+    # A browser has no desktop windows to draw: the installer, uninstaller and crash dialogs
+    # are native GUI targets. The runtime and the web bundle are what runs there.
+    set(SHIMMY_BUILD_RUNTIME ON)
+    set(SHIMMY_BUILD_GUI OFF CACHE BOOL "Build the native desktop GUI" FORCE)
+    set(SHIMMY_BUILD_ANDROID_TESTS OFF CACHE BOOL "Build Android JVM tests" FORCE)
+endif()
 if(SHIMMY_BUILD_RUNTIME)
-    if(NOT TARGET SDL3::SDL3 AND NOT TARGET SDL3::SDL3-static)
+    if(EMSCRIPTEN)
+        # SDL3 comes from the Emscripten port, not find_package.
+        add_library(shimmy_sdl3_port INTERFACE)
+        target_compile_options(shimmy_sdl3_port INTERFACE --use-port=sdl3 -pthread)
+        target_link_options(shimmy_sdl3_port INTERFACE --use-port=sdl3 -pthread)
+        add_library(SDL3::SDL3 ALIAS shimmy_sdl3_port)
+    elseif(NOT TARGET SDL3::SDL3 AND NOT TARGET SDL3::SDL3-static)
         find_package(SDL3 REQUIRED)
     endif()
     add_library(shimmy_runtime STATIC
@@ -28,8 +41,32 @@ if(SHIMMY_BUILD_RUNTIME)
     endif()
 endif()
 
-option(SHIMMY_BUILD_GUI "Build the native desktop GUI (Wayland first on Linux, Win32 on Windows)" ON)
-option(SHIMMY_BUILD_ANDROID_TESTS "Build and run pure-JVM Android helper unit tests when javac/java are found" ON)
+if(NOT EMSCRIPTEN)
+    option(SHIMMY_BUILD_GUI "Build the native desktop GUI (Wayland first on Linux, Win32 on Windows)" ON)
+    option(SHIMMY_BUILD_ANDROID_TESTS "Build and run pure-JVM Android helper unit tests when javac/java are found" ON)
+endif()
+
+include(cmake/ShimmyWebBundle.cmake)
+if(EMSCRIPTEN)
+    # Only the runtime and the web bundle exist in a browser. Everything below is a desktop or
+    # Android target. The smoke program runs under node, and as a bundle in a headless browser.
+    include(CTest)
+    if(BUILD_TESTING)
+        find_program(SHIMMY_NODE node HINTS "$ENV{EMSDK_NODE}")
+        add_executable(shimmy_smoke_node tests/web/smoke.c)
+        target_link_libraries(shimmy_smoke_node PRIVATE shimmy_runtime)
+        set_target_properties(shimmy_smoke_node PROPERTIES SUFFIX ".js")
+        target_link_options(shimmy_smoke_node PRIVATE -sWASMFS=1 -sFORCE_FILESYSTEM=1 -sNODERAWFS=0 -sEXIT_RUNTIME=0 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2)
+        if(SHIMMY_NODE)
+            add_test(NAME shimmy_smoke_node COMMAND "${SHIMMY_NODE}" "$<TARGET_FILE:shimmy_smoke_node>")
+            set_tests_properties(shimmy_smoke_node PROPERTIES PASS_REGULAR_EXPRESSION "SMOKE PASS")
+        endif()
+    endif()
+    add_executable(shimmy_smoke_web tests/web/smoke.c)
+    target_link_libraries(shimmy_smoke_web PRIVATE shimmy_runtime)
+    shimmy_add_web_bundle(TARGET shimmy_smoke_web TITLE "Shimmy smoke" INBOX_ACCEPT ".bin")
+    return()
+endif()
 
 set(SHIMMY_SOURCES
     src/shimmy_version.c
