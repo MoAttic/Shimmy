@@ -218,6 +218,15 @@ public final class ShimmyWizardState {
         return (step == Step.FINISH && buildSucceeded) ? config.getSupportUrl() : null;
     }
 
+    /**
+     * The one sentence the Finish step shows once the built game is on the device, or null.
+     * Steps carry no subtitle.
+     */
+    public String getSuccessText() {
+        return (step == Step.FINISH && buildSucceeded && gameInstalled)
+            ? config.getTitle() + " has been successfully installed." : null;
+    }
+
     public void finishBuildFailure(String error) {
         this.buildSucceeded = false;
         this.outputApkPath = "";

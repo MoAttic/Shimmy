@@ -514,6 +514,43 @@ const uint8_t *shimmy_brand_icon_png(const ShimmyGameDescriptor *desc, bool pref
     return NULL;
 }
 
+/* Generated from assets/kofi-badge.png by cmake/ShimmyEmbedFile.cmake. */
+extern const unsigned char shimmy_support_badge_png_bytes[];
+extern const unsigned long shimmy_support_badge_png_bytes_size;
+
+const uint8_t *shimmy_support_badge_png(size_t *out_size)
+{
+    if (out_size)
+        *out_size = (size_t)shimmy_support_badge_png_bytes_size;
+    return shimmy_support_badge_png_bytes;
+}
+
+bool shimmy_support_badge_rgba(bool hovered, uint8_t *out_rgba)
+{
+    size_t png_size = 0;
+    const uint8_t *png = shimmy_support_badge_png(&png_size);
+    uint8_t *full = NULL;
+    int w = 0, h = 0;
+    if (!out_rgba || !shimmy_png_decode(png, png_size, &full, &w, &h))
+        return false;
+    if (w == SHIMMY_SUPPORT_BADGE_W && h == SHIMMY_SUPPORT_BADGE_H)
+        memcpy(out_rgba, full, (size_t)w * (size_t)h * 4u);
+    else
+        shimmy_rgba_scale(full, w, h, out_rgba, SHIMMY_SUPPORT_BADGE_W, SHIMMY_SUPPORT_BADGE_H);
+    free(full);
+    if (hovered) {
+        /* Hover darkens the badge by an eighth, the way a pressed web badge reads. */
+        size_t n = (size_t)SHIMMY_SUPPORT_BADGE_W * (size_t)SHIMMY_SUPPORT_BADGE_H;
+        for (size_t i = 0; i < n; ++i) {
+            uint8_t *p = out_rgba + i * 4u;
+            p[0] = (uint8_t)(p[0] * 7u / 8u);
+            p[1] = (uint8_t)(p[1] * 7u / 8u);
+            p[2] = (uint8_t)(p[2] * 7u / 8u);
+        }
+    }
+    return true;
+}
+
 bool shimmy_brand_icon_rgba(const ShimmyGameDescriptor *desc, bool prefer_game, int size, uint8_t *out_rgba)
 {
     size_t png_size = 0;

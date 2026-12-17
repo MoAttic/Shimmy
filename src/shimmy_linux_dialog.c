@@ -229,6 +229,10 @@ static void on_event(void *userdata, const ShimmyLinuxEvent *ev)
     case SHIMMY_LEV_POINTER_MOTION: {
         ShimmyDialogHit h = shimmy_dialog_hit_test(&s->layout, ev->x, ev->y);
         if (h.kind != s->hovered.kind || h.index != s->hovered.index) {
+            bool was_badge = s->hovered.kind == SHIMMY_DIALOG_HIT_LINK;
+            bool on_badge = h.kind == SHIMMY_DIALOG_HIT_LINK;
+            if (was_badge != on_badge && s->be->set_pointer_hand)
+                s->be->set_pointer_hand(s->win, on_badge);
             s->hovered = h;
             s->dirty = true;
         }

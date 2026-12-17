@@ -380,6 +380,9 @@ function(shimmy_android_apk)
         --asset "shimmy-installer.properties=${idir}/assets/shimmy-installer.properties")
     set(inst_entries --entry classes.dex --entry assets/game-template.apk
         --entry assets/shimmy-installer.properties)
+    # The Ko-fi support badge the Finish and uninstall screens show, rasterized from its SVG.
+    list(APPEND inst_args --asset "shimmy-kofi-badge.png=${shimmy}/assets/kofi-badge-4x.png")
+    list(APPEND inst_entries --entry assets/shimmy-kofi-badge.png)
     if(A_LOGO_PNG)
         list(APPEND inst_args --asset "${logo_asset}=${idir}/assets/${logo_asset}")
         list(APPEND inst_entries --entry "assets/${logo_asset}")

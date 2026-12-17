@@ -132,11 +132,49 @@ static void test_brand_icon(void)
     check(!shimmy_brand_icon_rgba(&bad, false, 48, icon), "an icon that does not decode answers false");
 }
 
+/* The embedded Ko-fi badge: a real PNG in the library, decoded by the same reader, at its size. */
+static void test_support_badge(void)
+{
+    size_t size = 0;
+    const uint8_t *png = shimmy_support_badge_png(&size);
+    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    check(png != NULL && size > 1000 && memcmp(png, sig, 8) == 0, "the badge is an embedded PNG");
+    check(shimmy_support_badge_png(NULL) == png, "the size out pointer is optional");
+    uint8_t *full = NULL;
+    int w = 0, h = 0;
+    check(shimmy_png_decode(png, size, &full, &w, &h), "the badge PNG decodes");
+    check(w == SHIMMY_SUPPORT_BADGE_W && h == SHIMMY_SUPPORT_BADGE_H, "the badge is 197 by 28, the SVG size");
+    free(full);
+
+    static uint8_t plain[SHIMMY_SUPPORT_BADGE_W * SHIMMY_SUPPORT_BADGE_H * 4];
+    static uint8_t hover[SHIMMY_SUPPORT_BADGE_W * SHIMMY_SUPPORT_BADGE_H * 4];
+    check(shimmy_support_badge_rgba(false, plain), "the badge decodes to RGBA");
+    check(shimmy_support_badge_rgba(true, hover), "the hovered badge decodes to RGBA");
+    check(!shimmy_support_badge_rgba(false, NULL), "a NULL buffer is refused");
+    int field = 0, white = 0, opaque = 0;
+    for (int i = 0; i < SHIMMY_SUPPORT_BADGE_W * SHIMMY_SUPPORT_BADGE_H; ++i) {
+        const uint8_t *p = plain + (size_t)i * 4u;
+        field += p[0] == 0xF5 && p[1] == 0x78 && p[2] == 0x73;
+        white += p[0] == 0xFF && p[1] == 0xFF && p[2] == 0xFF;
+        opaque += p[3] == 0xFF;
+    }
+    check(opaque == SHIMMY_SUPPORT_BADGE_W * SHIMMY_SUPPORT_BADGE_H, "the badge is opaque to its edges");
+    check(field > SHIMMY_SUPPORT_BADGE_W * SHIMMY_SUPPORT_BADGE_H / 2, "most of the badge is the f57873 field");
+    check(white > 200, "the badge carries white lettering and the cup logo");
+    check(plain[0] == 0xF5 && plain[1] == 0x78 && plain[2] == 0x73, "the top left corner is the field");
+    const uint8_t *last = plain + ((size_t)SHIMMY_SUPPORT_BADGE_W * SHIMMY_SUPPORT_BADGE_H - 1) * 4u;
+    check(last[0] == 0xF5 && last[1] == 0x78 && last[2] == 0x73, "the bottom right corner is the field");
+    check(hover[0] == 0xF5 * 7 / 8 && hover[1] == 0x78 * 7 / 8 && hover[2] == 0x73 * 7 / 8 && hover[3] == 0xFF,
+          "hover darkens the badge by an eighth");
+    check(strcmp(SHIMMY_SUPPORT_BADGE_LABEL, "Support me on Ko-fi") == 0, "the badge's accessible name is its text");
+}
+
 int main(void)
 {
     test_decode();
     test_scale();
     test_brand_icon();
+    test_support_badge();
     printf("test_shimmy_png: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

@@ -111,7 +111,7 @@ static bool has_library_name(const char *s)
 static bool no_library_name(const ShimmyDialogModel *m)
 {
     if (has_library_name(m->window_title) || has_library_name(m->caption) || has_library_name(m->heading) ||
-        has_library_name(m->summary) || has_library_name(m->status) || has_library_name(m->link_caption))
+        has_library_name(m->summary) || has_library_name(m->status))
         return false;
     for (size_t i = 0; i < m->choice_count; ++i)
         if (has_library_name(m->choices[i]))
@@ -250,7 +250,6 @@ static void test_uninstall_dialog(const char *scratch)
     check(m.choice_count == 0, "choices are gone after the uninstall");
     check(m.link_url && strcmp(m.link_url, "https://ko-fi.com/moalawi") == 0,
           "the completion screen links the ko-fi page");
-    check(m.link_caption && strcmp(m.link_caption, SHIMMY_SUPPORT_CAPTION) == 0, "the link has its caption");
     check(no_library_name(&m), "the completion screen never names the library");
     f.open_ok = true;
     check(shimmy_dialog_open_link(&m, &host), "the support link opens");
@@ -349,13 +348,13 @@ static void test_render_layout(void)
     ShimmyDialogHit miss = shimmy_dialog_hit_test(&layout, 5, 5);
     check(miss.kind == 0, "the sidebar is no hit");
 
-    /* A completion screen with a link: the link hit tests, sits left of the buttons and is underlined. */
+    /* A completion screen with a link: the Ko-fi badge image hit tests, sits at the footer left of
+     * the buttons and darkens on hover. */
     ShimmyDialogModel done = m;
     done.plain = false;
     done.body = NULL;
     done.button_count = 1;
     done.buttons[0] = (ShimmyDialogButton){"Close", 9, true, true};
-    done.link_caption = SHIMMY_SUPPORT_CAPTION;
     done.link_url = SHIMMY_DEFAULT_SUPPORT_URL;
     check(shimmy_render_dialog(ctx, &done, NULL, 0, rgba, w, h, &layout), "completion dialog renders");
     const ShimmyDialogHit *link = NULL;
@@ -370,20 +369,36 @@ static void test_render_layout(void)
     if (link && close) {
         ShimmyDialogHit at = shimmy_dialog_hit_test(&layout, link->rect.x + link->rect.w / 2,
                                                     link->rect.y + link->rect.h / 2);
-        check(at.kind == SHIMMY_DIALOG_HIT_LINK && at.enabled, "the link hit tests to itself");
-        check(link->rect.x + link->rect.w < close->rect.x, "the link sits left of the buttons");
-        check(link->rect.y >= h - 68 && link->rect.y + link->rect.h <= h, "the link sits in the footer");
-        check(link->rect.x > 260 && link->rect.w > 60, "the link follows its caption in the content pane");
-        int ux = link->rect.x + 6;
-        int uy = link->rect.y + 5 + 14 + 1;
-        const uint8_t *px = rgba + ((size_t)uy * (size_t)w + (size_t)ux) * 4u;
-        check(px[0] == ((SHIMMY_LINK_RGB >> 16) & 0xFF) && px[1] == ((SHIMMY_LINK_RGB >> 8) & 0xFF) &&
-                  px[2] == (SHIMMY_LINK_RGB & 0xFF),
-              "the link is underlined in the link color");
+        check(at.kind == SHIMMY_DIALOG_HIT_LINK && at.enabled, "the badge hit tests to itself");
+        check(link->rect.x + link->rect.w < close->rect.x, "the badge sits left of the buttons");
+        check(link->rect.y >= h - 68 && link->rect.y + link->rect.h <= h, "the badge sits in the footer");
+        check(link->rect.w == SHIMMY_SUPPORT_BADGE_W && link->rect.h == SHIMMY_SUPPORT_BADGE_H,
+              "the badge region is exactly the 197 by 28 badge");
+        check(link->rect.x == shimmy_dialog_sidebar_width(&done, w) + 32,
+              "the badge starts at the content edge with no caption before it");
+        check(link->rect.y + link->rect.h / 2 == close->rect.y + close->rect.h / 2,
+              "the badge is centered on the button row");
+        const uint8_t *px = rgba + ((size_t)link->rect.y * (size_t)w + (size_t)link->rect.x) * 4u;
+        check(px[0] == 0xF5 && px[1] == 0x78 && px[2] == 0x73, "the badge draws its f57873 field");
+        int white = 0;
+        for (int y = link->rect.y; y < link->rect.y + link->rect.h; ++y)
+            for (int x = link->rect.x; x < link->rect.x + link->rect.w; ++x) {
+                const uint8_t *q = rgba + ((size_t)y * (size_t)w + (size_t)x) * 4u;
+                if (q[0] > 0xF0 && q[1] > 0xF0 && q[2] > 0xF0)
+                    white++;
+            }
+        check(white > 150, "the badge carries its white logo and lettering");
+        int blue = 0;
+        for (int y = h - 68; y < h; ++y)
+            for (int x = shimmy_dialog_sidebar_width(&done, w); x < w; ++x) {
+                const uint8_t *q = rgba + ((size_t)y * (size_t)w + (size_t)x) * 4u;
+                if (q[0] == 0x25 && q[1] == 0x63 && q[2] == 0xEB)
+                    blue++;
+            }
+        check(blue == 0, "no blue text URL is drawn");
         ShimmyDialogHit hv = *link;
-        check(shimmy_render_dialog(ctx, &done, &hv, 0, rgba, w, h, &layout), "hovered link renders");
-        check(px[0] == ((SHIMMY_LINK_HOVER_RGB >> 16) & 0xFF) && px[2] == (SHIMMY_LINK_HOVER_RGB & 0xFF),
-              "a hovered link darkens");
+        check(shimmy_render_dialog(ctx, &done, &hv, 0, rgba, w, h, &layout), "hovered badge renders");
+        check(px[0] == 0xF5 * 7 / 8 && px[1] == 0x78 * 7 / 8 && px[2] == 0x73 * 7 / 8, "a hovered badge darkens");
     }
 
     /* The branded sidebar: accent stripe, no library name in its footer, and the game icon. */
@@ -434,6 +449,9 @@ typedef struct {
     int closes;
     int clipboard_sets;
     char clipboard[256];
+    int hand_on;  /* Times the session asked for the pointing hand. */
+    int hand_off; /* Times it asked for the arrow back. */
+    bool hand;
 } Script;
 
 static Script g_script;
@@ -507,6 +525,16 @@ static bool script_clipboard(ShimmyLinuxWindow *w, const char *text, char *err, 
     return true;
 }
 
+static void script_pointer_hand(ShimmyLinuxWindow *w, bool hand)
+{
+    (void)w;
+    if (hand)
+        g_script.hand_on++;
+    else
+        g_script.hand_off++;
+    g_script.hand = hand;
+}
+
 static const ShimmyLinuxBackend g_script_backend = {
     .name = "script",
     .open = script_open,
@@ -516,6 +544,7 @@ static const ShimmyLinuxBackend g_script_backend = {
     .present = script_present,
     .close = script_close,
     .set_clipboard = script_clipboard,
+    .set_pointer_hand = script_pointer_hand,
 };
 
 static const ShimmyLinuxBackend *acquire_script(void *ctx, char *err, size_t err_cap)
@@ -631,8 +660,8 @@ static void test_linux_session(const char *scratch)
     check(g_script.next == 2, "Escape closed the dialog");
     free(cd);
 
-    /* Uninstall dialog: pick Remove Everything, Return to uninstall, click the support link on the
-     * completion screen, Return to close. */
+    /* Uninstall dialog: pick Remove Everything, Return to uninstall, point at and click the support
+     * badge on the completion screen, move off it, Return to close. */
     char dir[1024];
     build_portable(dir, sizeof dir, scratch);
     ShimmyUninstallEnv env;
@@ -646,18 +675,19 @@ static void test_linux_session(const char *scratch)
     done.choice_count = 0;
     done.button_count = 1;
     done.buttons[0] = (ShimmyDialogButton){"Close", SHIMMY_UNINSTALL_BTN_CLOSE, true, true};
-    done.link_caption = SHIMMY_SUPPORT_CAPTION;
     done.link_url = SHIMMY_DEFAULT_SUPPORT_URL;
     ShimmyRect link = hit_rect(&done, SHIMMY_DIALOG_HIT_LINK, 0);
-    check(link.x > 0, "the completion link rect is known");
+    check(link.x > 0, "the completion badge rect is known");
     memset(&g_script, 0, sizeof g_script);
     g_script.events[0] = click_at(hit_rect(&m, SHIMMY_DIALOG_HIT_CHOICE, 1));
     g_script.events[1] = key(SHIMMY_KEY_RETURN);
-    /* One motion lets the session draw the completion frame before the click lands. */
+    /* One motion lets the session draw the completion frame before the pointer reaches the badge. */
     g_script.events[2] = motion_at(5, 5);
-    g_script.events[3] = click_at(link);
-    g_script.events[4] = key(SHIMMY_KEY_RETURN);
-    g_script.count = 5;
+    g_script.events[3] = motion_at(link.x + link.w / 2, link.y + link.h / 2);
+    g_script.events[4] = click_at(link);
+    g_script.events[5] = motion_at(5, 5);
+    g_script.events[6] = key(SHIMMY_KEY_RETURN);
+    g_script.count = 7;
     g_script.model = &m;
     g_opens = 0;
     shimmy_linux_set_opener(fake_linux_open);
@@ -667,9 +697,11 @@ static void test_linux_session(const char *scratch)
     check(ud->plan.choice == SHIMMY_UNINSTALL_REMOVE_EVERYTHING, "the click picked Remove Everything");
     check(ud->ran && ud->succeeded && !shimmy_fs_exists(dir), "the worker removed the portable folder");
     check(g_opens == 1 && !g_open_folder && strcmp(g_open_target, "https://ko-fi.com/moalawi") == 0,
-          "clicking the completion link opens the ko-fi page in the browser");
-    check(!m.status_is_error, "the link click keeps the success status");
-    check(g_script.next == 5, "the last Return pressed Close");
+          "clicking the completion badge opens the ko-fi page in the browser");
+    check(g_script.hand_on == 1 && g_script.hand_off == 1 && !g_script.hand,
+          "the pointer turns into a hand over the badge and back to the arrow off it");
+    check(!m.status_is_error, "the badge click keeps the success status");
+    check(g_script.next == 7, "the last Return pressed Close");
     free(ud);
 
     /* No backend at all answers 1 with every cause. */

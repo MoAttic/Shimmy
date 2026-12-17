@@ -22,9 +22,13 @@ extern "C" {
 #define SHIMMY_DEFAULT_HEIGHT 560
 #define SHIMMY_MAX_HIT_REGIONS 24
 
-/* Web link text colors shared by every platform. */
-#define SHIMMY_LINK_RGB 0x2563EBu
-#define SHIMMY_LINK_HOVER_RGB 0x1D4ED8u
+/* Wizard content pane: the step title, the divider under it, then the step body. Steps carry no
+ * subtitle. On a successful Finish the launch checkbox and the support badge sit these many
+ * pixels under the body top. */
+#define SHIMMY_RENDER_HEADER_DIVIDER_Y 70
+#define SHIMMY_RENDER_BODY_Y 92
+#define SHIMMY_RENDER_FINISH_CHECK_DY 40
+#define SHIMMY_RENDER_FINISH_BADGE_DY 88
 
 /* ---- PNG and brand icon helpers (every platform) ---- */
 
@@ -42,6 +46,21 @@ const uint8_t *shimmy_brand_icon_png(const ShimmyGameDescriptor *desc, bool pref
 /* Decodes the header icon and scales it into out_rgba, size * size * 4 bytes. Answers false when the
  * descriptor has no icon or it does not decode. */
 bool shimmy_brand_icon_rgba(const ShimmyGameDescriptor *desc, bool prefer_game, int size, uint8_t *out_rgba);
+
+/* The clickable Ko-fi support badge on the installer Finish and uninstall completion screens. Its
+ * PNG is rasterized once from the badge SVG and embedded in the library, so nothing is fetched at
+ * run time. It is drawn 1:1 at this size. */
+#define SHIMMY_SUPPORT_BADGE_W 197
+#define SHIMMY_SUPPORT_BADGE_H 28
+/* Accessible name of the badge, the text it shows. */
+#define SHIMMY_SUPPORT_BADGE_LABEL "Support me on Ko-fi"
+
+/* Answers the embedded support badge PNG and writes its byte count to out_size when set. */
+const uint8_t *shimmy_support_badge_png(size_t *out_size);
+
+/* Decodes the support badge into out_rgba, SHIMMY_SUPPORT_BADGE_W * SHIMMY_SUPPORT_BADGE_H * 4
+ * bytes. A hovered badge is darkened for hover feedback. Answers false when it does not decode. */
+bool shimmy_support_badge_rgba(bool hovered, uint8_t *out_rgba);
 
 /* ---- Linux software renderer (Linux GUI builds only) ---- */
 
@@ -135,17 +154,10 @@ bool shimmy_draw_brand_icon(ShimmyRenderContext *ctx,
                             const ShimmyGameDescriptor *desc,
                             bool prefer_game);
 
-/* Draws underlined link text and answers its clickable rect, padded for an easy click. */
-ShimmyRect shimmy_draw_link(ShimmyRenderContext *ctx,
-                            uint8_t *rgba,
-                            int buf_w,
-                            int buf_h,
-                            int x,
-                            int y,
-                            int px_size,
-                            const char *text,
-                            int max_width,
-                            bool hovered);
+/* Draws the support badge 1:1 with its top left at x, y, darkened when hovered. Its clickable
+ * rect is x, y, SHIMMY_SUPPORT_BADGE_W, SHIMMY_SUPPORT_BADGE_H. Answers false when it did not
+ * decode and nothing was drawn. */
+bool shimmy_draw_support_badge(uint8_t *rgba, int buf_w, int buf_h, int x, int y, bool hovered);
 
 #ifdef __cplusplus
 }

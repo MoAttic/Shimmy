@@ -69,7 +69,11 @@ struct ShimmyLinuxWindow {
 
     struct wl_cursor_theme *cursor_theme;
     struct wl_cursor_image *cursor_image;
+    struct wl_cursor_image *hand_image; /* The pointing hand over a clickable badge. */
     struct wl_surface *cursor_surface;
+    bool hand;
+    bool pointer_inside;
+    uint32_t enter_serial;
     int pointer_x;
     int pointer_y;
     uint32_t press_serial;
@@ -255,16 +259,25 @@ static const struct zxdg_exported_v2_listener exported_listener = {exported_hand
 
 static void set_cursor(ShimmyLinuxWindow *w, uint32_t serial)
 {
-    if (!w->pointer || !w->cursor_image || !w->cursor_surface)
+    struct wl_cursor_image *img = (w->hand && w->hand_image) ? w->hand_image : w->cursor_image;
+    if (!w->pointer || !img || !w->cursor_surface)
         return;
-    struct wl_buffer *buf = wl_cursor_image_get_buffer(w->cursor_image);
+    struct wl_buffer *buf = wl_cursor_image_get_buffer(img);
     if (!buf)
         return;
-    wl_pointer_set_cursor(w->pointer, serial, w->cursor_surface, (int32_t)w->cursor_image->hotspot_x,
-                          (int32_t)w->cursor_image->hotspot_y);
+    wl_pointer_set_cursor(w->pointer, serial, w->cursor_surface, (int32_t)img->hotspot_x, (int32_t)img->hotspot_y);
     wl_surface_attach(w->cursor_surface, buf, 0, 0);
-    wl_surface_damage(w->cursor_surface, 0, 0, (int32_t)w->cursor_image->width, (int32_t)w->cursor_image->height);
+    wl_surface_damage(w->cursor_surface, 0, 0, (int32_t)img->width, (int32_t)img->height);
     wl_surface_commit(w->cursor_surface);
+}
+
+static void wl_set_pointer_hand(ShimmyLinuxWindow *w, bool hand)
+{
+    if (!w || w->hand == hand)
+        return;
+    w->hand = hand;
+    if (w->pointer_inside)
+        set_cursor(w, w->enter_serial);
 }
 
 static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *surface,
@@ -275,6 +288,8 @@ static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, str
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
     w->pointer_x = wl_fixed_to_int(sx);
     w->pointer_y = wl_fixed_to_int(sy);
+    w->pointer_inside = true;
+    w->enter_serial = serial;
     set_cursor(w, serial);
 }
 
@@ -284,6 +299,7 @@ static void pointer_leave(void *data, struct wl_pointer *p, uint32_t serial, str
     (void)serial;
     (void)surface;
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
+    w->pointer_inside = false;
     ShimmyLinuxEvent ev;
     memset(&ev, 0, sizeof ev);
     ev.type = SHIMMY_LEV_POINTER_MOTION;
@@ -950,6 +966,13 @@ static ShimmyLinuxWindow *wl_open_window(const ShimmyLinuxWindowConfig *cfg, cha
             w->cursor_image = c->images[0];
             w->cursor_surface = wl_compositor_create_surface(w->compositor);
         }
+        /* The pointing hand, under its freedesktop name first, then the X cursor font names. */
+        static const char *const hand_names[] = {"pointer", "hand2", "hand1", "pointing_hand"};
+        for (size_t i = 0; i < sizeof hand_names / sizeof hand_names[0] && !w->hand_image; ++i) {
+            struct wl_cursor *h = wl_cursor_theme_get_cursor(w->cursor_theme, hand_names[i]);
+            if (h && h->image_count > 0)
+                w->hand_image = h->images[0];
+        }
     }
 
     w->surface = wl_compositor_create_surface(w->compositor);
@@ -1073,6 +1096,7 @@ static const ShimmyLinuxBackend g_wayland_backend = {
     .parent_handle = wl_parent_handle,
     .close = wl_close_window,
     .set_clipboard = wl_set_clipboard,
+    .set_pointer_hand = wl_set_pointer_hand,
 };
 
 const ShimmyLinuxBackend *shimmy_linux_wayland_backend(void)

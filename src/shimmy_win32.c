@@ -23,6 +23,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
+#include "shimmy_win32_badge.h"
 #include "shimmy_win32_icon.h"
 
 #include <ctype.h>
@@ -48,18 +49,16 @@
 #define IDC_CHK_MENU 1009
 #define IDC_CHK_LAUNCH 1010
 #define IDC_PROGRESS_BAR 1011
-#define IDC_SUPPORT_CAPTION 1012
 #define IDC_SUPPORT_LINK 1013
 #define IDC_LIST_MEDIA 1014
 #define IDC_BTN_CLEAR_MEDIA 1015
 #define IDC_CHK_PORTABLE 1016
 
-/* Support panel on the Finish screen, under the launch checkbox. */
-#define SUPPORT_PANEL_Y 252
-#define SUPPORT_PANEL_H 66
+/* The step body starts under the title and its divider, as on Linux. Steps carry no subtitle. */
+#define BODY_Y SHIMMY_RENDER_BODY_Y
 
 /* Multi-media list box on Select Media. The status line sits under it. */
-#define MEDIA_LIST_Y 140
+#define MEDIA_LIST_Y (BODY_Y + 28)
 #define MEDIA_LIST_H 132
 
 #define WM_SHIMMY_PROGRESS (WM_APP + 1)
@@ -71,9 +70,8 @@ typedef struct {
     HFONT font_regular;
     HFONT font_bold;
     HFONT font_title;
-    HFONT font_link;
+    HFONT font_message;
     HBRUSH brush_content;
-    HBRUSH brush_card;
 
     HWND btn_cancel;
     HWND btn_back;
@@ -89,8 +87,7 @@ typedef struct {
     HWND chk_portable;
     HWND chk_launch;
     HWND progress_bar;
-    HWND support_caption;
-    HWND support_link;
+    HWND support_link; /* The clickable support badge. */
     uint8_t icon[48 * 48 * 4]; /* The descriptor icon scaled for the sidebar. */
     bool has_icon;
 
@@ -151,40 +148,10 @@ static bool win32_open_url(const char *url, void *ctx)
     return (INT_PTR)r > 32;
 }
 
-static int text_width(HWND hwnd, HFONT font, const wchar_t *text)
-{
-    HDC hdc = GetDC(hwnd);
-    HGDIOBJ old = SelectObject(hdc, font);
-    SIZE sz = {0, 0};
-    GetTextExtentPoint32W(hdc, text, (int)wcslen(text), &sz);
-    SelectObject(hdc, old);
-    ReleaseDC(hwnd, hdc);
-    return sz.cx;
-}
-
-/* Shows the support caption and link inside the Finish panel only after a successful install. */
+/* Shows the support badge under the launch checkbox only after a successful install. */
 static void sync_support_link(Win32Wizard *w)
 {
-    const char *url = shimmy_wizard_support_link(&w->state);
-    if (!url) {
-        ShowWindow(w->support_caption, SW_HIDE);
-        ShowWindow(w->support_link, SW_HIDE);
-        return;
-    }
-    RECT rc;
-    GetClientRect(w->hwnd, &rc);
-    int cx = SIDEBAR_W + 32;
-    int cw = rc.right - SIDEBAR_W - 64;
-    wchar_t wurl[1024];
-    utf8_to_wide_buf(url, wurl, 1024);
-    int lw = text_width(w->hwnd, w->font_link, wurl);
-    if (lw > cw - 48)
-        lw = cw - 48;
-    SetWindowTextW(w->support_link, wurl);
-    MoveWindow(w->support_link, cx + 32, SUPPORT_PANEL_Y + 34, lw + 2, 22, TRUE);
-    MoveWindow(w->support_caption, cx + 32, SUPPORT_PANEL_Y + 10, cw - 48, 20, TRUE);
-    ShowWindow(w->support_caption, SW_SHOW);
-    ShowWindow(w->support_link, SW_SHOW);
+    ShowWindow(w->support_link, shimmy_wizard_support_link(&w->state) ? SW_SHOW : SW_HIDE);
 }
 
 /* Refills the multi-media list box from the wizard state. */
@@ -495,22 +462,17 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
     int cx = SIDEBAR_W + 32;
     int cw = client.right - SIDEBAR_W - 64;
 
+    /* The step title alone, no subtitle. */
     wchar_t whead[128];
-    wchar_t wsub[256];
     utf8_to_wide_buf(shimmy_wizard_step_title(w->state.step), whead, 128);
-    utf8_to_wide_buf(shimmy_wizard_step_subtitle(w->state.step), wsub, 256);
 
     SelectObject(hdc, w->font_title);
     SetTextColor(hdc, RGB(0x0F, 0x17, 0x2A));
     RECT hr = {cx, 28, cx + cw, 58};
     DrawTextW(hdc, whead, -1, &hr, DT_LEFT | DT_SINGLELINE);
-
     SelectObject(hdc, w->font_regular);
-    SetTextColor(hdc, RGB(0x47, 0x55, 0x69));
-    RECT subr = {cx, 60, cx + cw, 84};
-    DrawTextW(hdc, wsub, -1, &subr, DT_LEFT | DT_SINGLELINE);
 
-    RECT hdiv = {cx, 90, cx + cw, 91};
+    RECT hdiv = {cx, SHIMMY_RENDER_HEADER_DIVIDER_Y, cx + cw, SHIMMY_RENDER_HEADER_DIVIDER_Y + 1};
     FillRect(hdc, &hdiv, br_div);
 
     /* Step-specific text and version badges */
@@ -522,7 +484,7 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
         wchar_t wlbl[192];
         utf8_to_wide_buf(lbl, wlbl, 192);
         SetTextColor(hdc, RGB(0x1E, 0x29, 0x3B));
-        RECT lr = {cx, 112, cx + cw, 134};
+        RECT lr = {cx, BODY_Y - 2, cx + cw, BODY_Y + 20};
         DrawTextW(hdc, wlbl, -1, &lr, DT_LEFT | DT_SINGLELINE);
 
         bool multi = w->state.desc && w->state.desc->multi_media;
@@ -534,15 +496,15 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
         bool failed = multi ? w->state.media_error : (!w->state.media_valid && w->state.media_path[0]);
         SetTextColor(hdc, failed ? RGB(0x99, 0x1B, 0x1B)
                                  : (w->state.media_valid ? RGB(0x14, 0x53, 0x2D) : RGB(0x47, 0x55, 0x69)));
-        int st_y = multi ? MEDIA_LIST_Y + MEDIA_LIST_H + 14 : 196;
+        int st_y = multi ? MEDIA_LIST_Y + MEDIA_LIST_H + 14 : BODY_Y + 84;
         RECT str = {cx, st_y, cx + cw, st_y + 40};
         DrawTextW(hdc, wst, -1, &str, DT_LEFT | DT_WORDBREAK);
     } else if (w->state.step == SHIMMY_STEP_DESTINATION) {
         SetTextColor(hdc, RGB(0x1E, 0x29, 0x3B));
-        RECT lr = {cx, 112, cx + cw, 134};
+        RECT lr = {cx, BODY_Y - 2, cx + cw, BODY_Y + 20};
         DrawTextW(hdc, L"Install folder", -1, &lr, DT_LEFT | DT_SINGLELINE);
 
-        RECT badge = {cx, 186, cx + cw, 234};
+        RECT badge = {cx, BODY_Y + 74, cx + cw, BODY_Y + 122};
         draw_version_badge_gdi(hdc, w, badge);
     } else if (w->state.step == SHIMMY_STEP_READY) {
         char media[SHIMMY_PATH_MAX];
@@ -562,50 +524,33 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
         wchar_t wsum[SHIMMY_PATH_MAX * 2 + 256];
         utf8_to_wide_buf(sum, wsum, (int)(sizeof wsum / sizeof wsum[0]));
         SetTextColor(hdc, RGB(0x0F, 0x17, 0x2A));
-        RECT sr = {cx, 116, cx + cw, 220};
+        RECT sr = {cx, BODY_Y + 2, cx + cw, BODY_Y + 106};
         DrawTextW(hdc, wsum, -1, &sr, DT_LEFT | DT_WORDBREAK);
 
-        RECT badge = {cx, 236, cx + cw, 284};
+        RECT badge = {cx, BODY_Y + 122, cx + cw, BODY_Y + 170};
         draw_version_badge_gdi(hdc, w, badge);
     } else if (w->state.step == SHIMMY_STEP_INSTALLING) {
         wchar_t wstage[256];
         utf8_to_wide_buf(w->state.progress_stage[0] ? w->state.progress_stage : "Installing...", wstage, 256);
         SetTextColor(hdc, RGB(0x1E, 0x29, 0x3B));
-        RECT sr = {cx, 130, cx + cw, 156};
+        RECT sr = {cx, BODY_Y + 16, cx + cw, BODY_Y + 42};
         DrawTextW(hdc, wstage, -1, &sr, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
     } else if (w->state.step == SHIMMY_STEP_FINISH) {
+        /* Success is one plain sentence. The launch checkbox and the badge controls sit under it. */
         char fmsg[SHIMMY_PATH_MAX + 256];
-        if (w->state.install_succeeded) {
-            snprintf(fmsg, sizeof fmsg, "%s is ready to play.\n%s",
-                     title_utf8, w->state.installed_binary_path);
-            SetTextColor(hdc, RGB(0x14, 0x53, 0x2D));
+        if (shimmy_wizard_success_text(&w->state, fmsg, sizeof fmsg)) {
+            SetTextColor(hdc, RGB(0x0F, 0x17, 0x2A));
+            SelectObject(hdc, w->font_message);
         } else {
             snprintf(fmsg, sizeof fmsg, "Installation did not complete.\n%s",
                      w->state.error_message[0] ? w->state.error_message : "Unknown error.");
             SetTextColor(hdc, RGB(0x99, 0x1B, 0x1B));
+            SelectObject(hdc, w->font_bold);
         }
         wchar_t wfmsg[SHIMMY_PATH_MAX + 256];
         utf8_to_wide_buf(fmsg, wfmsg, (int)(sizeof wfmsg / sizeof wfmsg[0]));
-        SelectObject(hdc, w->font_bold);
-        RECT fr = {cx, 120, cx + cw, 196};
+        RECT fr = {cx, BODY_Y - 2, cx + cw, BODY_Y + 74};
         DrawTextW(hdc, wfmsg, -1, &fr, DT_LEFT | DT_WORDBREAK);
-
-        if (shimmy_wizard_support_link(&w->state)) {
-            HBRUSH card = CreateSolidBrush(RGB(0xFF, 0xFF, 0xFF));
-            HPEN card_pen = CreatePen(PS_SOLID, 1, RGB(0xE2, 0xE8, 0xF0));
-            old_br = SelectObject(hdc, card);
-            old_pen = SelectObject(hdc, card_pen);
-            RoundRect(hdc, cx, SUPPORT_PANEL_Y, cx + cw, SUPPORT_PANEL_Y + SUPPORT_PANEL_H, 10, 10);
-            SelectObject(hdc, br_accent);
-            HPEN mark_pen = CreatePen(PS_SOLID, 1, accent);
-            SelectObject(hdc, mark_pen);
-            Ellipse(hdc, cx + 16, SUPPORT_PANEL_Y + 15, cx + 24, SUPPORT_PANEL_Y + 23);
-            SelectObject(hdc, old_br);
-            SelectObject(hdc, old_pen);
-            DeleteObject(card);
-            DeleteObject(card_pen);
-            DeleteObject(mark_pen);
-        }
     }
 
     DeleteObject(br_accent);
@@ -633,11 +578,10 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         w->font_title = CreateFontW(-22, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
                                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                     CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-        w->font_link = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, TRUE, FALSE,
-                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                   CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        w->font_message = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                      CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
         w->brush_content = CreateSolidBrush(RGB(0xF8, 0xFA, 0xFC));
-        w->brush_card = CreateSolidBrush(RGB(0xFF, 0xFF, 0xFF));
         w->has_icon = shimmy_brand_icon_rgba(w->state.desc, false, 48, w->icon);
 
         RECT rc;
@@ -648,56 +592,53 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 
         w->edit_media = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                         WS_CHILD | ES_AUTOHSCROLL | ES_READONLY,
-                                        cx, 140, cw - 114, 30, hwnd, (HMENU)IDC_EDIT_MEDIA, NULL, NULL);
+                                        cx, BODY_Y + 28, cw - 114, 30, hwnd, (HMENU)IDC_EDIT_MEDIA, NULL, NULL);
         bool multi = w->state.desc && w->state.desc->multi_media;
         w->btn_browse_media = CreateWindowW(L"BUTTON", multi ? L"Add..." : L"Browse...",
                                             WS_CHILD | BS_PUSHBUTTON,
-                                            cx + cw - 104, 140, 104, 30, hwnd, (HMENU)IDC_BTN_BROWSE_MEDIA, NULL, NULL);
+                                            cx + cw - 104, BODY_Y + 28, 104, 30, hwnd, (HMENU)IDC_BTN_BROWSE_MEDIA,
+                                            NULL, NULL);
         w->list_media = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"",
                                         WS_CHILD | WS_VSCROLL | LBS_NOINTEGRALHEIGHT | LBS_NOSEL,
                                         cx, MEDIA_LIST_Y, cw - 114, MEDIA_LIST_H, hwnd,
                                         (HMENU)IDC_LIST_MEDIA, NULL, NULL);
         w->btn_clear_media = CreateWindowW(L"BUTTON", L"Clear", WS_CHILD | BS_PUSHBUTTON,
-                                           cx + cw - 104, 178, 104, 30, hwnd, (HMENU)IDC_BTN_CLEAR_MEDIA, NULL, NULL);
+                                           cx + cw - 104, BODY_Y + 66, 104, 30, hwnd, (HMENU)IDC_BTN_CLEAR_MEDIA,
+                                           NULL, NULL);
 
         w->edit_dir = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                       WS_CHILD | ES_AUTOHSCROLL,
-                                      cx, 140, cw - 114, 30, hwnd, (HMENU)IDC_EDIT_DIR, NULL, NULL);
+                                      cx, BODY_Y + 28, cw - 114, 30, hwnd, (HMENU)IDC_EDIT_DIR, NULL, NULL);
         w->btn_browse_dir = CreateWindowW(L"BUTTON", L"Folder...",
                                           WS_CHILD | BS_PUSHBUTTON,
-                                          cx + cw - 104, 140, 104, 30, hwnd, (HMENU)IDC_BTN_BROWSE_DIR, NULL, NULL);
+                                          cx + cw - 104, BODY_Y + 28, 104, 30, hwnd, (HMENU)IDC_BTN_BROWSE_DIR,
+                                          NULL, NULL);
 
         w->chk_desktop = CreateWindowW(L"BUTTON", L"Create Desktop shortcut",
                                        WS_CHILD | BS_AUTOCHECKBOX,
-                                       cx, 256, cw, 24, hwnd, (HMENU)IDC_CHK_DESKTOP, NULL, NULL);
+                                       cx, BODY_Y + 144, cw, 24, hwnd, (HMENU)IDC_CHK_DESKTOP, NULL, NULL);
         w->chk_menu = CreateWindowW(L"BUTTON", L"Create Start Menu shortcut",
                                     WS_CHILD | BS_AUTOCHECKBOX,
-                                    cx, 288, cw, 24, hwnd, (HMENU)IDC_CHK_MENU, NULL, NULL);
+                                    cx, BODY_Y + 176, cw, 24, hwnd, (HMENU)IDC_CHK_MENU, NULL, NULL);
         w->chk_portable = CreateWindowW(L"BUTTON", L"Install portable mode",
                                         WS_CHILD | BS_AUTOCHECKBOX,
-                                        cx, 320, cw, 24, hwnd, (HMENU)IDC_CHK_PORTABLE, NULL, NULL);
+                                        cx, BODY_Y + 208, cw, 24, hwnd, (HMENU)IDC_CHK_PORTABLE, NULL, NULL);
 
         w->progress_bar = CreateWindowExW(0, PROGRESS_CLASSW, NULL,
                                           WS_CHILD | PBS_SMOOTH,
-                                          cx, 166, cw, 24, hwnd, (HMENU)IDC_PROGRESS_BAR, NULL, NULL);
+                                          cx, BODY_Y + 52, cw, 24, hwnd, (HMENU)IDC_PROGRESS_BAR, NULL, NULL);
         SendMessageW(w->progress_bar, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
 
+        /* Finish: the success sentence, a line break, this checkbox, then the badge under it. */
         wchar_t launch_lbl[160];
         wchar_t wtitle[128];
         utf8_to_wide_buf((w->state.desc && w->state.desc->title) ? w->state.desc->title : "Game", wtitle, 128);
         swprintf(launch_lbl, 160, L"Launch %ls now", wtitle);
         w->chk_launch = CreateWindowW(L"BUTTON", launch_lbl,
                                       WS_CHILD | BS_AUTOCHECKBOX,
-                                      cx, 214, cw, 24, hwnd, (HMENU)IDC_CHK_LAUNCH, NULL, NULL);
-
-        wchar_t wcaption[96];
-        utf8_to_wide_buf(SHIMMY_SUPPORT_CAPTION, wcaption, 96);
-        w->support_caption = CreateWindowW(L"STATIC", wcaption, WS_CHILD | SS_LEFT | SS_NOPREFIX,
-                                           cx + 32, SUPPORT_PANEL_Y + 10, cw - 48, 20, hwnd,
-                                           (HMENU)IDC_SUPPORT_CAPTION, NULL, NULL);
-        w->support_link = CreateWindowW(L"STATIC", L"", WS_CHILD | SS_LEFT | SS_NOPREFIX | SS_NOTIFY,
-                                        cx + 32, SUPPORT_PANEL_Y + 34, cw - 48, 22, hwnd,
-                                        (HMENU)IDC_SUPPORT_LINK, NULL, NULL);
+                                      cx, BODY_Y + SHIMMY_RENDER_FINISH_CHECK_DY + 2, cw, 24, hwnd,
+                                      (HMENU)IDC_CHK_LAUNCH, NULL, NULL);
+        w->support_link = shimmy_win32_badge_create(hwnd, IDC_SUPPORT_LINK, cx, BODY_Y + SHIMMY_RENDER_FINISH_BADGE_DY);
 
         w->btn_cancel = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                       cx, bar_y, 96, 34, hwnd, (HMENU)IDC_BTN_CANCEL, NULL, NULL);
@@ -713,32 +654,15 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         };
         for (size_t i = 0; i < sizeof ctrls / sizeof ctrls[0]; ++i)
             SendMessageW(ctrls[i], WM_SETFONT, (WPARAM)w->font_regular, TRUE);
-        SendMessageW(w->support_caption, WM_SETFONT, (WPARAM)w->font_regular, TRUE);
-        SendMessageW(w->support_link, WM_SETFONT, (WPARAM)w->font_link, TRUE);
 
         sync_controls_visibility(w);
         return 0;
     }
 
-    case WM_SETCURSOR:
-        if (w && (HWND)wp == w->support_link) {
-            SetCursor(LoadCursorW(NULL, IDC_HAND));
-            return TRUE;
-        }
-        break;
-
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLORBTN:
         if (w) {
             SetBkMode((HDC)wp, TRANSPARENT);
-            if ((HWND)lp == w->support_link) {
-                SetTextColor((HDC)wp, rgb_to_colorref(SHIMMY_LINK_RGB));
-                return (LRESULT)w->brush_card;
-            }
-            if ((HWND)lp == w->support_caption) {
-                SetTextColor((HDC)wp, RGB(0x47, 0x55, 0x69));
-                return (LRESULT)w->brush_card;
-            }
             return (LRESULT)w->brush_content;
         }
         break;
@@ -772,7 +696,7 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             w->state.create_menu_shortcut = (SendMessageW(w->chk_menu, BM_GETCHECK, 0, 0) == BST_CHECKED);
         } else if (id == IDC_CHK_LAUNCH) {
             w->state.launch_on_finish = (SendMessageW(w->chk_launch, BM_GETCHECK, 0, 0) == BST_CHECKED);
-        } else if (id == IDC_SUPPORT_LINK && code == STN_CLICKED) {
+        } else if (id == IDC_SUPPORT_LINK && code == BN_CLICKED) {
             shimmy_wizard_open_support_link(&w->state, win32_open_url, w);
         } else if (id == IDC_BTN_CANCEL) {
             if (!w->worker_active)
@@ -834,9 +758,8 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             if (w->font_regular) DeleteObject(w->font_regular);
             if (w->font_bold) DeleteObject(w->font_bold);
             if (w->font_title) DeleteObject(w->font_title);
-            if (w->font_link) DeleteObject(w->font_link);
+            if (w->font_message) DeleteObject(w->font_message);
             if (w->brush_content) DeleteObject(w->brush_content);
-            if (w->brush_card) DeleteObject(w->brush_card);
         }
         PostQuitMessage(0);
         return 0;

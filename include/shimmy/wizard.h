@@ -74,7 +74,9 @@ void shimmy_wizard_init(ShimmyWizardState *state, const ShimmyGameDescriptor *de
 void shimmy_wizard_destroy(ShimmyWizardState *state);
 
 const char *shimmy_wizard_step_title(ShimmyWizardStep step);
-const char *shimmy_wizard_step_subtitle(ShimmyWizardStep step);
+/* Writes "<title> has been successfully installed." on a successful Finish and answers true.
+ * Any other screen writes an empty string and answers false. Steps carry no subtitle. */
+bool shimmy_wizard_success_text(const ShimmyWizardState *state, char *out, size_t out_cap);
 
 bool shimmy_wizard_set_media(ShimmyWizardState *state, const char *media_path);
 

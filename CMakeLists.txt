@@ -121,6 +121,20 @@ else()
     list(APPEND SHIMMY_SOURCES src/shimmy_dialog_none.c)
 endif()
 
+# The Ko-fi support badge, rasterized once from its SVG, ships inside the library as PNG bytes.
+set(SHIMMY_BADGE_PNG "${CMAKE_CURRENT_SOURCE_DIR}/assets/kofi-badge.png")
+set(SHIMMY_BADGE_C "${CMAKE_CURRENT_BINARY_DIR}/generated/shimmy_support_badge_png.c")
+add_custom_command(
+    OUTPUT "${SHIMMY_BADGE_C}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+    COMMAND ${CMAKE_COMMAND} "-DIN=${SHIMMY_BADGE_PNG}" "-DOUT=${SHIMMY_BADGE_C}"
+        -DSYMBOL=shimmy_support_badge_png_bytes -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyEmbedFile.cmake"
+    DEPENDS "${SHIMMY_BADGE_PNG}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyEmbedFile.cmake"
+    COMMENT "Embedding the support badge PNG"
+    VERBATIM
+)
+list(APPEND SHIMMY_SOURCES "${SHIMMY_BADGE_C}")
+
 add_library(shimmy STATIC ${SHIMMY_SOURCES})
 target_include_directories(shimmy PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

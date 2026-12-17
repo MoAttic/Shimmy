@@ -25,8 +25,19 @@ import java.util.Properties;
  * supportUrl.
  */
 public final class ShimmyAndroidConfig {
-    /** Support page linked at the end of install and uninstall when a port names none. */
+    /** Support page the Ko-fi badge opens at the end of install and uninstall when a port names none. */
     public static final String DEFAULT_SUPPORT_URL = "https://ko-fi.com/moalawi";
+
+    /**
+     * The clickable Ko-fi support badge, a PNG rasterized from the badge SVG that every installer
+     * APK carries in its assets. Nothing is fetched at run time.
+     */
+    public static final String SUPPORT_BADGE_ASSET = "shimmy-kofi-badge.png";
+    /** The badge's accessible name, the text it shows. */
+    public static final String SUPPORT_BADGE_LABEL = "Support me on Ko-fi";
+    /** The badge's size in dp, the size of the badge SVG. */
+    public static final int SUPPORT_BADGE_WIDTH_DP = 197;
+    public static final int SUPPORT_BADGE_HEIGHT_DP = 28;
 
     /** Asset the installer APK carries its declarative config in. */
     public static final String PROPERTIES_ASSET = "shimmy-installer.properties";

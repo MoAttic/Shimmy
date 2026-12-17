@@ -237,6 +237,39 @@ static void test_support_link(void)
     check(shimmy_wizard_support_link(NULL) == NULL, "NULL state shows no link");
 }
 
+/* Steps carry no subtitle. A successful Finish says one sentence, nothing else says it. */
+static void test_success_text(void)
+{
+    ShimmyGameDescriptor desc;
+    memset(&desc, 0, sizeof desc);
+    desc.id = "okgame";
+    desc.title = "OK Game";
+    desc.version = "1.0.0";
+    ShimmyWizardState st;
+    memset(&st, 0, sizeof st);
+    st.desc = &desc;
+    char out[192];
+    for (int i = 0; i < (int)SHIMMY_STEP_FINISH; ++i) {
+        st.step = (ShimmyWizardStep)i;
+        st.install_succeeded = true;
+        check(!shimmy_wizard_success_text(&st, out, sizeof out) && out[0] == '\0',
+              "no success sentence before Finish");
+    }
+    st.step = SHIMMY_STEP_FINISH;
+    st.install_succeeded = false;
+    check(!shimmy_wizard_success_text(&st, out, sizeof out) && out[0] == '\0', "a failed Finish has no sentence");
+    st.install_succeeded = true;
+    check(shimmy_wizard_success_text(&st, out, sizeof out) &&
+              strcmp(out, "OK Game has been successfully installed.") == 0,
+          "a successful Finish says the game has been successfully installed");
+    check(strstr(out, "Shimmy") == NULL && strstr(out, "shimmy") == NULL, "the sentence never names the library");
+    desc.title = NULL;
+    check(shimmy_wizard_success_text(&st, out, sizeof out) && strcmp(out, "Game has been successfully installed.") == 0,
+          "an untitled game reads Game");
+    check(!shimmy_wizard_success_text(NULL, out, sizeof out) && out[0] == '\0', "NULL state writes nothing");
+    check(!shimmy_wizard_success_text(&st, NULL, 0), "no buffer answers false");
+}
+
 static void on_prog(int pct, const char *stage, void *userdata)
 {
     (void)stage;
@@ -676,6 +709,7 @@ int main(void)
     check(after_install && strcmp(after_install, SHIMMY_DEFAULT_SUPPORT_URL) == 0,
           "a real install ends on the support link");
     test_support_link();
+    test_success_text();
     test_multi_media_list();
     test_multi_media_install(tmp_root);
     test_installer_main(tmp_root);

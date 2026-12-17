@@ -8,13 +8,15 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
-import android.graphics.Paint;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -70,41 +72,40 @@ final class ShimmyUi {
         return dark ? Color.rgb(74, 222, 128) : Color.rgb(21, 128, 61);
     }
 
-    int linkText() {
-        return dark ? Color.rgb(96, 165, 250) : Color.rgb(37, 99, 235);
-    }
-
     /**
-     * A small card with the support caption and an underlined link that opens url in the system
-     * browser. Starts hidden. The caller shows it when the screen has finished.
+     * The clickable Ko-fi support badge from the APK assets, at its own size, that opens url in the
+     * system browser. It darkens while pressed, hovered or focused and shows the hand pointer. Starts
+     * hidden. The caller shows it when the screen has finished.
      */
-    LinearLayout supportPanel(String url, int accentArgb) {
-        LinearLayout panel = new LinearLayout(activity);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(14), dp(12), dp(14), dp(12));
-        panel.setBackground(box(surface(), stroke(), 10));
-
-        LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        View mark = new View(activity);
-        mark.setBackground(box(accentArgb, 0, 4));
-        LinearLayout.LayoutParams markLp = new LinearLayout.LayoutParams(dp(8), dp(8));
-        markLp.rightMargin = dp(8);
-        row.addView(mark, markLp);
-        row.addView(text(ShimmyCrashReport.SUPPORT_CAPTION, 13, secondaryText(), false));
-        panel.addView(row);
-
-        TextView link = text(url, 15, linkText(), false);
-        link.setPaintFlags(link.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
-        link.setPadding(dp(16), dp(6), 0, dp(2));
-        link.setClickable(true);
-        link.setFocusable(true);
-        link.setContentDescription(ShimmyCrashReport.SUPPORT_CAPTION + ", " + url);
-        link.setOnClickListener(v -> openUrl(url));
-        panel.addView(link);
-        panel.setVisibility(View.GONE);
-        return panel;
+    View supportBadge(String url) {
+        ImageView badge = new ImageView(activity) {
+            @Override
+            protected void drawableStateChanged() {
+                super.drawableStateChanged();
+                if (isPressed() || isHovered() || isFocused()) {
+                    setColorFilter(Color.argb(32, 0, 0, 0), PorterDuff.Mode.SRC_ATOP);
+                } else {
+                    clearColorFilter();
+                }
+            }
+        };
+        Bitmap bmp = loadIcon(ShimmyAndroidConfig.SUPPORT_BADGE_ASSET);
+        if (bmp != null) {
+            badge.setImageBitmap(bmp);
+        }
+        badge.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        badge.setAdjustViewBounds(true);
+        badge.setLayoutParams(new LinearLayout.LayoutParams(dp(ShimmyAndroidConfig.SUPPORT_BADGE_WIDTH_DP),
+            dp(ShimmyAndroidConfig.SUPPORT_BADGE_HEIGHT_DP)));
+        badge.setClickable(true);
+        badge.setFocusable(true);
+        badge.setContentDescription(ShimmyAndroidConfig.SUPPORT_BADGE_LABEL);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            badge.setPointerIcon(PointerIcon.getSystemIcon(activity, PointerIcon.TYPE_HAND));
+        }
+        badge.setOnClickListener(v -> openUrl(url));
+        badge.setVisibility(View.GONE);
+        return badge;
     }
 
     /** Opens url in the system browser, or names it in a toast when no browser answers. */

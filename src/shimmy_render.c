@@ -248,23 +248,23 @@ int shimmy_draw_text(ShimmyRenderContext *ctx,
     return pen_x - x;
 }
 
-ShimmyRect shimmy_draw_link(ShimmyRenderContext *ctx,
-                            uint8_t *rgba,
-                            int buf_w,
-                            int buf_h,
-                            int x,
-                            int y,
-                            int px_size,
-                            const char *text,
-                            int max_width,
-                            bool hovered)
+bool shimmy_draw_support_badge(uint8_t *rgba, int buf_w, int buf_h, int x, int y, bool hovered)
 {
-    uint32_t rgb = hovered ? SHIMMY_LINK_HOVER_RGB : SHIMMY_LINK_RGB;
-    int tw = shimmy_draw_text(ctx, rgba, buf_w, buf_h, x, y, px_size, rgb, text, max_width);
-    ShimmyRect underline = {x, y + px_size + 1, tw, hovered ? 2 : 1};
-    shimmy_draw_fill_rect(rgba, buf_w, buf_h, underline, 0xFF000000u | rgb);
-    ShimmyRect hit = {x - 4, y - 5, tw + 8, px_size + 12};
-    return hit;
+    /* The badge decodes once per state and stays for the process: it is the same embedded PNG. */
+    static uint8_t pixels[2][SHIMMY_SUPPORT_BADGE_W * SHIMMY_SUPPORT_BADGE_H * 4];
+    static int decoded[2]; /* 0 not tried, 1 ready, -1 failed. */
+    int k = hovered ? 1 : 0;
+    if (decoded[k] == 0)
+        decoded[k] = shimmy_support_badge_rgba(hovered, pixels[k]) ? 1 : -1;
+    if (decoded[k] < 0 || !rgba)
+        return false;
+    for (int dy = 0; dy < SHIMMY_SUPPORT_BADGE_H; ++dy) {
+        for (int dx = 0; dx < SHIMMY_SUPPORT_BADGE_W; ++dx) {
+            const uint8_t *p = pixels[k] + ((size_t)dy * SHIMMY_SUPPORT_BADGE_W + (size_t)dx) * 4u;
+            blend_pixel(rgba, buf_w, buf_h, x + dx, y + dy, p[0], p[1], p[2], p[3]);
+        }
+    }
+    return true;
 }
 
 static uint32_t brand_text_for(uint32_t rgb)
@@ -638,19 +638,17 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
         rail_y += 46;
     }
 
-    /* Right pane header */
+    /* Right pane header: the step title alone, no subtitle. */
     int cx = sidebar_w + 32;
     int cw = width - sidebar_w - 64;
     shimmy_draw_text(ctx, rgba_out, width, height, cx, 32, 22, 0x0F172Au,
                      shimmy_wizard_step_title(state->step), cw);
-    shimmy_draw_text(ctx, rgba_out, width, height, cx, 64, 13, 0x475569u,
-                     shimmy_wizard_step_subtitle(state->step), cw);
 
-    ShimmyRect hdr_div = {cx, 92, cw, 1};
+    ShimmyRect hdr_div = {cx, SHIMMY_RENDER_HEADER_DIVIDER_Y, cw, 1};
     shimmy_draw_fill_rect(rgba_out, width, height, hdr_div, 0xFFE2E8F0u);
 
     /* Right pane step content */
-    int body_y = 114;
+    int body_y = SHIMMY_RENDER_BODY_Y;
 
     if (state->step == SHIMMY_STEP_SELECT_MEDIA && desc->multi_media) {
         draw_media_list_step(ctx, state, hovered, rgba_out, width, height, cx, cw, body_y, layout_out);
@@ -805,35 +803,24 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
         }
     } else if (state->step == SHIMMY_STEP_FINISH) {
         ShimmyRect banner = {cx, body_y, cw, 76};
-        if (state->install_succeeded) {
-            shimmy_draw_rounded_rect(rgba_out, width, height, banner, 8, 0xFFE7F7EEu);
-            shimmy_draw_stroke_rect(rgba_out, width, height, banner, 0xFF86EFACu);
-            char ok_title[160];
-            snprintf(ok_title, sizeof ok_title, "%s is ready to play.", title);
-            shimmy_draw_text(ctx, rgba_out, width, height, banner.x + 16, banner.y + 16, 16, 0x14532Du,
-                             ok_title, banner.w - 32);
-            shimmy_draw_text(ctx, rgba_out, width, height, banner.x + 16, banner.y + 44, 13, 0x166534u,
-                             state->installed_binary_path, banner.w - 32);
+        char ok_text[192];
+        if (shimmy_wizard_success_text(state, ok_text, sizeof ok_text)) {
+            /* One plain sentence, a line break, the launch checkbox, then the badge under it. */
+            shimmy_draw_text(ctx, rgba_out, width, height, cx, body_y, 16, 0x0F172Au, ok_text, cw);
 
             char launch_lbl[160];
             snprintf(launch_lbl, sizeof launch_lbl, "Launch %s now", title);
-            ShimmyRect chk_launch = {cx, body_y + 104, cw, 28};
+            ShimmyRect chk_launch = {cx, body_y + SHIMMY_RENDER_FINISH_CHECK_DY, cw, 28};
             draw_checkbox(ctx, rgba_out, width, height, chk_launch, state->launch_on_finish, accent,
                           launch_lbl);
             add_hit(layout_out, SHIMMY_CTRL_TOGGLE_LAUNCH, chk_launch, true);
 
-            const char *support = shimmy_wizard_support_link(state);
-            if (support) {
-                ShimmyRect panel = {cx, body_y + 150, cw, 66};
-                shimmy_draw_rounded_rect(rgba_out, width, height, panel, 8, 0xFFFFFFFFu);
-                shimmy_draw_stroke_rect(rgba_out, width, height, panel, 0xFFE2E8F0u);
-                ShimmyRect mark = {panel.x + 16, panel.y + 15, 8, 8};
-                shimmy_draw_rounded_rect(rgba_out, width, height, mark, 4, 0xFF000000u | accent);
-                shimmy_draw_text(ctx, rgba_out, width, height, panel.x + 32, panel.y + 11, 13, 0x475569u,
-                                 SHIMMY_SUPPORT_CAPTION, panel.w - 48);
-                ShimmyRect link = shimmy_draw_link(ctx, rgba_out, width, height, panel.x + 32, panel.y + 36, 14,
-                                                   support, panel.w - 48, hovered == SHIMMY_CTRL_SUPPORT_LINK);
-                add_hit(layout_out, SHIMMY_CTRL_SUPPORT_LINK, link, true);
+            if (shimmy_wizard_support_link(state)) {
+                ShimmyRect badge = {cx, body_y + SHIMMY_RENDER_FINISH_BADGE_DY, SHIMMY_SUPPORT_BADGE_W,
+                                    SHIMMY_SUPPORT_BADGE_H};
+                if (shimmy_draw_support_badge(rgba_out, width, height, badge.x, badge.y,
+                                              hovered == SHIMMY_CTRL_SUPPORT_LINK))
+                    add_hit(layout_out, SHIMMY_CTRL_SUPPORT_LINK, badge, true);
             }
         } else {
             shimmy_draw_rounded_rect(rgba_out, width, height, banner, 8, 0xFFFEF2F2u);

@@ -44,7 +44,7 @@ public class ShimmyUninstallActivity extends Activity {
     private TextView status;
     private Button uninstall;
     private Button cancel;
-    private View supportPanel;
+    private View supportBadge;
     private boolean systemDialogOpen;
     private int failedFiles;
 
@@ -106,11 +106,9 @@ public class ShimmyUninstallActivity extends Activity {
             ViewGroup.LayoutParams.WRAP_CONTENT);
         stLp.topMargin = ui.dp(10);
         card.addView(status, stLp);
-        supportPanel = ui.supportPanel(config.getSupportUrl(), config.getAccentArgb());
-        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT);
-        spLp.topMargin = ui.dp(14);
-        card.addView(supportPanel, spLp);
+        supportBadge = ui.supportBadge(config.getSupportUrl());
+        ((LinearLayout.LayoutParams) supportBadge.getLayoutParams()).topMargin = ui.dp(14);
+        card.addView(supportBadge);
         root.addView(card, ui.cardParams());
 
         uninstall = ui.button("Uninstall", true, config.getAccentArgb());
@@ -177,7 +175,7 @@ public class ShimmyUninstallActivity extends Activity {
             status.setText(config.getTitle() + " is uninstalled.");
             status.setTextColor(ui.successText());
         }
-        supportPanel.setVisibility(config.supportLinkAfterUninstall(failedFiles) != null
+        supportBadge.setVisibility(config.supportLinkAfterUninstall(failedFiles) != null
             ? View.VISIBLE : View.GONE);
     }
 
@@ -197,7 +195,7 @@ public class ShimmyUninstallActivity extends Activity {
     private void runUninstall() {
         final ShimmyUninstallPlan p = plan();
         uninstall.setEnabled(false);
-        supportPanel.setVisibility(View.GONE);
+        supportBadge.setVisibility(View.GONE);
         status.setText("Removing installer files...");
         worker.execute(() -> {
             final int failed = p.executeFiles();

@@ -67,22 +67,15 @@ const char *shimmy_wizard_step_title(ShimmyWizardStep step)
     }
 }
 
-const char *shimmy_wizard_step_subtitle(ShimmyWizardStep step)
+bool shimmy_wizard_success_text(const ShimmyWizardState *state, char *out, size_t out_cap)
 {
-    switch (step) {
-    case SHIMMY_STEP_SELECT_MEDIA:
-        return "Choose your original game media to extract assets.";
-    case SHIMMY_STEP_DESTINATION:
-        return "Choose an install folder and installation options.";
-    case SHIMMY_STEP_READY:
-        return "Review your settings before installation begins.";
-    case SHIMMY_STEP_INSTALLING:
-        return "Extracting assets and setting up the game binary.";
-    case SHIMMY_STEP_FINISH:
-        return "Setup summary and launch options.";
-    default:
-        return "";
-    }
+    if (!out || out_cap == 0)
+        return false;
+    out[0] = '\0';
+    if (!state || state->step != SHIMMY_STEP_FINISH || !state->install_succeeded)
+        return false;
+    snprintf(out, out_cap, "%s has been successfully installed.", shimmy_display_title(state->desc));
+    return true;
 }
 
 void shimmy_wizard_refresh_version(ShimmyWizardState *state)

@@ -16,6 +16,7 @@
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
+#include <X11/cursorfont.h>
 #include <X11/keysym.h>
 
 /* Every Xlib function the backend calls. The table carries the header's own prototypes. */
@@ -45,7 +46,11 @@
     F(XChangeProperty)        \
     F(XSendEvent)             \
     F(XSetSelectionOwner)     \
-    F(XGetSelectionOwner)
+    F(XGetSelectionOwner)     \
+    F(XCreateFontCursor)      \
+    F(XDefineCursor)          \
+    F(XUndefineCursor)        \
+    F(XFreeCursor)
 
 typedef struct {
 #define SHIMMY_XLIB_FIELD(fn) __typeof__(fn) *fn;
@@ -76,7 +81,24 @@ struct ShimmyLinuxWindow {
     Time last_input_time;
     char *clip_text;
     size_t clip_len;
+
+    Cursor hand_cursor; /* The pointing hand over a clickable badge, made on first use. */
 };
+
+static void x11_set_pointer_hand(ShimmyLinuxWindow *w, bool hand)
+{
+    if (!w || !w->dpy || !w->win)
+        return;
+    if (hand) {
+        if (!w->hand_cursor)
+            w->hand_cursor = X.XCreateFontCursor(w->dpy, XC_hand2);
+        if (w->hand_cursor)
+            X.XDefineCursor(w->dpy, w->win, w->hand_cursor);
+    } else {
+        X.XUndefineCursor(w->dpy, w->win);
+    }
+    X.XFlush(w->dpy);
+}
 
 static void x11_close(ShimmyLinuxWindow *w)
 {
@@ -89,6 +111,8 @@ static void x11_close(ShimmyLinuxWindow *w)
     }
     free(w->xbuf);
     if (w->dpy) {
+        if (w->hand_cursor)
+            X.XFreeCursor(w->dpy, w->hand_cursor);
         if (w->gc)
             X.XFreeGC(w->dpy, w->gc);
         if (w->win)
@@ -385,6 +409,7 @@ static const ShimmyLinuxBackend g_x11_backend = {
     .parent_handle = x11_parent_handle,
     .close = x11_close,
     .set_clipboard = x11_set_clipboard,
+    .set_pointer_hand = x11_set_pointer_hand,
 };
 
 void shimmy_linux_x11_release(void)

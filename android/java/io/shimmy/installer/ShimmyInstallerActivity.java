@@ -69,7 +69,8 @@ public class ShimmyInstallerActivity extends Activity {
     private Button installApkButton;
     private Button launchGameButton;
     private Button uninstallGameButton;
-    private View supportPanel;
+    private TextView successView;
+    private View supportBadge;
 
     /** The port's installer config. The default reads assets/shimmy-installer.properties. */
     protected ShimmyAndroidConfig createShimmyConfig() {
@@ -316,23 +317,24 @@ public class ShimmyInstallerActivity extends Activity {
         LinearLayout card = createCard();
         card.addView(sectionHeading("3. Install and Play"));
 
-        TextView note = new TextView(this);
-        note.setText("Installs " + config.getTitle() + " (" + config.getGamePackageId()
-            + ") as a standalone app signed with your local device key.");
-        note.setTextColor(secondaryTextColor());
-        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nLp.topMargin = dp(6);
-        nLp.bottomMargin = dp(12);
-        card.addView(note, nLp);
-
         installApkButton = styledButton("Install Game APK", config.getAccentArgb(), Color.WHITE);
         installApkButton.setOnClickListener(v -> promptInstallApk());
         LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        iLp.topMargin = dp(12);
         iLp.bottomMargin = dp(10);
         card.addView(installApkButton, iLp);
+
+        // Finish: one plain sentence once the game is on the device, then Launch, then the badge.
+        successView = new TextView(this);
+        successView.setTextColor(primaryTextColor());
+        successView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = dp(4);
+        sLp.bottomMargin = dp(12);
+        card.addView(successView, sLp);
+        successView.setVisibility(View.GONE);
 
         launchGameButton = styledButton("Launch " + config.getTitle(),
             darkMode ? Color.rgb(38, 46, 64) : Color.rgb(226, 232, 240), primaryTextColor());
@@ -348,11 +350,9 @@ public class ShimmyInstallerActivity extends Activity {
         uLp.topMargin = dp(10);
         card.addView(uninstallGameButton, uLp);
 
-        supportPanel = new ShimmyUi(this).supportPanel(config.getSupportUrl(), config.getAccentArgb());
-        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        spLp.topMargin = dp(14);
-        card.addView(supportPanel, spLp);
+        supportBadge = new ShimmyUi(this).supportBadge(config.getSupportUrl());
+        ((LinearLayout.LayoutParams) supportBadge.getLayoutParams()).topMargin = dp(16);
+        card.addView(supportBadge);
         return card;
     }
 
@@ -447,7 +447,10 @@ public class ShimmyInstallerActivity extends Activity {
         launchGameButton.setEnabled(launch != null);
         uninstallGameButton.setVisibility(state.isUninstallOffered() ? View.VISIBLE : View.GONE);
         uninstallGameButton.setEnabled(state.isUninstallEnabled());
-        supportPanel.setVisibility(state.getSupportLink() != null ? View.VISIBLE : View.GONE);
+        String success = state.getSuccessText();
+        successView.setText(success == null ? "" : success);
+        successView.setVisibility(success != null ? View.VISIBLE : View.GONE);
+        supportBadge.setVisibility(state.getSupportLink() != null ? View.VISIBLE : View.GONE);
     }
 
     private void openMediaPicker() {

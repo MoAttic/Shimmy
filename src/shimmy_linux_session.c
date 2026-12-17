@@ -677,6 +677,10 @@ static void on_event(void *userdata, const ShimmyLinuxEvent *ev)
     case SHIMMY_LEV_POINTER_MOTION: {
         ShimmyControlId h = shimmy_render_hit_test(&s->layout, ev->x, ev->y);
         if (h != s->ropts.hovered) {
+            bool was_badge = s->ropts.hovered == SHIMMY_CTRL_SUPPORT_LINK;
+            bool on_badge = h == SHIMMY_CTRL_SUPPORT_LINK;
+            if (was_badge != on_badge && s->be->set_pointer_hand)
+                s->be->set_pointer_hand(s->win, on_badge);
             s->ropts.hovered = h;
             s->dirty = true;
         }

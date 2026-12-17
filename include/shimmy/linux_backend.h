@@ -93,6 +93,9 @@ typedef struct ShimmyLinuxBackend {
     /* Offers UTF-8 text as the clipboard selection after a user input event. The window keeps
      * serving it until another client takes the selection or the window closes. NULL for none. */
     bool (*set_clipboard)(ShimmyLinuxWindow *win, const char *text, char *err, size_t err_cap);
+    /* Shows the pointing hand while hand is true, as over the clickable support badge, else the
+     * arrow. NULL when the backend keeps one cursor. */
+    void (*set_pointer_hand)(ShimmyLinuxWindow *win, bool hand);
 } ShimmyLinuxBackend;
 
 /* Native Wayland backend (xdg-shell, wl_shm, wl_seat, xkbcommon). */

@@ -243,22 +243,13 @@ bool shimmy_render_dialog(ShimmyRenderContext *ctx,
     if (bx < cx)
         bx = cx;
 
-    /* Footer link, left of the buttons. */
-    if (m->link_url && m->link_url[0]) {
-        int ly = height - 52 + (BUTTON_H - 14) / 2 - 1;
-        int lx = cx;
-        int room = bx - 16 - lx;
-        if (m->link_caption && m->link_caption[0] && room > 0) {
-            char cap[96];
-            snprintf(cap, sizeof cap, "%s:", m->link_caption);
-            lx += shimmy_draw_text(ctx, rgba, width, height, lx, ly + 1, 13, 0x475569u, cap, room) + 8;
-            room = bx - 16 - lx;
-        }
-        if (room > 0) {
-            bool hv = is_hovered(hovered, SHIMMY_DIALOG_HIT_LINK, 0);
-            ShimmyRect r = shimmy_draw_link(ctx, rgba, width, height, lx, ly, 14, m->link_url, room, hv);
+    /* Support badge at the footer left, centered on the button row. */
+    if (m->link_url && m->link_url[0] && bx - 16 - cx >= SHIMMY_SUPPORT_BADGE_W) {
+        ShimmyRect r = {cx, height - 52 + (BUTTON_H - SHIMMY_SUPPORT_BADGE_H) / 2, SHIMMY_SUPPORT_BADGE_W,
+                        SHIMMY_SUPPORT_BADGE_H};
+        bool hv = is_hovered(hovered, SHIMMY_DIALOG_HIT_LINK, 0);
+        if (shimmy_draw_support_badge(rgba, width, height, r.x, r.y, hv))
             add_hit(layout, SHIMMY_DIALOG_HIT_LINK, 0, r, true);
-        }
     }
 
     for (size_t i = 0; i < m->button_count && i < SHIMMY_DIALOG_MAX_BUTTONS; ++i) {

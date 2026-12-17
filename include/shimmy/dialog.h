@@ -69,9 +69,8 @@ struct ShimmyDialogModel {
     bool busy; /* Set while work runs. Every button and choice is disabled. */
     bool plain; /* No brand sidebar: the content fills the window, as the crash report shows. */
 
-    /* Optional web link at the footer left, e.g. the support page after an uninstall.
-     * A NULL link_url hides it. link_caption is the plain text before the link. */
-    const char *link_caption;
+    /* Optional support page behind the clickable support badge at the footer left, shown after
+     * an uninstall. A NULL link_url hides the badge. */
     const char *link_url;
 
     ShimmyDialogAfter (*on_button)(ShimmyDialogModel *m, int id, ShimmyDialogHost *host);

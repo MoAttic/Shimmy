@@ -300,7 +300,13 @@ public final class ShimmyAndroidTests {
               "the crash summary carries no reassurance filler");
         check(!namesLibrary(summary), "the crash summary never names the library");
         check(!namesLibrary(ShimmyLocalSigningKey.FALLBACK_COMMON_NAME), "the signing fallback never names the library");
-        check(!namesLibrary(ShimmyCrashReport.SUPPORT_CAPTION), "the support caption never names the library");
+        check(!namesLibrary(ShimmyAndroidConfig.SUPPORT_BADGE_LABEL), "the support badge label never names the library");
+        check(ShimmyAndroidConfig.SUPPORT_BADGE_LABEL.equals("Support me on Ko-fi"),
+              "the support badge's accessible name is its text");
+        check(ShimmyAndroidConfig.SUPPORT_BADGE_ASSET.equals("shimmy-kofi-badge.png"),
+              "the support badge ships as an installer asset");
+        check(ShimmyAndroidConfig.SUPPORT_BADGE_WIDTH_DP == 197 && ShimmyAndroidConfig.SUPPORT_BADGE_HEIGHT_DP == 28,
+              "the support badge keeps the SVG size");
         check(!namesLibrary(ShimmyWizardState.Step.FINISH.getTitle()), "step titles never name the library");
     }
 
@@ -374,9 +380,15 @@ public final class ShimmyAndroidTests {
         st.finishBuildFailure("disk full");
         check(st.getStep() == ShimmyWizardState.Step.FINISH && st.getSupportLink() == null,
               "a failed build shows no support link");
+        check(st.getSuccessText() == null, "a failed build has no success sentence");
         st.finishBuildSuccess("/tmp/custom.apk");
         check("https://example.org/support-custom".equals(st.getSupportLink()),
               "a successful build shows the support link");
+        check(st.getSuccessText() == null, "no success sentence until the game is on the device");
+        st.setGameInstalled(true);
+        check("Custom has been successfully installed.".equals(st.getSuccessText()),
+              "Finish says the game has been successfully installed");
+        check(!namesLibrary(st.getSuccessText()), "the success sentence never names the library");
     }
 
     private static void testWizardState() {

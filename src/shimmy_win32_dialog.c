@@ -19,6 +19,7 @@
 #include <commctrl.h>
 #include <shellapi.h>
 
+#include "shimmy_win32_badge.h"
 #include "shimmy_win32_icon.h"
 
 #include <stdbool.h>
@@ -34,7 +35,6 @@
 #define IDC_BUTTON0 2001
 #define IDC_CHOICE0 2101
 #define IDC_BODY 2201
-#define IDC_LINK_CAPTION 2301
 #define IDC_LINK 2302
 #define WM_SHIMMY_WORK_DONE (WM_APP + 11)
 
@@ -45,12 +45,10 @@ typedef struct {
     HWND buttons[SHIMMY_DIALOG_MAX_BUTTONS];
     HWND choices[SHIMMY_DIALOG_MAX_CHOICES];
     HWND body;
-    HWND link_caption;
-    HWND link;
+    HWND link; /* The clickable support badge. */
     HFONT font;
     HFONT font_title;
     HFONT font_mono;
-    HFONT font_link;
     HBRUSH brush_content;
     HANDLE worker;
     char *shown_body;
@@ -152,48 +150,18 @@ static int summary_bottom(void)
     return 64 + 3 * 18 + 12;
 }
 
-static int text_width(HWND hwnd, HFONT font, const wchar_t *text)
-{
-    HDC hdc = GetDC(hwnd);
-    HGDIOBJ old = SelectObject(hdc, font);
-    SIZE sz = {0, 0};
-    GetTextExtentPoint32W(hdc, text, (int)wcslen(text), &sz);
-    SelectObject(hdc, old);
-    ReleaseDC(hwnd, hdc);
-    return sz.cx;
-}
-
-/* Places the footer link, left of the buttons, or hides it when the model has none. */
+/* Places the support badge at the footer left, centered on the button row, or hides it when the
+ * model has no link or the buttons leave no room. */
 static void sync_link(Win32Dialog *d, int cx, int footer_y, int buttons_x)
 {
     ShimmyDialogModel *m = d->m;
-    if (!m->link_url || !m->link_url[0]) {
-        ShowWindow(d->link_caption, SW_HIDE);
+    if (!m->link_url || !m->link_url[0] || buttons_x - 16 - cx < SHIMMY_SUPPORT_BADGE_W) {
         ShowWindow(d->link, SW_HIDE);
         return;
     }
-    int x = cx;
-    if (m->link_caption && m->link_caption[0]) {
-        char cap[96];
-        snprintf(cap, sizeof cap, "%s:", m->link_caption);
-        wchar_t wc[96];
-        to_wide(cap, wc, 96);
-        int cw = text_width(d->hwnd, d->font, wc);
-        SetWindowTextW(d->link_caption, wc);
-        MoveWindow(d->link_caption, x, footer_y + 7, cw + 2, 20, TRUE);
-        ShowWindow(d->link_caption, SW_SHOW);
-        x += cw + 8;
-    } else {
-        ShowWindow(d->link_caption, SW_HIDE);
-    }
-    wchar_t wl[512];
-    to_wide(m->link_url, wl, 512);
-    int lw = text_width(d->hwnd, d->font_link, wl);
-    if (x + lw > buttons_x - 16)
-        lw = buttons_x - 16 - x;
-    SetWindowTextW(d->link, wl);
-    MoveWindow(d->link, x, footer_y + 7, lw > 0 ? lw + 2 : 0, 20, TRUE);
-    ShowWindow(d->link, lw > 0 ? SW_SHOW : SW_HIDE);
+    MoveWindow(d->link, cx, footer_y + (34 - SHIMMY_SUPPORT_BADGE_H) / 2, SHIMMY_SUPPORT_BADGE_W,
+               SHIMMY_SUPPORT_BADGE_H, TRUE);
+    ShowWindow(d->link, SW_SHOW);
 }
 
 static void sync_controls(Win32Dialog *d)
@@ -428,32 +396,14 @@ static LRESULT CALLBACK dialog_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                                       ES_AUTOHSCROLL,
                                   0, 0, 10, 10, hwnd, (HMENU)(INT_PTR)IDC_BODY, NULL, NULL);
         SendMessageW(d->body, WM_SETFONT, (WPARAM)d->font_mono, TRUE);
-        d->font_link = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, TRUE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                                   CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-        d->link_caption = CreateWindowW(L"STATIC", L"", WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 10, 10, hwnd,
-                                        (HMENU)(INT_PTR)IDC_LINK_CAPTION, NULL, NULL);
-        SendMessageW(d->link_caption, WM_SETFONT, (WPARAM)d->font, TRUE);
-        d->link = CreateWindowW(L"STATIC", L"", WS_CHILD | SS_LEFT | SS_NOPREFIX | SS_NOTIFY, 0, 0, 10, 10, hwnd,
-                                (HMENU)(INT_PTR)IDC_LINK, NULL, NULL);
-        SendMessageW(d->link, WM_SETFONT, (WPARAM)d->font_link, TRUE);
+        d->link = shimmy_win32_badge_create(hwnd, IDC_LINK, 0, 0);
         sync_controls(d);
         return 0;
     }
-    case WM_SETCURSOR:
-        if (d && (HWND)wp == d->link) {
-            SetCursor(LoadCursorW(NULL, IDC_HAND));
-            return TRUE;
-        }
-        break;
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLORBTN:
         if (d && (HWND)lp != d->body) {
             SetBkMode((HDC)wp, TRANSPARENT);
-            if ((HWND)lp == d->link)
-                SetTextColor((HDC)wp, RGB((SHIMMY_LINK_RGB >> 16) & 0xFF, (SHIMMY_LINK_RGB >> 8) & 0xFF,
-                                          SHIMMY_LINK_RGB & 0xFF));
-            else if ((HWND)lp == d->link_caption)
-                SetTextColor((HDC)wp, RGB(0x47, 0x55, 0x69));
             return (LRESULT)d->brush_content;
         }
         break;
@@ -462,7 +412,7 @@ static LRESULT CALLBACK dialog_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             int id = LOWORD(wp);
             if (id >= IDC_BUTTON0 && id < IDC_BUTTON0 + SHIMMY_DIALOG_MAX_BUTTONS) {
                 press(d, (size_t)(id - IDC_BUTTON0));
-            } else if (id == IDC_LINK && HIWORD(wp) == STN_CLICKED) {
+            } else if (id == IDC_LINK && HIWORD(wp) == BN_CLICKED) {
                 shimmy_dialog_open_link(d->m, &d->host);
                 sync_controls(d);
             } else if (id >= IDC_CHOICE0 && id < IDC_CHOICE0 + SHIMMY_DIALOG_MAX_CHOICES && !d->m->busy) {
@@ -506,7 +456,6 @@ static LRESULT CALLBACK dialog_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             DeleteObject(d->font);
             DeleteObject(d->font_title);
             DeleteObject(d->font_mono);
-            DeleteObject(d->font_link);
             DeleteObject(d->brush_content);
         }
         PostQuitMessage(0);

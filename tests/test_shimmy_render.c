@@ -119,6 +119,20 @@ int main(void)
         int right_luma = (right_px[0] + right_px[1] + right_px[2]) / 3;
         check(left_luma < 45 && right_luma > 230, "left sidebar is dark and right pane is light");
 
+        /* No step subtitle: the band between the title and its divider holds no ink. */
+        int sub_ink = 0;
+        for (int y = 60; y < SHIMMY_RENDER_HEADER_DIVIDER_Y; ++y)
+            for (int x = layout.content_rect.x + 32; x < w - 32; ++x) {
+                uint8_t p[4];
+                get_pixel(rgba, w, x, y, p);
+                if (p[0] != 0xF8 || p[1] != 0xFA || p[2] != 0xFC)
+                    sub_ink++;
+            }
+        check(sub_ink == 0, "no step draws a subtitle under its title");
+        uint8_t div_px[4];
+        get_pixel(rgba, w, layout.content_rect.x + 40, SHIMMY_RENDER_HEADER_DIVIDER_Y, div_px);
+        check(div_px[0] == 0xE2 && div_px[1] == 0xE8 && div_px[2] == 0xF0, "the title divider sits right under the title");
+
         /* Verify hit-test finds interactive controls on interactive steps */
         if (st.step == SHIMMY_STEP_SELECT_MEDIA) {
             bool found_browse = false;
@@ -161,54 +175,93 @@ int main(void)
         }
     }
 
-    /* Support link: a successful Finish draws a clickable underlined link, nothing else does. */
+    /* Successful Finish: one sentence, the launch checkbox under it, then the clickable Ko-fi badge
+     * image under that. Nothing else shows the badge. */
     {
         st.step = SHIMMY_STEP_FINISH;
         st.install_succeeded = true;
+        char ok[192];
+        check(shimmy_wizard_success_text(&st, ok, sizeof ok) &&
+                  strcmp(ok, "Render Test Game has been successfully installed.") == 0,
+              "Finish says the game has been successfully installed");
         ShimmyRenderLayout fl;
-        check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &fl), "render Finish with support link");
+        check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &fl), "render Finish with the support badge");
         const ShimmyHitRegion *link = NULL;
+        const ShimmyHitRegion *launch = NULL;
         size_t link_count = 0;
         for (size_t r = 0; r < fl.region_count; ++r) {
             if (fl.regions[r].id == SHIMMY_CTRL_SUPPORT_LINK) {
                 link = &fl.regions[r];
                 link_count++;
             }
+            if (fl.regions[r].id == SHIMMY_CTRL_TOGGLE_LAUNCH)
+                launch = &fl.regions[r];
         }
-        check(link_count == 1 && link->enabled, "successful Finish exposes one support link region");
-        check(link->rect.x >= fl.content_rect.x && link->rect.x + link->rect.w <= w &&
-                  link->rect.y + link->rect.h < h - 68,
-              "the support link sits in the content pane above the action bar");
-        check(link->rect.w > 60 && link->rect.h >= 20, "the support link is big enough to click");
+        check(link_count == 1 && link->enabled, "successful Finish exposes one support badge region");
+        check(launch != NULL, "successful Finish keeps the launch checkbox");
+        int cx = fl.content_rect.x + 32;
+        check(link->rect.x == cx && link->rect.y == SHIMMY_RENDER_BODY_Y + SHIMMY_RENDER_FINISH_BADGE_DY &&
+                  link->rect.w == SHIMMY_SUPPORT_BADGE_W && link->rect.h == SHIMMY_SUPPORT_BADGE_H,
+              "the badge region is exactly the 197 by 28 badge, left aligned with the content");
+        check(launch->rect.y == SHIMMY_RENDER_BODY_Y + SHIMMY_RENDER_FINISH_CHECK_DY &&
+                  launch->rect.y + launch->rect.h <= link->rect.y && link->rect.y + link->rect.h < h - 68,
+              "the sentence, then the launch checkbox, then the badge, all above the action bar");
+
+        /* The sentence is plain text on the pane: ink in its row, no banner box around it. */
+        int text_ink = 0;
+        uint8_t px[4];
+        for (int y = SHIMMY_RENDER_BODY_Y; y < SHIMMY_RENDER_BODY_Y + 20; ++y)
+            for (int x = cx; x < cx + 300; ++x) {
+                get_pixel(rgba, w, x, y, px);
+                if (px[0] < 0x80 && px[1] < 0x80 && px[2] < 0x80)
+                    text_ink++;
+            }
+        check(text_ink > 40, "the success sentence is drawn in dark text");
+        get_pixel(rgba, w, cx + 2, SHIMMY_RENDER_BODY_Y - 4, px);
+        check(px[0] == 0xF8 && px[1] == 0xFA && px[2] == 0xFC, "no banner box sits behind the sentence");
+        int path_ink = 0;
+        for (int y = SHIMMY_RENDER_BODY_Y + 22; y < launch->rect.y; ++y)
+            for (int x = cx; x < w - 32; ++x) {
+                get_pixel(rgba, w, x, y, px);
+                if (px[0] != 0xF8 || px[1] != 0xFA || px[2] != 0xFC)
+                    path_ink++;
+            }
+        check(path_ink == 0, "a line break, not the install path, sits between the sentence and the checkbox");
+
+        /* The badge pixels: the f57873 field to its edges and the white logo and lettering. */
+        get_pixel(rgba, w, link->rect.x, link->rect.y, px);
+        check(px[0] == 0xF5 && px[1] == 0x78 && px[2] == 0x73, "the badge top left is the f57873 field");
+        get_pixel(rgba, w, link->rect.x + link->rect.w - 1, link->rect.y + link->rect.h - 1, px);
+        check(px[0] == 0xF5 && px[1] == 0x78 && px[2] == 0x73, "the badge bottom right is the f57873 field");
+        get_pixel(rgba, w, link->rect.x - 1, link->rect.y + 10, px);
+        check(px[0] == 0xF8 && px[1] == 0xFA && px[2] == 0xFC, "the pane shows just left of the badge");
+        int white = 0;
+        for (int y = link->rect.y; y < link->rect.y + link->rect.h; ++y)
+            for (int x = link->rect.x; x < link->rect.x + link->rect.w; ++x) {
+                get_pixel(rgba, w, x, y, px);
+                if (px[0] > 0xF0 && px[1] > 0xF0 && px[2] > 0xF0)
+                    white++;
+            }
+        check(white > 150, "the badge carries its white logo and SUPPORT ME ON KO-FI lettering");
+
         int mx = link->rect.x + link->rect.w / 2;
         int my = link->rect.y + link->rect.h / 2;
-        check(shimmy_render_hit_test(&fl, mx, my) == SHIMMY_CTRL_SUPPORT_LINK, "hit test finds the support link");
-        check(shimmy_render_hit_test(&fl, link->rect.x - 30, my) != SHIMMY_CTRL_SUPPORT_LINK,
-              "the support link stops at its text");
-
-        /* The underline row carries the link color. */
-        int ux = link->rect.x + 4 + 2;
-        int uy = link->rect.y + 5 + 14 + 1;
-        uint8_t upx[4];
-        get_pixel(rgba, w, ux, uy, upx);
-        check(upx[0] == ((SHIMMY_LINK_RGB >> 16) & 0xFF) && upx[1] == ((SHIMMY_LINK_RGB >> 8) & 0xFF) &&
-                  upx[2] == (SHIMMY_LINK_RGB & 0xFF),
-              "the support link is underlined in the link color");
+        check(shimmy_render_hit_test(&fl, mx, my) == SHIMMY_CTRL_SUPPORT_LINK, "hit test finds the badge");
+        check(shimmy_render_hit_test(&fl, link->rect.x - 1, my) != SHIMMY_CTRL_SUPPORT_LINK &&
+                  shimmy_render_hit_test(&fl, mx, link->rect.y + link->rect.h) != SHIMMY_CTRL_SUPPORT_LINK,
+              "the badge region stops at the badge edges");
         uint64_t plain = hash_buffer(rgba, buf_sz);
-        int plain_w = link->rect.w;
 
         ShimmyRenderOptions hover = {SHIMMY_CTRL_SUPPORT_LINK, SHIMMY_CTRL_NONE};
-        check(shimmy_render_wizard(ctx, &st, &hover, rgba, w, h, &fl), "render hovered support link");
-        get_pixel(rgba, w, ux, uy, upx);
-        check(upx[0] == ((SHIMMY_LINK_HOVER_RGB >> 16) & 0xFF) && upx[2] == (SHIMMY_LINK_HOVER_RGB & 0xFF),
-              "a hovered support link darkens");
+        check(shimmy_render_wizard(ctx, &st, &hover, rgba, w, h, &fl), "render the hovered badge");
+        get_pixel(rgba, w, link->rect.x, link->rect.y, px);
+        check(px[0] == 0xF5 * 7 / 8 && px[1] == 0x78 * 7 / 8 && px[2] == 0x73 * 7 / 8,
+              "a hovered badge darkens by an eighth");
         check(hash_buffer(rgba, buf_sz) != plain, "hover changes the frame");
 
         desc.support_url = "https://example.org/a-much-longer-support-page-for-this-port";
         check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &fl), "render support link override");
-        for (size_t r = 0; r < fl.region_count; ++r)
-            if (fl.regions[r].id == SHIMMY_CTRL_SUPPORT_LINK)
-                check(fl.regions[r].rect.w > plain_w, "the override link text is drawn instead");
+        check(hash_buffer(rgba, buf_sz) == plain, "a support_url override draws the same badge");
         desc.support_url = NULL;
 
         st.install_succeeded = false;
@@ -216,6 +269,8 @@ int main(void)
         check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &fl), "render failed Finish");
         for (size_t r = 0; r < fl.region_count; ++r)
             check(fl.regions[r].id != SHIMMY_CTRL_SUPPORT_LINK, "a failed Finish has no support link");
+        check(!shimmy_wizard_success_text(&st, ok, sizeof ok) && ok[0] == '\0',
+              "a failed Finish has no success sentence");
         st.install_succeeded = true;
         st.error_message[0] = '\0';
 

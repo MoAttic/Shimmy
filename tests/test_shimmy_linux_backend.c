@@ -445,7 +445,7 @@ static bool ok_shortcuts(const ShimmyGameDescriptor *desc, const char *dir, cons
     return true;
 }
 
-/* Accent differs from the link color, so link colored pixels come only from the link. */
+/* Accent differs from the badge color, so badge colored pixels come only from the badge. */
 static const ShimmyGameDescriptor k_link_desc = {
     .id = "linktest",
     .title = "Link Test",
@@ -466,6 +466,8 @@ typedef struct {
     bool finish_seen;
     int presents;
     int closes;
+    int hand_on;
+    int hand_off;
 } WizardScript;
 
 static WizardScript g_ws;
@@ -495,19 +497,28 @@ static bool ws_dispatch(ShimmyLinuxWindow *w)
     return true;
 }
 
+/* The Finish frame shows when the badge's f57873 field sits at the badge's top left corner. */
 static bool ws_present(ShimmyLinuxWindow *w, const uint8_t *rgba, int width, int height)
 {
     (void)w;
     g_ws.presents++;
-    int ux = g_ws.link.x + 6;
-    int uy = g_ws.link.y + 5 + 14 + 1;
+    int ux = g_ws.link.x;
+    int uy = g_ws.link.y;
     if (ux >= 0 && uy >= 0 && ux < width && uy < height) {
         const uint8_t *p = rgba + ((size_t)uy * (size_t)width + (size_t)ux) * 4u;
-        if (p[0] == ((SHIMMY_LINK_RGB >> 16) & 0xFF) && p[1] == ((SHIMMY_LINK_RGB >> 8) & 0xFF) &&
-            p[2] == (SHIMMY_LINK_RGB & 0xFF))
+        if (p[0] == 0xF5 && p[1] == 0x78 && p[2] == 0x73)
             g_ws.finish_seen = true;
     }
     return true;
+}
+
+static void ws_pointer_hand(ShimmyLinuxWindow *w, bool hand)
+{
+    (void)w;
+    if (hand)
+        g_ws.hand_on++;
+    else
+        g_ws.hand_off++;
 }
 
 static void ws_close(ShimmyLinuxWindow *w)
@@ -524,6 +535,7 @@ static const ShimmyLinuxBackend g_ws_backend = {
     .dispatch = ws_dispatch,
     .present = ws_present,
     .close = ws_close,
+    .set_pointer_hand = ws_pointer_hand,
 };
 
 static int g_link_opens;
@@ -547,6 +559,16 @@ static ShimmyLinuxEvent ws_key(ShimmyLinuxKey k)
     memset(&ev, 0, sizeof ev);
     ev.type = SHIMMY_LEV_KEY;
     ev.key = k;
+    return ev;
+}
+
+static ShimmyLinuxEvent ws_motion(int x, int y)
+{
+    ShimmyLinuxEvent ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = SHIMMY_LEV_POINTER_MOTION;
+    ev.x = x;
+    ev.y = y;
     return ev;
 }
 
@@ -599,7 +621,9 @@ static void test_session_support_link(void)
     g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Ready */
     g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Install */
     g_ws.wait_at = n;
+    g_ws.events[n++] = ws_motion(g_ws.link.x + g_ws.link.w / 2, g_ws.link.y + g_ws.link.h / 2);
     g_ws.events[n++] = ws_click(g_ws.link.x + g_ws.link.w / 2, g_ws.link.y + g_ws.link.h / 2);
+    g_ws.events[n++] = ws_motion(g_ws.link.x - 10, g_ws.link.y + g_ws.link.h / 2);
     g_ws.events[n++] = ws_key(SHIMMY_KEY_ESCAPE);
     g_ws.count = n;
 
@@ -614,9 +638,11 @@ static void test_session_support_link(void)
     check(rc == 0 && opened, "the wizard session ran to its end");
     check(g_ws.finish_seen, "the session presented a Finish frame with the support link");
     check(g_ws.next == g_ws.count, "every scripted event was delivered");
-    check(g_link_opens == 1, "clicking the support link asked for a browser once");
+    check(g_link_opens == 1, "clicking the support badge asked for a browser once");
     check(!g_link_folder && strcmp(g_link_target, "https://ko-fi.com/moalawi") == 0,
-          "the support link opens the ko-fi page as a web link");
+          "the support badge opens the ko-fi page as a web link");
+    check(g_ws.hand_on == 1 && g_ws.hand_off == 1,
+          "the pointer turns into a hand over the badge and back to the arrow off it");
     check(g_ws.closes == 1, "the session closed its window once");
 
     shimmy_fs_remove_tree(data_home, NULL, 0);

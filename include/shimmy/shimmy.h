@@ -13,11 +13,9 @@ extern "C" {
 #define SHIMMY_EDITION_KEY_MAX 64
 #define SHIMMY_EDITION_LABEL_MAX 128
 
-/* Support page linked on the installer Finish screen and the uninstaller completion screen when a
- * descriptor names none. */
+/* Support page the Ko-fi badge opens on the installer Finish screen and the uninstaller completion
+ * screen when a descriptor names none. */
 #define SHIMMY_DEFAULT_SUPPORT_URL "https://ko-fi.com/moalawi"
-/* Caption shown beside the support link. */
-#define SHIMMY_SUPPORT_CAPTION "Support the developer"
 
 typedef enum {
     SHIMMY_PLATFORM_LINUX = 0,
@@ -153,7 +151,7 @@ struct ShimmyGameDescriptor {
      * "https://example.org/owner/game/issues/new". NULL hides the button. */
     const char *issue_url;
 
-    /* Support page opened from the clickable link at the end of install and uninstall.
+    /* Support page opened from the clickable Ko-fi badge at the end of install and uninstall.
      * NULL or empty uses SHIMMY_DEFAULT_SUPPORT_URL. */
     const char *support_url;
 

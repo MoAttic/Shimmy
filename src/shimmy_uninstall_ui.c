@@ -48,7 +48,6 @@ static void uninstall_done(ShimmyDialogModel *m)
         snprintf(m->heading, sizeof m->heading, "%s is uninstalled", title);
         snprintf(m->status, sizeof m->status, "Removed %zu, kept %zu.", d->result.removed, d->result.kept);
         m->status_is_error = false;
-        m->link_caption = SHIMMY_SUPPORT_CAPTION;
         m->link_url = shimmy_support_url(d->desc);
     } else {
         snprintf(m->heading, sizeof m->heading, "%s is partly uninstalled", title);
