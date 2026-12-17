@@ -23,6 +23,8 @@ static int uploaded;
 EM_JS(int, in_browser, (void), { return typeof window !== "undefined" ? 1 : 0; });
 EM_JS(void, set_title, (const char *text), { if (typeof document !== "undefined") document.title = UTF8ToString(text); });
 
+EM_JS(int, abort_requested, (void), { return typeof location !== "undefined" && location.search.indexOf("abort") >= 0 ? 1 : 0; });
+
 static void on_upload(void *arg, const char *path, uint64_t size) {
     (void)arg;
     /* The smoke program simulates rom.bin itself. A file dropped on the page arrives here too. */
@@ -43,6 +45,11 @@ static bool frame(void *arg, uint64_t now_ns) {
     const char *verdict = failures ? "SMOKE FAIL" : "SMOKE PASS";
     printf("%s\n", verdict);
     set_title(verdict);
+    /* Open the page with ?abort to see the crash card on an intentional abort. */
+    if (abort_requested()) {
+        printf("Intentional abort requested by the page address\n");
+        abort();
+    }
     return false;
 }
 

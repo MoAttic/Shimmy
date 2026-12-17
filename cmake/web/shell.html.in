@@ -103,7 +103,7 @@
     shimmyAudioContexts: contexts,
     print: function (t) { remember(t); console.log(t); },
     printErr: function (t) { remember(t); console.warn(t); },
-    onAbort: function (what) { showCrash("The program aborted: " + what); },
+    onAbort: function (what) { showCrash(what ? "The program aborted: " + what : "The program aborted."); },
     setStatus: function (t) {
       if (crashed) return;
       $("statusText").textContent = t || "";
