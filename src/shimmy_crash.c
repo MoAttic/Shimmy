@@ -108,6 +108,7 @@ static size_t append_line(char *out, size_t cap, size_t used, const char *key, c
 }
 
 size_t shimmy_crash_build_header(const ShimmyGameDescriptor *desc,
+                                 const char *build_commit,
                                  const char *platform,
                                  const char *os,
                                  const char *arch,
@@ -126,6 +127,8 @@ size_t shimmy_crash_build_header(const ShimmyGameDescriptor *desc,
     used = append_line(out, cap, used, "game_id", desc && desc->id ? desc->id : "");
     used = append_line(out, cap, used, "title", desc && desc->title ? desc->title : "");
     used = append_line(out, cap, used, "version", desc && desc->version ? desc->version : "");
+    if (build_commit && build_commit[0])
+        used = append_line(out, cap, used, "build_commit", build_commit);
     used = append_line(out, cap, used, "platform", platform);
     used = append_line(out, cap, used, "os", os);
     used = append_line(out, cap, used, "arch", arch);
@@ -161,6 +164,63 @@ static uint64_t parse_u64(const char *s)
     return (uint64_t)strtoull(s, NULL, 10);
 }
 
+static void parse_resolved_value(const char *val, ShimmyCrashResolvedAddr *dst)
+{
+    memset(dst, 0, sizeof *dst);
+    char *end = NULL;
+    if (val[0] == '0' && (val[1] == 'x' || val[1] == 'X'))
+        dst->address = (uint64_t)strtoull(val + 2, &end, 16);
+    else
+        dst->address = (uint64_t)strtoull(val, &end, 10);
+    if (!end)
+        return;
+    while (*end == ' ' || *end == '\t')
+        ++end;
+    if (*end == '\0')
+        return;
+    const char *plus = strrchr(end, '+');
+    if (plus && plus > end) {
+        copy_field(dst->module_name, sizeof dst->module_name, end, (size_t)(plus - end));
+        dst->module_offset = parse_u64(plus + 1);
+        dst->resolved = dst->module_name[0] != '\0';
+    }
+}
+
+static void parse_register_value(const char *val, ShimmyCrashRegister *dst)
+{
+    memset(dst, 0, sizeof *dst);
+    const char *eq = strchr(val, '=');
+    if (!eq || eq == val)
+        return;
+    copy_field(dst->name, sizeof dst->name, val, (size_t)(eq - val));
+    dst->value = parse_u64(eq + 1);
+}
+
+static void parse_module_value(const char *val, ShimmyCrashModule *dst)
+{
+    memset(dst, 0, sizeof *dst);
+    char *end1 = NULL;
+    if (val[0] == '0' && (val[1] == 'x' || val[1] == 'X'))
+        dst->base = (uint64_t)strtoull(val + 2, &end1, 16);
+    else
+        dst->base = (uint64_t)strtoull(val, &end1, 10);
+    if (!end1 || (*end1 != ' ' && *end1 != '\t'))
+        return;
+    while (*end1 == ' ' || *end1 == '\t')
+        ++end1;
+    char *end2 = NULL;
+    if (end1[0] == '0' && (end1[1] == 'x' || end1[1] == 'X'))
+        dst->size = (uint64_t)strtoull(end1 + 2, &end2, 16);
+    else
+        dst->size = (uint64_t)strtoull(end1, &end2, 10);
+    if (!end2 || (*end2 != ' ' && *end2 != '\t'))
+        return;
+    while (*end2 == ' ' || *end2 == '\t')
+        ++end2;
+    if (*end2 != '\0')
+        copy_field(dst->name, sizeof dst->name, end2, strlen(end2));
+}
+
 bool shimmy_crash_parse_record(const char *text, ShimmyCrashRecord *out)
 {
     if (!text || !out)
@@ -188,6 +248,8 @@ bool shimmy_crash_parse_record(const char *text, ShimmyCrashRecord *out)
                 copy_field(out->title, sizeof out->title, v, vlen);
             else if (KEY_IS("version"))
                 copy_field(out->version, sizeof out->version, v, vlen);
+            else if (KEY_IS("build_commit"))
+                copy_field(out->build_commit, sizeof out->build_commit, v, vlen);
             else if (KEY_IS("platform"))
                 copy_field(out->platform, sizeof out->platform, v, vlen);
             else if (KEY_IS("os"))
@@ -219,9 +281,32 @@ bool shimmy_crash_parse_record(const char *text, ShimmyCrashRecord *out)
             else if (KEY_IS("program_counter")) {
                 out->program_counter = parse_u64(val);
                 out->has_program_counter = true;
+            } else if (KEY_IS("stack_pointer")) {
+                out->stack_pointer = parse_u64(val);
+                out->has_stack_pointer = true;
             } else if (KEY_IS("module_base")) {
                 out->module_base = parse_u64(val);
                 out->has_module_base = true;
+            } else if (KEY_IS("reg")) {
+                if (out->register_count < SHIMMY_CRASH_MAX_REGISTERS) {
+                    ShimmyCrashRegister reg;
+                    parse_register_value(val, &reg);
+                    if (reg.name[0])
+                        out->registers[out->register_count++] = reg;
+                }
+            } else if (KEY_IS("stack_word")) {
+                if (out->stack_word_count < SHIMMY_CRASH_MAX_STACK_WORDS)
+                    parse_resolved_value(val, &out->stack_words[out->stack_word_count++]);
+            } else if (KEY_IS("backtrace")) {
+                if (out->backtrace_count < SHIMMY_CRASH_MAX_BACKTRACE)
+                    parse_resolved_value(val, &out->backtrace[out->backtrace_count++]);
+            } else if (KEY_IS("module")) {
+                if (out->module_count < SHIMMY_CRASH_MAX_MODULES) {
+                    ShimmyCrashModule mod;
+                    parse_module_value(val, &mod);
+                    if (mod.name[0])
+                        out->modules[out->module_count++] = mod;
+                }
             }
 #undef KEY_IS
         }
@@ -284,6 +369,66 @@ static void wr(Writer *w, const char *fmt, ...)
     w->used += (size_t)n;
 }
 
+size_t shimmy_crash_format_address(const ShimmyCrashResolvedAddr *addr, char *out, size_t out_cap)
+{
+    if (!addr || !out || out_cap == 0)
+        return 0;
+    int n;
+    if (addr->resolved && addr->module_name[0]) {
+        n = snprintf(out, out_cap, "0x%016" PRIx64 " (%s+0x%" PRIx64 ")", addr->address, addr->module_name,
+                     addr->module_offset);
+    } else {
+        n = snprintf(out, out_cap, "0x%016" PRIx64, addr->address);
+    }
+    if (n < 0 || (size_t)n >= out_cap) {
+        out[0] = '\0';
+        return 0;
+    }
+    return (size_t)n;
+}
+
+size_t shimmy_crash_format_registers(const ShimmyCrashRegister *regs,
+                                     size_t reg_count,
+                                     char *out,
+                                     size_t out_cap)
+{
+    if (!out || out_cap == 0)
+        return 0;
+    out[0] = '\0';
+    if (!regs || reg_count == 0)
+        return 0;
+    Writer w = {out, out_cap, 0, false};
+    size_t col = 0;
+    for (size_t i = 0; i < reg_count; ++i) {
+        if (!regs[i].name[0])
+            continue;
+        if (col == 0)
+            wr(&w, "  %-6s=0x%016" PRIx64, regs[i].name, regs[i].value);
+        else
+            wr(&w, "  %-6s=0x%016" PRIx64, regs[i].name, regs[i].value);
+        col++;
+        if (col == 3 || i + 1 == reg_count) {
+            wr(&w, "\n");
+            col = 0;
+        }
+    }
+    if (w.overflow) {
+        out[0] = '\0';
+        return 0;
+    }
+    return w.used;
+}
+
+static size_t pointer_stride_for_arch(const char *arch)
+{
+    if (!arch || !arch[0])
+        return 8;
+    if (strcmp(arch, "x86") == 0 || strcmp(arch, "i386") == 0 || strcmp(arch, "i686") == 0 ||
+        strcmp(arch, "arm") == 0 || strcmp(arch, "armeabi-v7a") == 0)
+        return 4;
+    return 8;
+}
+
 size_t shimmy_crash_format_report(const ShimmyCrashRecord *rec,
                                   const ShimmyGameDescriptor *desc,
                                   const char *log_tail,
@@ -302,6 +447,8 @@ size_t shimmy_crash_format_report(const ShimmyCrashRecord *rec,
 
     wr(&w, "%s crash report\n\n", title);
     wr(&w, "Game: %s %s (%s)\n", title, version, game_id);
+    if (rec->build_commit[0])
+        wr(&w, "Build commit: %s\n", rec->build_commit);
     wr(&w, "Platform: %s, %s, %s\n", pick(rec->platform, NULL, "unknown"), pick(rec->os, NULL, "unknown"),
        pick(rec->arch, NULL, "unknown"));
     wr(&w, "Time: %s\n", when);
@@ -316,12 +463,62 @@ size_t shimmy_crash_format_report(const ShimmyCrashRecord *rec,
         wr(&w, "Signal: %s (%d), code %d\n", name, rec->signal, rec->signal_code);
     }
     wr(&w, "Fault address: 0x%016" PRIx64 "\n", rec->fault_address);
-    if (rec->has_program_counter)
-        wr(&w, "Program counter: 0x%016" PRIx64 "\n", rec->program_counter);
+    if (rec->has_program_counter) {
+        ShimmyCrashResolvedAddr pc_res;
+        if (rec->module_count > 0 &&
+            shimmy_crash_resolve_address(rec->program_counter, rec->modules, rec->module_count, &pc_res)) {
+            char pc_buf[256];
+            if (shimmy_crash_format_address(&pc_res, pc_buf, sizeof pc_buf) > 0)
+                wr(&w, "Program counter: %s\n", pc_buf);
+            else
+                wr(&w, "Program counter: 0x%016" PRIx64 "\n", rec->program_counter);
+        } else {
+            wr(&w, "Program counter: 0x%016" PRIx64 "\n", rec->program_counter);
+        }
+    }
+    if (rec->has_stack_pointer)
+        wr(&w, "Stack pointer: 0x%016" PRIx64 "\n", rec->stack_pointer);
     if (rec->has_module_base) {
         wr(&w, "Module base: 0x%016" PRIx64 "\n", rec->module_base);
         if (rec->has_program_counter && rec->program_counter >= rec->module_base)
             wr(&w, "Program counter offset: 0x%" PRIx64 "\n", rec->program_counter - rec->module_base);
+    }
+    if (rec->register_count > 0) {
+        char reg_buf[4096];
+        size_t rn = shimmy_crash_format_registers(rec->registers, rec->register_count, reg_buf, sizeof reg_buf);
+        if (rn > 0)
+            wr(&w, "\nRegisters:\n%s", reg_buf);
+    }
+    if (rec->stack_word_count > 0) {
+        size_t stride = pointer_stride_for_arch(rec->arch);
+        wr(&w, "\nStack words (from SP):\n");
+        for (size_t i = 0; i < rec->stack_word_count; ++i) {
+            ShimmyCrashResolvedAddr resolved = rec->stack_words[i];
+            if (!resolved.resolved && rec->module_count > 0)
+                shimmy_crash_resolve_address(resolved.address, rec->modules, rec->module_count, &resolved);
+            char abuf[256];
+            if (shimmy_crash_format_address(&resolved, abuf, sizeof abuf) > 0)
+                wr(&w, "  [SP+0x%02x] %s\n", (unsigned)(i * stride), abuf);
+        }
+    }
+    if (rec->backtrace_count > 0) {
+        wr(&w, "\nBacktrace:\n");
+        for (size_t i = 0; i < rec->backtrace_count; ++i) {
+            ShimmyCrashResolvedAddr resolved = rec->backtrace[i];
+            if (!resolved.resolved && rec->module_count > 0)
+                shimmy_crash_resolve_address(resolved.address, rec->modules, rec->module_count, &resolved);
+            char abuf[256];
+            if (shimmy_crash_format_address(&resolved, abuf, sizeof abuf) > 0)
+                wr(&w, "  #%02u %s\n", (unsigned)i, abuf);
+        }
+    }
+    if (rec->module_count > 0) {
+        wr(&w, "\nLoaded modules:\n");
+        for (size_t i = 0; i < rec->module_count; ++i) {
+            const ShimmyCrashModule *m = &rec->modules[i];
+            wr(&w, "  0x%016" PRIx64 " - 0x%016" PRIx64 " (0x%" PRIx64 ") %s\n", m->base, m->base + m->size, m->size,
+               m->name);
+        }
     }
     if (log_tail && log_tail[0]) {
         size_t len = strlen(log_tail);
@@ -477,7 +674,7 @@ static bool make_bundle_dir(const char *crash_dir, const char *base, char *out, 
 
 static bool bundle_one(CollectState *st, const char *pending_path)
 {
-    static char raw[8192];
+    static char raw[32768];
     static char log_tail[SHIMMY_CRASH_LOG_TAIL_MAX];
     static char report[SHIMMY_CRASH_REPORT_MAX + SHIMMY_CRASH_LOG_TAIL_MAX];
     if (shimmy_fs_read_text(pending_path, raw, sizeof raw) < 0)

@@ -19,11 +19,23 @@ typedef struct {
     const char *seh_name; /* Static string or NULL. */
     uint64_t fault_address;
     uint64_t program_counter;
+    uint64_t stack_pointer;
     bool has_program_counter;
+    bool has_stack_pointer;
+
+    ShimmyCrashRegister registers[SHIMMY_CRASH_MAX_REGISTERS];
+    size_t register_count;
+    ShimmyCrashResolvedAddr stack_words[SHIMMY_CRASH_MAX_STACK_WORDS];
+    size_t stack_word_count;
+    ShimmyCrashResolvedAddr backtrace[SHIMMY_CRASH_MAX_BACKTRACE];
+    size_t backtrace_count;
+    ShimmyCrashModule modules[SHIMMY_CRASH_MAX_MODULES];
+    size_t module_count;
 } ShimmyCrashCapture;
 
-/* Builds the static part of a record (format, game, platform, executable, pid) at install. */
+/* Builds the static part of a record (format, game, build_commit, platform, executable, pid) at install. */
 size_t shimmy_crash_build_header(const ShimmyGameDescriptor *desc,
+                                 const char *build_commit,
                                  const char *platform,
                                  const char *os,
                                  const char *arch,
@@ -35,7 +47,29 @@ size_t shimmy_crash_build_header(const ShimmyGameDescriptor *desc,
 
 /* Composes the full record from the prebuilt header and one capture into buf.
  * Async-signal-safe: no allocation, no locale, no stdio, no library call. Answers the length,
- * or 0 when buf is too small. */
+ * or 0 when buf cannot hold the mandatory core fields. Diagnostic lines truncate gracefully
+ * while preserving a valid end=1 marker. */
 size_t shimmy_crash_compose_record(char *buf, size_t cap, const char *header, size_t header_len, const ShimmyCrashCapture *c);
 
+/* Streaming async-signal-safe helper used by POSIX /proc/self/maps reader. */
+typedef struct {
+    char cur_path[256];
+    size_t cur_path_len;
+    uint64_t cur_base;
+    uint64_t cur_end;
+    bool cur_has_exec;
+    bool cur_active;
+} ShimmyProcMapsParser;
+
+void shimmy_crash_proc_maps_init(ShimmyProcMapsParser *p);
+void shimmy_crash_proc_maps_feed_line(ShimmyProcMapsParser *p,
+                                      const char *line,
+                                      size_t len,
+                                      ShimmyCrashModule *out,
+                                      size_t max_modules,
+                                      size_t *io_count);
+void shimmy_crash_proc_maps_finish(ShimmyProcMapsParser *p,
+                                   ShimmyCrashModule *out,
+                                   size_t max_modules,
+                                   size_t *io_count);
 #endif

@@ -464,11 +464,24 @@ public final class ShimmyAndroidTests {
         check(report.contains("\nStack:\n"), "report stack section");
 
         ShimmyCrashReport nativeRec = ShimmyCrashReport.parse(
-            "format=shimmy-crash-1\npid=7\ntime_unix=0\nsignal=11\nsignal_name=SIGSEGV\nsignal_code=1\n"
-            + "fault_address=0x0000000000000000\nprogram_counter=0x0000000000401234\nend=1\n");
+            "format=shimmy-crash-1\nbuild_commit=abc1234\npid=7\ntime_unix=0\nsignal=11\nsignal_name=SIGSEGV\n"
+            + "signal_code=1\nfault_address=0x0000000000000000\nprogram_counter=0x0000000000000000\n"
+            + "stack_pointer=0x0000007fe0001000\nreg=PC=0x0000000000000000\nreg=LR=0x0000007000012340\n"
+            + "stack_word=0x0000007000012340 libgame.so+0x12340\n"
+            + "backtrace=0x0000000000000000\nbacktrace=0x0000007000012340 libgame.so+0x12340\n"
+            + "module=0x0000007000000000 0x40000 libgame.so\nend=1\n");
         check(nativeRec != null && nativeRec.what().equals("SIGSEGV"), "a native record parses");
-        check(nativeRec.formatReport("Example Game", "1.2.0").contains("Signal: SIGSEGV (11), code 1\n"),
+        check(nativeRec.getRegisters().size() == 2 && nativeRec.getStackWords().size() == 1
+              && nativeRec.getBacktrace().size() == 2 && nativeRec.getModules().size() == 1,
+              "native diagnostic sections parse");
+        String nativeFmt = nativeRec.formatReport("Example Game", "1.2.0");
+        check(nativeFmt.contains("Signal: SIGSEGV (11), code 1\n"),
               "a native record formats with the fallback title");
+        check(nativeFmt.contains("Build commit: abc1234\n")
+              && nativeFmt.contains("\nRegisters:\n")
+              && nativeFmt.contains("libgame.so+0x12340")
+              && nativeFmt.contains("\nLoaded modules:\n"),
+              "native report includes build commit, registers, stack words, backtrace, and modules");
         check(ShimmyCrashReport.parse("format=other\n") == null, "a foreign record is refused");
 
         check(back.issueTitle(null, null).equals("Crash: java.lang.IllegalStateException in Example Game 1.2.0"),

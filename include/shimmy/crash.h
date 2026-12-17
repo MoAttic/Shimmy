@@ -47,8 +47,14 @@ extern "C" {
 #define SHIMMY_CRASH_LOG_FILE "log-tail.txt"
 #define SHIMMY_CRASH_FIELD_MAX 256
 #define SHIMMY_CRASH_PATH_MAX 1024
-#define SHIMMY_CRASH_REPORT_MAX 16384
+#define SHIMMY_CRASH_REPORT_MAX 65536
 #define SHIMMY_CRASH_LOG_TAIL_MAX 32768
+#define SHIMMY_CRASH_MAX_REGISTERS 40
+#define SHIMMY_CRASH_MAX_STACK_WORDS 16
+#define SHIMMY_CRASH_MAX_BACKTRACE 32
+#define SHIMMY_CRASH_MAX_MODULES 64
+#define SHIMMY_CRASH_REG_NAME_MAX 16
+#define SHIMMY_CRASH_MODULE_NAME_MAX 128
 
 typedef enum {
     SHIMMY_CRASH_PRESENT_NEXT_START = 0,
@@ -56,11 +62,30 @@ typedef enum {
 } ShimmyCrashPresent;
 
 typedef struct {
+    char name[SHIMMY_CRASH_REG_NAME_MAX];
+    uint64_t value;
+} ShimmyCrashRegister;
+
+typedef struct {
+    char name[SHIMMY_CRASH_MODULE_NAME_MAX]; /* Basename of executable or shared library. */
+    uint64_t base;
+    uint64_t size;
+} ShimmyCrashModule;
+
+typedef struct {
+    uint64_t address;
+    char module_name[SHIMMY_CRASH_MODULE_NAME_MAX]; /* Empty when outside known modules. */
+    uint64_t module_offset;                         /* address - module.base when resolved. */
+    bool resolved;
+} ShimmyCrashResolvedAddr;
+
+typedef struct {
     const ShimmyGameDescriptor *desc; /* title, version, accent_rgb and issue_url brand the dialog. */
     const char *crash_dir;            /* Writable folder, usually ShimmyPaths.crash_dir. Created on install. */
     const char *log_path;             /* Optional game log. Its tail is copied into each bundle. */
     ShimmyCrashPresent present;
     bool headless;                    /* True suppresses every dialog. Never inferred. */
+    const char *build_commit;         /* Optional build commit or version string recorded in crash reports. */
 } ShimmyCrashConfig;
 
 /* One crash, as written by the capture path and read back on the next start. */
@@ -69,6 +94,7 @@ typedef struct {
     char game_id[SHIMMY_CRASH_FIELD_MAX];
     char title[SHIMMY_CRASH_FIELD_MAX];
     char version[SHIMMY_CRASH_FIELD_MAX];
+    char build_commit[SHIMMY_CRASH_FIELD_MAX];
     char platform[32];
     char os[SHIMMY_CRASH_FIELD_MAX];
     char arch[32];
@@ -84,9 +110,20 @@ typedef struct {
     char seh_name[64];
     uint64_t fault_address;
     uint64_t program_counter;
+    uint64_t stack_pointer;
     uint64_t module_base;    /* Load address of the game executable, 0 when unknown. */
     bool has_program_counter;
+    bool has_stack_pointer;
     bool has_module_base;
+
+    ShimmyCrashRegister registers[SHIMMY_CRASH_MAX_REGISTERS];
+    size_t register_count;
+    ShimmyCrashResolvedAddr stack_words[SHIMMY_CRASH_MAX_STACK_WORDS];
+    size_t stack_word_count;
+    ShimmyCrashResolvedAddr backtrace[SHIMMY_CRASH_MAX_BACKTRACE];
+    size_t backtrace_count;
+    ShimmyCrashModule modules[SHIMMY_CRASH_MAX_MODULES];
+    size_t module_count;
 } ShimmyCrashRecord;
 
 typedef struct {
@@ -158,6 +195,37 @@ const char *shimmy_crash_exception_name(uint32_t code);
 
 /* Writes the bundle folder name for a record: <YYYYMMDD-HHMMSS>-<pid>. */
 bool shimmy_crash_bundle_name(const ShimmyCrashRecord *rec, char *out, size_t out_cap);
+
+/* ---- Crash time diagnostic helpers (pure or on-demand, zero normal runtime overhead) ---- */
+
+/* Resolves an address against a loaded module table into module+0xRVA.
+ * Async-signal-safe: touches only its arguments. Returns true when resolved to a module. */
+bool shimmy_crash_resolve_address(uint64_t address,
+                                  const ShimmyCrashModule *modules,
+                                  size_t module_count,
+                                  ShimmyCrashResolvedAddr *out);
+
+/* Formats a resolved address as "0x0000... (module+0xRVA)" or "0x0000..." when unresolved.
+ * Returns the length written, or 0 when out is too small. */
+size_t shimmy_crash_format_address(const ShimmyCrashResolvedAddr *addr, char *out, size_t out_cap);
+
+/* Formats a CPU register snapshot into aligned lines. Returns the length written, or 0 on overflow. */
+size_t shimmy_crash_format_registers(const ShimmyCrashRegister *regs,
+                                     size_t reg_count,
+                                     char *out,
+                                     size_t out_cap);
+
+/* Parses Linux/Android /proc/self/maps text into executable loaded modules (base and size).
+ * Async-signal-safe: uses only stack storage. Returns the number of modules written. */
+size_t shimmy_crash_parse_proc_maps(const char *maps_text, ShimmyCrashModule *out, size_t max_modules);
+
+/* Captures the current thread's native stack backtrace addresses without crashing.
+ * Returns the number of frames written into out_addrs. */
+size_t shimmy_crash_capture_backtrace(uint64_t *out_addrs, size_t max_frames);
+
+/* Collects the current process's loaded executable and shared library modules on demand.
+ * Returns the number of modules written into out_modules. */
+size_t shimmy_crash_collect_modules(ShimmyCrashModule *out_modules, size_t max_modules);
 
 #ifdef __cplusplus
 }

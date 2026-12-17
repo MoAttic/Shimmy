@@ -24,10 +24,23 @@ public final class ShimmyCrashReport {
 
     private final Map<String, String> fields;
     private final List<String> stack;
+    private final List<String> registers;
+    private final List<String> stackWords;
+    private final List<String> backtrace;
+    private final List<String> modules;
 
-    private ShimmyCrashReport(Map<String, String> fields, List<String> stack) {
+    private ShimmyCrashReport(Map<String, String> fields,
+                              List<String> stack,
+                              List<String> registers,
+                              List<String> stackWords,
+                              List<String> backtrace,
+                              List<String> modules) {
         this.fields = fields;
         this.stack = stack;
+        this.registers = registers;
+        this.stackWords = stackWords;
+        this.backtrace = backtrace;
+        this.modules = modules;
     }
 
     /** Static facts about the running game, known before any crash. */
@@ -81,7 +94,8 @@ public final class ShimmyCrashReport {
             }
         }
         f.put("end", "1");
-        return new ShimmyCrashReport(f, lines);
+        return new ShimmyCrashReport(f, lines, Collections.emptyList(), Collections.emptyList(),
+            Collections.emptyList(), Collections.emptyList());
     }
 
     /** Parses record text. Returns null when the format line is missing or foreign. */
@@ -91,6 +105,10 @@ public final class ShimmyCrashReport {
         }
         Map<String, String> f = new LinkedHashMap<>();
         List<String> lines = new ArrayList<>();
+        List<String> regs = new ArrayList<>();
+        List<String> words = new ArrayList<>();
+        List<String> bt = new ArrayList<>();
+        List<String> mods = new ArrayList<>();
         for (String raw : text.split("\n")) {
             String line = raw.endsWith("\r") ? raw.substring(0, raw.length() - 1) : raw;
             int eq = line.indexOf('=');
@@ -101,6 +119,14 @@ public final class ShimmyCrashReport {
             String value = line.substring(eq + 1);
             if (key.equals("stack")) {
                 lines.add(value);
+            } else if (key.equals("reg")) {
+                regs.add(value);
+            } else if (key.equals("stack_word")) {
+                words.add(value);
+            } else if (key.equals("backtrace")) {
+                bt.add(value);
+            } else if (key.equals("module")) {
+                mods.add(value);
             } else {
                 f.put(key, value);
             }
@@ -108,7 +134,7 @@ public final class ShimmyCrashReport {
         if (!FORMAT.equals(f.get("format"))) {
             return null;
         }
-        return new ShimmyCrashReport(f, lines);
+        return new ShimmyCrashReport(f, lines, regs, words, bt, mods);
     }
 
     /** Writes the record text. Every value stays on its own line. */
@@ -122,6 +148,18 @@ public final class ShimmyCrashReport {
         }
         for (String line : stack) {
             sb.append("stack=").append(oneLine(line)).append('\n');
+        }
+        for (String line : registers) {
+            sb.append("reg=").append(oneLine(line)).append('\n');
+        }
+        for (String line : stackWords) {
+            sb.append("stack_word=").append(oneLine(line)).append('\n');
+        }
+        for (String line : backtrace) {
+            sb.append("backtrace=").append(oneLine(line)).append('\n');
+        }
+        for (String line : modules) {
+            sb.append("module=").append(oneLine(line)).append('\n');
         }
         sb.append("end=1\n");
         return sb.toString();
@@ -152,6 +190,22 @@ public final class ShimmyCrashReport {
     public static String summary(ShimmyCrashReport record) {
         return "The game stopped with " + (record != null ? record.what() : "an error")
             + ". A report was saved on this device.";
+    }
+
+    public List<String> getRegisters() {
+        return Collections.unmodifiableList(registers);
+    }
+
+    public List<String> getStackWords() {
+        return Collections.unmodifiableList(stackWords);
+    }
+
+    public List<String> getBacktrace() {
+        return Collections.unmodifiableList(backtrace);
+    }
+
+    public List<String> getModules() {
+        return Collections.unmodifiableList(modules);
     }
 
     /** What stopped the game: an exception class, a signal name, or a Windows exception name. */
@@ -185,6 +239,9 @@ public final class ShimmyCrashReport {
         sb.append(title).append(" crash report\n\n");
         sb.append("Game: ").append(title).append(' ').append(version).append(" (")
             .append(pick(get("game_id"), null, "unknown")).append(")\n");
+        if (!get("build_commit").isEmpty()) {
+            sb.append("Build commit: ").append(get("build_commit")).append('\n');
+        }
         sb.append("Platform: ").append(pick(get("platform"), null, "unknown")).append(", ")
             .append(pick(get("os"), null, "unknown")).append(", ")
             .append(pick(get("arch"), null, "unknown")).append('\n');
@@ -205,6 +262,33 @@ public final class ShimmyCrashReport {
             sb.append("Fault address: ").append(pick(get("fault_address"), null, "0x0")).append('\n');
             if (!get("program_counter").isEmpty()) {
                 sb.append("Program counter: ").append(get("program_counter")).append('\n');
+            }
+            if (!get("stack_pointer").isEmpty()) {
+                sb.append("Stack pointer: ").append(get("stack_pointer")).append('\n');
+            }
+        }
+        if (!registers.isEmpty()) {
+            sb.append("\nRegisters:\n");
+            for (String line : registers) {
+                sb.append("  ").append(line).append('\n');
+            }
+        }
+        if (!stackWords.isEmpty()) {
+            sb.append("\nStack words (from SP):\n");
+            for (int i = 0; i < stackWords.size(); i++) {
+                sb.append("  [").append(i).append("] ").append(stackWords.get(i)).append('\n');
+            }
+        }
+        if (!backtrace.isEmpty()) {
+            sb.append("\nBacktrace:\n");
+            for (int i = 0; i < backtrace.size(); i++) {
+                sb.append("  #").append(i).append(' ').append(backtrace.get(i)).append('\n');
+            }
+        }
+        if (!modules.isEmpty()) {
+            sb.append("\nLoaded modules:\n");
+            for (String line : modules) {
+                sb.append("  ").append(line).append('\n');
             }
         }
         if (!stack.isEmpty()) {

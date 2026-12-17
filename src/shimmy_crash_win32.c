@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 /* Windows crash capture and the pre-spawned helper.
  *
- * The unhandled exception filter composes one record into a static buffer and writes it with
- * CreateFileW and WriteFile. It never shows a dialog, never waits on another process and never
- * loads a module. The report dialog runs later in a healthy process: the next start, or the helper
- * that waits on the game's process handle. */
+ * Normal execution has zero debug instrumentation and zero runtime overhead. Inside the unhandled
+ * exception filter only, CPU registers, top stack words, native backtrace, and loaded modules are
+ * collected into static buffers and written with CreateFileW and WriteFile. It never shows a
+ * dialog, never waits on another process and never loads a module. */
 #if defined(_WIN32)
 
 #ifndef UNICODE
@@ -21,6 +21,7 @@
 #include "shimmy_fs.h"
 
 #include <windows.h>
+#include <tlhelp32.h>
 
 #include <signal.h>
 #include <stdio.h>
@@ -36,7 +37,8 @@ static struct {
     wchar_t pending_path_w[SHIMMY_CRASH_PATH_MAX];
     char header[4096];
     size_t header_len;
-    char record[8192];
+    char record[32768];
+    ShimmyCrashCapture capture;
     LPTOP_LEVEL_EXCEPTION_FILTER prev_filter;
     void (*prev_abort)(int);
 } g;
@@ -59,6 +61,238 @@ static int64_t unix_now(void)
     return (int64_t)((u.QuadPart - 116444736000000000ULL) / 10000000ULL);
 }
 
+static void add_reg(ShimmyCrashCapture *c, const char *name, uint64_t value)
+{
+    if (c->register_count >= SHIMMY_CRASH_MAX_REGISTERS || !name)
+        return;
+    ShimmyCrashRegister *r = &c->registers[c->register_count++];
+    size_t i = 0;
+    while (i + 1 < sizeof r->name && name[i] != '\0') {
+        r->name[i] = name[i];
+        ++i;
+    }
+    r->name[i] = '\0';
+    r->value = value;
+}
+
+static void append_bt_frame(ShimmyCrashCapture *c, uint64_t addr)
+{
+    if (c->backtrace_count >= SHIMMY_CRASH_MAX_BACKTRACE)
+        return;
+    if (c->backtrace_count > 0 && c->backtrace[c->backtrace_count - 1].address == addr)
+        return;
+    shimmy_crash_resolve_address(addr, c->modules, c->module_count, &c->backtrace[c->backtrace_count++]);
+}
+
+size_t shimmy_crash_collect_modules(ShimmyCrashModule *out_modules, size_t max_modules)
+{
+    if (!out_modules || max_modules == 0)
+        return 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+    if (snap == INVALID_HANDLE_VALUE)
+        return 0;
+    MODULEENTRY32W me;
+    memset(&me, 0, sizeof me);
+    me.dwSize = sizeof me;
+    size_t count = 0;
+    if (Module32FirstW(snap, &me)) {
+        do {
+            if (count >= max_modules)
+                break;
+            ShimmyCrashModule *m = &out_modules[count];
+            memset(m, 0, sizeof *m);
+            int n = WideCharToMultiByte(CP_UTF8, 0, me.szModule, -1, m->name, (int)sizeof m->name, NULL, NULL);
+            if (n <= 0) {
+                m->name[0] = '\0';
+                continue;
+            }
+            m->name[sizeof m->name - 1] = '\0';
+            m->base = (uint64_t)(uintptr_t)me.modBaseAddr;
+            m->size = (uint64_t)me.modBaseSize;
+            count++;
+        } while (Module32NextW(snap, &me));
+    }
+    CloseHandle(snap);
+    return count;
+}
+
+size_t shimmy_crash_capture_backtrace(uint64_t *out_addrs, size_t max_frames)
+{
+    if (!out_addrs || max_frames == 0)
+        return 0;
+    if (max_frames > SHIMMY_CRASH_MAX_BACKTRACE)
+        max_frames = SHIMMY_CRASH_MAX_BACKTRACE;
+    PVOID frames[SHIMMY_CRASH_MAX_BACKTRACE];
+    USHORT n = CaptureStackBackTrace(0, (DWORD)max_frames, frames, NULL);
+    size_t count = (size_t)n;
+    if (count > max_frames)
+        count = max_frames;
+    for (size_t i = 0; i < count; ++i)
+        out_addrs[i] = (uint64_t)(uintptr_t)frames[i];
+    return count;
+}
+
+static void capture_registers_from_context(const CONTEXT *ctx, ShimmyCrashCapture *c)
+{
+    if (!ctx)
+        return;
+#if defined(_M_X64) || defined(__x86_64__)
+    if (!c->has_program_counter) {
+        c->program_counter = (uint64_t)ctx->Rip;
+        c->has_program_counter = true;
+    }
+    c->stack_pointer = (uint64_t)ctx->Rsp;
+    c->has_stack_pointer = true;
+    add_reg(c, "RIP", (uint64_t)ctx->Rip);
+    add_reg(c, "RSP", (uint64_t)ctx->Rsp);
+    add_reg(c, "RBP", (uint64_t)ctx->Rbp);
+    add_reg(c, "RFLAGS", (uint64_t)ctx->EFlags);
+    add_reg(c, "RAX", (uint64_t)ctx->Rax);
+    add_reg(c, "RBX", (uint64_t)ctx->Rbx);
+    add_reg(c, "RCX", (uint64_t)ctx->Rcx);
+    add_reg(c, "RDX", (uint64_t)ctx->Rdx);
+    add_reg(c, "RSI", (uint64_t)ctx->Rsi);
+    add_reg(c, "RDI", (uint64_t)ctx->Rdi);
+    add_reg(c, "R8", (uint64_t)ctx->R8);
+    add_reg(c, "R9", (uint64_t)ctx->R9);
+    add_reg(c, "R10", (uint64_t)ctx->R10);
+    add_reg(c, "R11", (uint64_t)ctx->R11);
+    add_reg(c, "R12", (uint64_t)ctx->R12);
+    add_reg(c, "R13", (uint64_t)ctx->R13);
+    add_reg(c, "R14", (uint64_t)ctx->R14);
+    add_reg(c, "R15", (uint64_t)ctx->R15);
+#elif defined(_M_ARM64) || defined(__aarch64__)
+    static const char *const k_xnames[29] = {
+        "X0",  "X1",  "X2",  "X3",  "X4",  "X5",  "X6",  "X7",  "X8",  "X9",  "X10",
+        "X11", "X12", "X13", "X14", "X15", "X16", "X17", "X18", "X19", "X20", "X21",
+        "X22", "X23", "X24", "X25", "X26", "X27", "X28"};
+    if (!c->has_program_counter) {
+        c->program_counter = (uint64_t)ctx->Pc;
+        c->has_program_counter = true;
+    }
+    c->stack_pointer = (uint64_t)ctx->Sp;
+    c->has_stack_pointer = true;
+    add_reg(c, "PC", (uint64_t)ctx->Pc);
+    add_reg(c, "LR", (uint64_t)ctx->Lr);
+    add_reg(c, "SP", (uint64_t)ctx->Sp);
+    add_reg(c, "CPSR", (uint64_t)ctx->Cpsr);
+    for (size_t i = 0; i < 29; ++i)
+        add_reg(c, k_xnames[i], (uint64_t)ctx->X[i]);
+    add_reg(c, "X29", (uint64_t)ctx->Fp);
+    add_reg(c, "X30", (uint64_t)ctx->Lr);
+#elif defined(_M_IX86) || defined(__i386__)
+    if (!c->has_program_counter) {
+        c->program_counter = (uint64_t)ctx->Eip;
+        c->has_program_counter = true;
+    }
+    c->stack_pointer = (uint64_t)ctx->Esp;
+    c->has_stack_pointer = true;
+    add_reg(c, "EIP", (uint64_t)ctx->Eip);
+    add_reg(c, "ESP", (uint64_t)ctx->Esp);
+    add_reg(c, "EBP", (uint64_t)ctx->Ebp);
+    add_reg(c, "EFLAGS", (uint64_t)ctx->EFlags);
+    add_reg(c, "EAX", (uint64_t)ctx->Eax);
+    add_reg(c, "EBX", (uint64_t)ctx->Ebx);
+    add_reg(c, "ECX", (uint64_t)ctx->Ecx);
+    add_reg(c, "EDX", (uint64_t)ctx->Edx);
+    add_reg(c, "ESI", (uint64_t)ctx->Esi);
+    add_reg(c, "EDI", (uint64_t)ctx->Edi);
+#else
+    (void)c;
+#endif
+}
+
+static void capture_stack_words_win32(ShimmyCrashCapture *c)
+{
+    if (!c->has_stack_pointer || c->stack_pointer < 4096u)
+        return;
+    uintptr_t words[SHIMMY_CRASH_MAX_STACK_WORDS];
+    size_t got_words = 0;
+    SIZE_T got_bytes = 0;
+    HANDLE self = GetCurrentProcess();
+
+    if (ReadProcessMemory(self, (LPCVOID)(uintptr_t)c->stack_pointer, words, sizeof words, &got_bytes) &&
+        got_bytes >= sizeof(uintptr_t)) {
+        got_words = (size_t)(got_bytes / sizeof(uintptr_t));
+    } else {
+        for (size_t i = 0; i < SHIMMY_CRASH_MAX_STACK_WORDS; ++i) {
+            uintptr_t w = 0;
+            SIZE_T wb = 0;
+            LPCVOID addr = (LPCVOID)(uintptr_t)(c->stack_pointer + (uint64_t)(i * sizeof(uintptr_t)));
+            if (!ReadProcessMemory(self, addr, &w, sizeof w, &wb) || wb != sizeof w)
+                break;
+            words[got_words++] = w;
+        }
+    }
+
+    for (size_t i = 0; i < got_words && i < SHIMMY_CRASH_MAX_STACK_WORDS; ++i) {
+        shimmy_crash_resolve_address((uint64_t)words[i], c->modules, c->module_count, &c->stack_words[i]);
+        c->stack_word_count++;
+    }
+}
+
+static void capture_backtrace_from_context_win32(const CONTEXT *orig_ctx, ShimmyCrashCapture *c)
+{
+    if (orig_ctx) {
+#if defined(_M_X64) || defined(__x86_64__)
+        CONTEXT ctx = *orig_ctx;
+        HANDLE self = GetCurrentProcess();
+        for (size_t i = 0; i < SHIMMY_CRASH_MAX_BACKTRACE; ++i) {
+            append_bt_frame(c, (uint64_t)ctx.Rip);
+            DWORD64 img_base = 0;
+            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &img_base, NULL);
+            if (fn) {
+                PVOID handler_data = NULL;
+                DWORD64 establisher = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, img_base, ctx.Rip, fn, &ctx, &handler_data, &establisher, NULL);
+            } else {
+                /* Leaf function or NULL function pointer jump (RIP=0): pop return address from [RSP]. */
+                DWORD64 ret_addr = 0;
+                SIZE_T got = 0;
+                if (ctx.Rsp < 4096u ||
+                    !ReadProcessMemory(self, (LPCVOID)(uintptr_t)ctx.Rsp, &ret_addr, sizeof ret_addr, &got) ||
+                    got != sizeof ret_addr || ret_addr == 0) {
+                    break;
+                }
+                ctx.Rip = ret_addr;
+                ctx.Rsp += 8;
+            }
+            if (ctx.Rip == 0)
+                break;
+        }
+#elif defined(_M_ARM64) || defined(__aarch64__)
+        CONTEXT ctx = *orig_ctx;
+        for (size_t i = 0; i < SHIMMY_CRASH_MAX_BACKTRACE; ++i) {
+            append_bt_frame(c, (uint64_t)ctx.Pc);
+            ULONG_PTR img_base = 0;
+            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Pc, &img_base, NULL);
+            if (fn) {
+                PVOID handler_data = NULL;
+                ULONG_PTR establisher = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, img_base, ctx.Pc, fn, &ctx, &handler_data, &establisher, NULL);
+            } else {
+                if (ctx.Lr == 0 || ctx.Lr == ctx.Pc)
+                    break;
+                ctx.Pc = ctx.Lr;
+                ctx.Lr = 0;
+            }
+            if (ctx.Pc == 0)
+                break;
+        }
+#else
+        if (c->has_program_counter)
+            append_bt_frame(c, c->program_counter);
+#endif
+    }
+
+    if (c->backtrace_count <= 1) {
+        uint64_t raw[SHIMMY_CRASH_MAX_BACKTRACE];
+        size_t n = shimmy_crash_capture_backtrace(raw, SHIMMY_CRASH_MAX_BACKTRACE);
+        for (size_t i = 0; i < n && c->backtrace_count < SHIMMY_CRASH_MAX_BACKTRACE; ++i)
+            append_bt_frame(c, raw[i]);
+    }
+}
+
 static void write_record(const ShimmyCrashCapture *c)
 {
     size_t n = shimmy_crash_compose_record(g.record, sizeof g.record, g.header, g.header_len, c);
@@ -77,23 +311,29 @@ static LONG WINAPI on_exception(EXCEPTION_POINTERS *ep)
         for (;;)
             Sleep(INFINITE);
     }
-    ShimmyCrashCapture c;
-    memset(&c, 0, sizeof c);
-    c.time_unix = unix_now();
-    c.thread_id = GetCurrentThreadId();
+    ShimmyCrashCapture *c = &g.capture;
+    memset(c, 0, sizeof *c);
+    c->time_unix = unix_now();
+    c->thread_id = GetCurrentThreadId();
     if (ep && ep->ExceptionRecord) {
         const EXCEPTION_RECORD *r = ep->ExceptionRecord;
-        c.seh_code = (uint32_t)r->ExceptionCode;
-        c.seh_name = shimmy_crash_exception_name(c.seh_code);
-        c.program_counter = (uint64_t)(uintptr_t)r->ExceptionAddress;
-        c.has_program_counter = true;
+        c->seh_code = (uint32_t)r->ExceptionCode;
+        c->seh_name = shimmy_crash_exception_name(c->seh_code);
+        c->program_counter = (uint64_t)(uintptr_t)r->ExceptionAddress;
+        c->has_program_counter = true;
         if ((r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION || r->ExceptionCode == EXCEPTION_IN_PAGE_ERROR) &&
             r->NumberParameters >= 2)
-            c.fault_address = (uint64_t)r->ExceptionInformation[1];
+            c->fault_address = (uint64_t)r->ExceptionInformation[1];
         else
-            c.fault_address = c.program_counter;
+            c->fault_address = c->program_counter;
     }
-    write_record(&c);
+    if (ep && ep->ContextRecord)
+        capture_registers_from_context(ep->ContextRecord, c);
+    c->module_count = shimmy_crash_collect_modules(c->modules, SHIMMY_CRASH_MAX_MODULES);
+    capture_stack_words_win32(c);
+    capture_backtrace_from_context_win32(ep ? ep->ContextRecord : NULL, c);
+
+    write_record(c);
     if (g.prev_filter) {
         LONG r = g.prev_filter(ep);
         if (r != EXCEPTION_CONTINUE_SEARCH)
@@ -106,13 +346,15 @@ static LONG WINAPI on_exception(EXCEPTION_POINTERS *ep)
 static void on_abort(int sig)
 {
     if (InterlockedExchange(&g_busy, 1) == 0) {
-        ShimmyCrashCapture c;
-        memset(&c, 0, sizeof c);
-        c.time_unix = unix_now();
-        c.thread_id = GetCurrentThreadId();
-        c.signal = sig;
-        c.signal_name = "SIGABRT";
-        write_record(&c);
+        ShimmyCrashCapture *c = &g.capture;
+        memset(c, 0, sizeof *c);
+        c->time_unix = unix_now();
+        c->thread_id = GetCurrentThreadId();
+        c->signal = sig;
+        c->signal_name = "SIGABRT";
+        c->module_count = shimmy_crash_collect_modules(c->modules, SHIMMY_CRASH_MAX_MODULES);
+        capture_backtrace_from_context_win32(NULL, c);
+        write_record(c);
     }
     /* Returning lets the CRT finish abort() with its own exit code. */
 }
@@ -234,7 +476,8 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
     os_text(os, sizeof os, arch, sizeof arch);
     char exe[SHIMMY_CRASH_PATH_MAX] = "";
     shimmy_paths_binary_path(exe, sizeof exe);
-    g.header_len = shimmy_crash_build_header(cfg->desc, "windows", os, arch, exe, (uint64_t)GetCurrentProcessId(),
+    g.header_len = shimmy_crash_build_header(cfg->desc, cfg->build_commit, "windows", os, arch, exe,
+                                             (uint64_t)GetCurrentProcessId(),
                                              (uint64_t)(uintptr_t)GetModuleHandleW(NULL), g.header, sizeof g.header);
     if (g.header_len == 0) {
         set_err(err, err_cap, "crash: record header does not fit");

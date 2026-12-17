@@ -62,10 +62,11 @@ static void join(char *out, size_t cap, const char *a, const char *b)
 static void test_compose_and_parse(void)
 {
     char header[2048];
-    size_t hlen = shimmy_crash_build_header(&k_desc, "linux", "Linux 6.8\nevil=1", "x86_64", "/opt/game/example-game",
-                                            4242, 0x5555000000ULL, header, sizeof header);
+    size_t hlen = shimmy_crash_build_header(&k_desc, "commit-deadbeef", "linux", "Linux 6.8\nevil=1", "x86_64",
+                                            "/opt/game/example-game", 4242, 0x5555000000ULL, header, sizeof header);
     check(hlen > 0, "header builds");
     check(strstr(header, "os=Linux 6.8 evil=1\n") != NULL, "a line break in a header value becomes a space");
+    check(strstr(header, "build_commit=commit-deadbeef\n") != NULL, "build commit is written to header");
 
     ShimmyCrashCapture c;
     memset(&c, 0, sizeof c);
@@ -87,6 +88,7 @@ static void test_compose_and_parse(void)
     ShimmyCrashRecord r;
     check(shimmy_crash_parse_record(rec, &r), "record parses");
     check(strcmp(r.title, "Example Game") == 0 && strcmp(r.version, "1.2.0") == 0, "title and version parse");
+    check(strcmp(r.build_commit, "commit-deadbeef") == 0, "build commit parses");
     check(strcmp(r.game_id, "example-game") == 0 && strcmp(r.platform, "linux") == 0, "id and platform parse");
     check(r.pid == 4242 && r.thread_id == 4243, "pid and thread parse");
     check(r.time_unix == 1797429717, "time parses");
@@ -216,6 +218,174 @@ static void test_issue_link(void)
     check(!shimmy_crash_issue_link(&k_desc, &r, "x", 100, small, sizeof small), "a small link buffer is refused");
 }
 
+/* ---- crash time diagnostic unit tests (registers, stack RVA, backtrace, modules) ---- */
+
+static void test_diagnostics_helpers(void)
+{
+    /* 1. Module RVA resolution and address formatting. */
+    ShimmyCrashModule mods[3];
+    memset(mods, 0, sizeof mods);
+    snprintf(mods[0].name, sizeof mods[0].name, "game.exe");
+    mods[0].base = 0x00007ff700000000ULL;
+    mods[0].size = 0x00200000ULL;
+    snprintf(mods[1].name, sizeof mods[1].name, "kernel32.dll");
+    mods[1].base = 0x00007ff810000000ULL;
+    mods[1].size = 0x000c0000ULL;
+    snprintf(mods[2].name, sizeof mods[2].name, "zero.dll");
+    mods[2].base = 0x00007ff900000000ULL;
+    mods[2].size = 0;
+
+    ShimmyCrashResolvedAddr ra;
+    check(shimmy_crash_resolve_address(0x00007ff70001a2b0ULL, mods, 3, &ra), "interior address resolves");
+    check(ra.resolved && strcmp(ra.module_name, "game.exe") == 0 && ra.module_offset == 0x1a2b0ULL,
+          "resolved module name and RVA match");
+
+    char abuf[128];
+    check(shimmy_crash_format_address(&ra, abuf, sizeof abuf) > 0 &&
+              strcmp(abuf, "0x00007ff70001a2b0 (game.exe+0x1a2b0)") == 0,
+          "formatted resolved address shows module+0xRVA");
+
+    check(shimmy_crash_resolve_address(0x00007ff700000000ULL, mods, 3, &ra) && ra.module_offset == 0,
+          "exact module base resolves to +0x0");
+    check(shimmy_crash_resolve_address(0x00007ff7001fffffULL, mods, 3, &ra) && ra.module_offset == 0x1fffffULL,
+          "last byte in module resolves");
+    check(!shimmy_crash_resolve_address(0x00007ff700200000ULL, mods, 3, &ra) && !ra.resolved,
+          "exclusive module end does not resolve");
+    check(!shimmy_crash_resolve_address(0, mods, 3, &ra) && !ra.resolved, "NULL address never resolves");
+    check(shimmy_crash_format_address(&ra, abuf, sizeof abuf) > 0 && strcmp(abuf, "0x0000000000000000") == 0,
+          "unresolved NULL address formats cleanly");
+    check(!shimmy_crash_resolve_address(0x00007ff900000000ULL, mods, 3, &ra), "zero size module is ignored");
+
+    /* 2. Register snapshot formatting (x86_64 and ARM64). */
+    ShimmyCrashRegister x64_regs[6] = {
+        {"RIP", 0x0ULL},
+        {"RSP", 0x000000a00010f800ULL},
+        {"RBP", 0x000000a00010f840ULL},
+        {"RAX", 0x0ULL},
+        {"RBX", 0x1234ULL},
+        {"R15", 0xdeadbeefULL},
+    };
+    char reg_out[512];
+    size_t rn = shimmy_crash_format_registers(x64_regs, 6, reg_out, sizeof reg_out);
+    check(rn > 0, "x64 registers format");
+    check(strstr(reg_out, "RIP   =0x0000000000000000") != NULL &&
+              strstr(reg_out, "RSP   =0x000000a00010f800") != NULL &&
+              strstr(reg_out, "R15   =0x00000000deadbeef") != NULL,
+          "x64 register text carries RIP, RSP, and R15");
+    char reg_tiny[16];
+    check(shimmy_crash_format_registers(x64_regs, 6, reg_tiny, sizeof reg_tiny) == 0,
+          "tiny register buffer fails cleanly");
+
+    /* 3. /proc/self/maps parser (Linux & Android). */
+    static const char k_maps[] =
+        "55a1b2000000-55a1b2002000 r--p 00000000 08:01 1001 /opt/game/monkeywars\n"
+        "55a1b2002000-55a1b2040000 r-xp 00002000 08:01 1001 /opt/game/monkeywars\n"
+        "55a1b2040000-55a1b2050000 rw-p 00040000 08:01 1001 /opt/game/monkeywars\n"
+        "7f0000000000-7f0000100000 r--p 00000000 08:01 2002 /opt/game/assets.pak\n"
+        "7f1000000000-7f1000028000 r--p 00000000 08:01 3003 /usr/lib/x86_64-linux-gnu/libc.so.6\n"
+        "7f1000028000-7f10001b0000 r-xp 00028000 08:01 3003 /usr/lib/x86_64-linux-gnu/libc.so.6\n"
+        "7f10001b0000-7f1000200000 rw-p 001b0000 08:01 3003 /usr/lib/x86_64-linux-gnu/libc.so.6\n"
+        "7fff12340000-7fff12361000 rw-p 00000000 00:00 0    [stack]\n"
+        "7fff123fe000-7fff12400000 r-xp 00000000 00:00 0    [vdso]\n";
+    ShimmyCrashModule parsed_mods[8];
+    size_t mc = shimmy_crash_parse_proc_maps(k_maps, parsed_mods, 8);
+    check(mc == 3, "maps parser extracts executable, libc, and vdso while skipping data files and stack");
+    check(strcmp(parsed_mods[0].name, "monkeywars") == 0 && parsed_mods[0].base == 0x55a1b2000000ULL &&
+              parsed_mods[0].size == 0x50000ULL,
+          "maps parser merges contiguous ELF segments from offset 0");
+    check(strcmp(parsed_mods[1].name, "libc.so.6") == 0 && parsed_mods[1].base == 0x7f1000000000ULL &&
+              parsed_mods[1].size == 0x200000ULL,
+          "maps parser extracts shared library basename, base, and size");
+    check(strcmp(parsed_mods[2].name, "[vdso]") == 0 && parsed_mods[2].size == 0x2000ULL,
+          "maps parser keeps [vdso]");
+
+    /* 4. Simulated Windows x64 NULL function pointer call (call rax where rax=0) roundtrip & report. */
+    char header[2048];
+    size_t hlen = shimmy_crash_build_header(&k_desc, "a1b2c3d", "windows", "Windows 10.0.19045", "x86_64",
+                                            "C:\\Games\\Example\\game.exe", 7777, 0x00007ff700000000ULL, header,
+                                            sizeof header);
+    check(hlen > 0, "simulated windows header builds");
+
+    ShimmyCrashCapture cap;
+    memset(&cap, 0, sizeof cap);
+    cap.time_unix = 1797429900;
+    cap.thread_id = 8888;
+    cap.seh_code = 0xC0000005u;
+    cap.seh_name = "EXCEPTION_ACCESS_VIOLATION";
+    cap.fault_address = 0;
+    cap.program_counter = 0;
+    cap.has_program_counter = true;
+    cap.stack_pointer = 0x000000a00010f800ULL;
+    cap.has_stack_pointer = true;
+    cap.module_count = 2;
+    cap.modules[0] = mods[0];
+    cap.modules[1] = mods[1];
+    cap.register_count = 6;
+    for (size_t i = 0; i < 6; ++i)
+        cap.registers[i] = x64_regs[i];
+    /* Top stack word [SP+0x00] holds the exact caller RVA after call rax (rax=0). */
+    shimmy_crash_resolve_address(0x00007ff70001a2b0ULL, cap.modules, cap.module_count, &cap.stack_words[0]);
+    shimmy_crash_resolve_address(0x0000000000000042ULL, cap.modules, cap.module_count, &cap.stack_words[1]);
+    cap.stack_word_count = 2;
+    shimmy_crash_resolve_address(0x0ULL, cap.modules, cap.module_count, &cap.backtrace[0]);
+    shimmy_crash_resolve_address(0x00007ff70001a2b0ULL, cap.modules, cap.module_count, &cap.backtrace[1]);
+    shimmy_crash_resolve_address(0x00007ff810012000ULL, cap.modules, cap.module_count, &cap.backtrace[2]);
+    cap.backtrace_count = 3;
+
+    char raw[16384];
+    size_t n = shimmy_crash_compose_record(raw, sizeof raw, header, hlen, &cap);
+    check(n > 0 && strstr(raw, "end=1\n") != NULL, "simulated NULL-PC crash record composes");
+
+    ShimmyCrashRecord rec;
+    check(shimmy_crash_parse_record(raw, &rec), "simulated NULL-PC crash record parses");
+    check(strcmp(rec.build_commit, "a1b2c3d") == 0, "simulated build_commit roundtrips");
+    check(rec.has_stack_pointer && rec.stack_pointer == 0x000000a00010f800ULL, "stack pointer roundtrips");
+    check(rec.register_count == 6 && strcmp(rec.registers[0].name, "RIP") == 0 && rec.registers[0].value == 0,
+          "registers roundtrip");
+    check(rec.stack_word_count == 2 && rec.stack_words[0].resolved &&
+              strcmp(rec.stack_words[0].module_name, "game.exe") == 0 && rec.stack_words[0].module_offset == 0x1a2b0ULL,
+          "stack[0] caller RVA roundtrips");
+    check(rec.backtrace_count == 3 && rec.backtrace[1].resolved &&
+              strcmp(rec.backtrace[2].module_name, "kernel32.dll") == 0,
+          "backtrace frames roundtrip with module+RVA");
+    check(rec.module_count == 2 && strcmp(rec.modules[0].name, "game.exe") == 0 &&
+              rec.modules[0].size == 0x00200000ULL,
+          "loaded module table roundtrips");
+
+    char report[16384];
+    size_t rlen = shimmy_crash_format_report(&rec, &k_desc, NULL, report, sizeof report);
+    check(rlen > 0, "simulated NULL-PC report formats");
+    check(strstr(report, "Build commit: a1b2c3d\n") != NULL, "report shows build commit");
+    check(strstr(report, "\nRegisters:\n") != NULL && strstr(report, "RIP   =0x0000000000000000") != NULL,
+          "report shows full register snapshot");
+    check(strstr(report, "\nStack words (from SP):\n") != NULL &&
+              strstr(report, "[SP+0x00] 0x00007ff70001a2b0 (game.exe+0x1a2b0)") != NULL,
+          "report shows top stack word resolved as module+0xRVA");
+    check(strstr(report, "\nBacktrace:\n") != NULL &&
+              strstr(report, "#01 0x00007ff70001a2b0 (game.exe+0x1a2b0)") != NULL,
+          "report shows backtrace with module+0xRVA");
+    check(strstr(report, "\nLoaded modules:\n") != NULL && strstr(report, "game.exe") != NULL &&
+              strstr(report, "kernel32.dll") != NULL,
+          "report shows loaded module table");
+
+    /* 5. Live non-crashing capture of loaded modules and backtrace in the test runner. */
+    ShimmyCrashModule live_mods[SHIMMY_CRASH_MAX_MODULES];
+    size_t live_mc = shimmy_crash_collect_modules(live_mods, SHIMMY_CRASH_MAX_MODULES);
+    check(live_mc > 0, "live module collection finds loaded modules");
+
+    uint64_t live_bt[SHIMMY_CRASH_MAX_BACKTRACE];
+    size_t live_btc = shimmy_crash_capture_backtrace(live_bt, SHIMMY_CRASH_MAX_BACKTRACE);
+    check(live_btc >= 1, "live backtrace captures frames without crashing");
+
+    bool any_resolved = false;
+    for (size_t i = 0; i < live_btc; ++i) {
+        ShimmyCrashResolvedAddr f;
+        if (shimmy_crash_resolve_address(live_bt[i], live_mods, live_mc, &f))
+            any_resolved = true;
+    }
+    check(any_resolved, "at least one live backtrace frame resolves against live module table");
+}
+
 /* ---- bundles ---- */
 
 static void write_text(const char *path, const char *text)
@@ -273,7 +443,7 @@ static void test_collect(const char *scratch)
     join(p, sizeof p, crash_dir, "notes.txt");
     write_text(p, "unrelated\n");
 
-    ShimmyCrashConfig cfg = {&k_desc, crash_dir, log_path, SHIMMY_CRASH_PRESENT_NEXT_START, true};
+    ShimmyCrashConfig cfg = {&k_desc, crash_dir, log_path, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL};
     ShimmyCrashBundle newest;
     char err[256];
     err[0] = '\0';
@@ -312,17 +482,17 @@ static void test_collect(const char *scratch)
     check(shimmy_crash_check_pending(&cfg) == 1, "headless check reports one crash");
     check(shimmy_crash_check_pending(&cfg) == 0, "headless check then finds none");
 
-    ShimmyCrashConfig missing = {&k_desc, NULL, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true};
+    ShimmyCrashConfig missing = {&k_desc, NULL, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL};
     check(shimmy_crash_collect_pending(&missing, &newest, err, sizeof err) == 0, "no crash folder collects nothing");
     join(p, sizeof p, scratch, "never-created");
-    ShimmyCrashConfig absent = {&k_desc, p, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true};
+    ShimmyCrashConfig absent = {&k_desc, p, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL};
     check(shimmy_crash_collect_pending(&absent, &newest, err, sizeof err) == 0, "an absent folder collects nothing");
 }
 
 static void test_install_guards(const char *scratch)
 {
     char err[256];
-    ShimmyCrashConfig bad = {NULL, NULL, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true};
+    ShimmyCrashConfig bad = {NULL, NULL, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL};
     check(!shimmy_crash_install(&bad, err, sizeof err), "install refuses a missing descriptor");
     check(shimmy_crash_pending_path()[0] == '\0', "no pending path before install");
     char *argv_game[] = {(char *)"game", NULL};
@@ -338,7 +508,7 @@ static void test_install_guards(const char *scratch)
 static int run_crash_child(const char *crash_dir)
 {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-    ShimmyCrashConfig cfg = {&k_desc, crash_dir, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true};
+    ShimmyCrashConfig cfg = {&k_desc, crash_dir, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, "win-test-commit"};
     char err[256];
     if (!shimmy_crash_install(&cfg, err, sizeof err))
         return 90;
@@ -375,7 +545,7 @@ static void test_real_crash_windows(const char *scratch)
     CloseHandle(pi.hProcess);
     check(code == 0xC0000005u, "the fault ends the child with EXCEPTION_ACCESS_VIOLATION");
 
-    ShimmyCrashConfig cfg = {&k_desc, crash_dir, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true};
+    ShimmyCrashConfig cfg = {&k_desc, crash_dir, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, "win-test-commit"};
     ShimmyCrashBundle b;
     char err[256];
     check(shimmy_crash_collect_pending(&cfg, &b, err, sizeof err) == 1, "the exception filter left one record");
@@ -383,6 +553,11 @@ static void test_real_crash_windows(const char *scratch)
     check(b.record.pid == (uint64_t)pi.dwProcessId, "the record names the crashed pid");
     check(b.record.has_program_counter && b.record.has_module_base && b.record.module_base != 0,
           "the record carries the program counter and module base");
+    check(strcmp(b.record.build_commit, "win-test-commit") == 0, "the record carries build_commit");
+    check(b.record.register_count >= 10, "the record carries CPU registers");
+    check(b.record.stack_word_count > 0, "the record carries top stack words");
+    check(b.record.backtrace_count > 0, "the record carries a native backtrace");
+    check(b.record.module_count > 0, "the record carries loaded modules");
     check(strcmp(b.record.platform, "windows") == 0, "the record says windows");
 }
 
@@ -402,6 +577,19 @@ static void prev_abort_handler(int sig)
     _exit(42);
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static void trigger_null_fn_call(void)
+{
+    void (*volatile null_fn)(void) = NULL;
+    null_fn();
+    /* Prevent tail-call optimization so [SP+0x00] / LR always holds our return address. */
+    volatile int after = 1;
+    (void)after;
+    _exit(93);
+}
+
 /* Forks a child that installs the capture and crashes in the named way. */
 static pid_t crash_child(const char *crash_dir, const char *how, ShimmyCrashPresent present)
 {
@@ -411,7 +599,7 @@ static pid_t crash_child(const char *crash_dir, const char *how, ShimmyCrashPres
     child_quiet();
     if (strcmp(how, "chain") == 0)
         signal(SIGABRT, prev_abort_handler);
-    ShimmyCrashConfig cfg = {&k_desc, crash_dir, NULL, present, true};
+    ShimmyCrashConfig cfg = {&k_desc, crash_dir, NULL, present, true, "posix-test-commit"};
     char err[256];
     if (!shimmy_crash_install(&cfg, err, sizeof err))
         _exit(90);
@@ -420,6 +608,8 @@ static pid_t crash_child(const char *crash_dir, const char *how, ShimmyCrashPres
     if (strcmp(how, "segv") == 0) {
         volatile int *volatile nowhere = NULL;
         *nowhere = 7;
+    } else if (strcmp(how, "nullcall") == 0) {
+        trigger_null_fn_call();
     } else if (strcmp(how, "abort") == 0 || strcmp(how, "chain") == 0) {
         abort();
     } else if (strcmp(how, "clean") == 0) {
@@ -434,7 +624,7 @@ static void test_real_crashes(const char *scratch)
     char crash_dir[1024];
     join(crash_dir, sizeof crash_dir, scratch, "real");
     shimmy_fs_remove_tree(crash_dir, NULL, 0);
-    ShimmyCrashConfig cfg = {&k_desc, crash_dir, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true};
+    ShimmyCrashConfig cfg = {&k_desc, crash_dir, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, "posix-test-commit"};
     ShimmyCrashBundle b;
     char err[256];
     int status = 0;
@@ -446,12 +636,45 @@ static void test_real_crashes(const char *scratch)
     check(b.record.pid == (uint64_t)pid, "the record names the crashed pid");
     check(b.record.signal == SIGSEGV && b.record.signal_code > 0, "the record names SIGSEGV from a fault");
     check(b.record.fault_address == 0, "the fault address is NULL");
+    check(strcmp(b.record.build_commit, "posix-test-commit") == 0, "the record carries build_commit");
 #if defined(__x86_64__) || defined(__aarch64__)
     check(b.record.has_program_counter && b.record.program_counter != 0, "the program counter is captured");
+    check(b.record.has_stack_pointer && b.record.stack_pointer != 0, "the stack pointer is captured");
+    check(b.record.register_count >= 16, "full CPU register snapshot is captured");
 #endif
+    check(b.record.module_count > 0, "loaded modules are captured on crash");
+    check(b.record.stack_word_count > 0, "top stack words are captured on crash");
+    check(b.record.backtrace_count > 0, "native backtrace is captured on crash");
     check(b.record.has_module_base, "the executable base is captured");
     check(strcmp(b.record.title, "Example Game") == 0 && strcmp(b.record.version, "1.2.0") == 0,
           "the record carries the descriptor");
+    char segv_report[32768];
+    check(shimmy_fs_read_text(b.report_path, segv_report, sizeof segv_report) > 0, "segv report.txt is readable");
+    check(strstr(segv_report, "Build commit: posix-test-commit\n") != NULL &&
+              strstr(segv_report, "\nRegisters:\n") != NULL &&
+              strstr(segv_report, "\nStack words (from SP):\n") != NULL &&
+              strstr(segv_report, "\nBacktrace:\n") != NULL &&
+              strstr(segv_report, "\nLoaded modules:\n") != NULL,
+          "segv report.txt includes build commit, registers, stack words, backtrace, and loaded modules");
+
+    /* Real NULL function pointer jump (PC=0x0): [SP+0x00] / backtrace must pinpoint caller RVA. */
+    pid = crash_child(crash_dir, "nullcall", SHIMMY_CRASH_PRESENT_NEXT_START);
+    waitpid(pid, &status, 0);
+    check(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV, "NULL call ends child with SIGSEGV");
+    check(shimmy_crash_collect_pending(&cfg, &b, err, sizeof err) == 1, "NULL call left one record");
+    check(b.record.has_program_counter && b.record.program_counter == 0, "NULL call captures PC=0x0");
+    check(b.record.fault_address == 0, "NULL call captures fault_address=0x0");
+    check(b.record.stack_word_count > 0, "NULL call captures stack words");
+#if defined(__x86_64__) || defined(__i386__)
+    check(b.record.stack_words[0].resolved && strstr(b.record.stack_words[0].module_name, "test_shimmy_crash") != NULL,
+          "NULL call [SP+0x00] resolves to caller module+0xRVA");
+#endif
+    bool bt_has_caller = false;
+    for (size_t i = 0; i < b.record.backtrace_count; ++i) {
+        if (b.record.backtrace[i].resolved && strstr(b.record.backtrace[i].module_name, "test_shimmy_crash") != NULL)
+            bt_has_caller = true;
+    }
+    check(bt_has_caller, "NULL call backtrace pinpoints caller in test_shimmy_crash+0xRVA");
 
     pid = crash_child(crash_dir, "abort", SHIMMY_CRASH_PRESENT_NEXT_START);
     waitpid(pid, &status, 0);
@@ -511,7 +734,7 @@ int main(int argc, char **argv)
     /* The helper reads its crash folder the same way the game does. The test passes it through
      * its own scratch variable. */
     const char *helper_dir = getenv("SHIMMY_TEST_CRASH_HELPER_DIR");
-    ShimmyCrashConfig helper_cfg = {&k_desc, helper_dir, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true};
+    ShimmyCrashConfig helper_cfg = {&k_desc, helper_dir, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL};
     int helper_rc = shimmy_crash_helper_main(argc, argv, helper_dir ? &helper_cfg : NULL);
     if (helper_rc >= 0)
         return helper_rc;
@@ -532,6 +755,7 @@ int main(int argc, char **argv)
     test_names();
     test_format();
     test_issue_link();
+    test_diagnostics_helpers();
     test_collect(scratch);
     test_install_guards(scratch);
 #if defined(_WIN32)
