@@ -9,8 +9,8 @@ import java.util.List;
  * Pluggable media validation and asset extraction interface for Android ports.
  *
  * <p>A single file port implements {@link #extractMedia}. A port whose game reads several media
- * files at once, such as several ROM dumps, overrides {@link #extractMediaSet} and
- * {@link #extractIconPng(List, File)}. The installer always calls the set forms.
+ * files at once, such as several ROM dumps, overrides {@link #extractMediaSet}. The setup always
+ * calls the set form, with stageDir in the app private storage the game reads its data from.
  */
 public interface ShimmyMediaExtractor {
     final class ValidationResult {
@@ -69,30 +69,5 @@ public interface ShimmyMediaExtractor {
                 : (pct, stage) -> progress.onProgress((index * 100 + Math.max(0, Math.min(100, pct))) / count, stage);
             extractMedia(sources.get(i), stageDir, edition, scaled);
         }
-    }
-
-    default byte[] extractAdaptiveIconPng(File sourceFile) {
-        return null;
-    }
-
-    /**
-     * The game icon PNG for a media set, read after {@link #extractMediaSet} filled stageDir. The
-     * installer stores it as {@code assets/shimmy_game_icon.png} and puts it in place of every
-     * {@code res/mipmap-*}{@code /ic_launcher*.png} of the game template. The default asks
-     * {@link #extractAdaptiveIconPng(File)} for each file in turn and returns the first icon.
-     *
-     * @return PNG bytes, or null to keep the template icons
-     */
-    default byte[] extractIconPng(List<File> sources, File stageDir) throws IOException {
-        if (sources == null) {
-            return null;
-        }
-        for (File source : sources) {
-            byte[] png = extractAdaptiveIconPng(source);
-            if (png != null && png.length > 0) {
-                return png;
-            }
-        }
-        return null;
     }
 }

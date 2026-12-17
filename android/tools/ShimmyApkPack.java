@@ -1,39 +1,50 @@
 // SPDX-License-Identifier: MIT
 package io.shimmy.installer;
 
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.security.GeneralSecurityException;
-import java.security.Key;
-import java.security.KeyStore;
-import java.security.PrivateKey;
-import java.security.cert.Certificate;
-import java.security.cert.X509Certificate;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Enumeration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.zip.CRC32;
+import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
 
 /**
- * Host command line APK assembler, signer and verifier, run by cmake/ShimmyAndroidApk.cmake.
+ * Host command line APK assembler and verifier, run by cmake/ShimmyAndroidApk.cmake. It never runs
+ * on a device and never signs: apksigner from the Android SDK build-tools signs the result.
  *
  * <pre>
  * ShimmyApkPack assemble --base aapt2.apk --out unsigned.apk [--dex classes.dex]...
  *                        [--lib abi=libgame.so]... [--asset name=file]... [--asset-dir prefix=dir]...
- * ShimmyApkPack sign --in unsigned.apk --out signed.apk
- *                    (--keystore file (--storepass-env VAR | --storepass-file file) [--alias name]
- *                     [--keypass-env VAR | --keypass-file file] | --generate-key "Common Name")
- * ShimmyApkPack verify --apk file.apk [--signed] [--entry name]...
+ * ShimmyApkPack verify --apk file.apk [--entry name]...
  * </pre>
  *
- * <p>assemble keeps every native library and asset stored and 16 KiB aligned. verify checks that
- * alignment, the named entries and, with --signed, the APK Signature Scheme v2 block.
+ * <p>assemble keeps every native library stored and 16 KiB aligned, every other stored entry 4 byte
+ * aligned, and every asset stored. verify checks that alignment and the named entries.
  */
 public final class ShimmyApkPack {
+    /** Page alignment of native libraries, for 16 KiB page devices. */
+    public static final int ALIGN_LIB = 16384;
+    /** Alignment of every other stored entry. */
+    public static final int ALIGN_STORED = 4;
+
+    private static final int CHUNK = 64 * 1024;
+
     private ShimmyApkPack() {
     }
 
@@ -43,7 +54,7 @@ public final class ShimmyApkPack {
         } catch (UsageException e) {
             System.err.println("shimmy_apk_pack: " + e.getMessage());
             System.exit(2);
-        } catch (IOException | GeneralSecurityException | RuntimeException e) {
+        } catch (IOException | RuntimeException e) {
             System.err.println("shimmy_apk_pack: " + e.getMessage());
             System.exit(1);
         }
@@ -57,9 +68,9 @@ public final class ShimmyApkPack {
     }
 
     /** Runs one command. Returns the lines it printed, for tests. */
-    public static List<String> run(String[] args) throws UsageException, IOException, GeneralSecurityException {
+    public static List<String> run(String[] args) throws UsageException, IOException {
         if (args.length == 0) {
-            throw new UsageException("name a command: assemble, sign or verify");
+            throw new UsageException("name a command: assemble or verify");
         }
         Options o = new Options(args);
         List<String> out = new ArrayList<>();
@@ -67,14 +78,11 @@ public final class ShimmyApkPack {
             case "assemble":
                 out.add(assemble(o));
                 break;
-            case "sign":
-                out.add(sign(o));
-                break;
             case "verify":
                 out.add(verify(o));
                 break;
             default:
-                throw new UsageException("unknown command " + args[0] + ". Use assemble, sign or verify.");
+                throw new UsageException("unknown command " + args[0] + ". Use assemble or verify.");
         }
         for (String line : out) {
             System.out.println(line);
@@ -90,10 +98,6 @@ public final class ShimmyApkPack {
                 String flag = args[i];
                 if (!flag.startsWith("--")) {
                     throw new UsageException("expected a --flag, got " + flag);
-                }
-                if (flag.equals("--signed")) {
-                    pairs.add(new String[] {flag, "true"});
-                    continue;
                 }
                 if (i + 1 >= args.length) {
                     throw new UsageException(flag + " needs a value");
@@ -112,24 +116,15 @@ public final class ShimmyApkPack {
             return v;
         }
 
-        String one(String flag) throws UsageException {
+        String required(String flag) throws UsageException {
             List<String> v = all(flag);
             if (v.size() > 1) {
                 throw new UsageException(flag + " is given more than once");
             }
-            return v.isEmpty() ? null : v.get(0);
-        }
-
-        String required(String flag) throws UsageException {
-            String v = one(flag);
-            if (v == null || v.isEmpty()) {
+            if (v.isEmpty() || v.get(0).isEmpty()) {
                 throw new UsageException(flag + " is required");
             }
-            return v;
-        }
-
-        boolean has(String flag) {
-            return !all(flag).isEmpty();
+            return v.get(0);
         }
     }
 
@@ -149,19 +144,70 @@ public final class ShimmyApkPack {
         return f;
     }
 
+    private static void checkRelative(String flag, String name) throws UsageException {
+        if (name.startsWith("/") || name.contains("..") || name.contains("\\") || name.isEmpty()) {
+            throw new UsageException(flag + " names a relative asset path, not " + name);
+        }
+    }
+
+    /** True for lib/<abi>/<name>.so. */
+    static boolean isNativeLib(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.startsWith("lib/") && lower.endsWith(".so");
+    }
+
+    /** One APK entry: bytes from the aapt2 base, or a file streamed at write time. */
+    private static final class Entry {
+        final byte[] data;
+        final File file;
+        final boolean stored;
+
+        Entry(byte[] data, File file, boolean stored) {
+            this.data = data;
+            this.file = file;
+            this.stored = stored;
+        }
+    }
+
+    private static final class Assembly {
+        final Map<String, Entry> entries = new LinkedHashMap<>();
+
+        void put(String name, Entry e, String flag) throws UsageException {
+            Entry old = entries.get(name);
+            if (old != null) {
+                boolean sameFile = old.file != null && e.file != null
+                    && old.file.getAbsoluteFile().equals(e.file.getAbsoluteFile());
+                if (!sameFile) {
+                    throw new UsageException(flag + " adds " + name + " twice from different sources");
+                }
+                return;
+            }
+            entries.put(name, e);
+        }
+    }
+
     static String assemble(Options o) throws UsageException, IOException {
         File base = existingFile(o.required("--base"));
         File out = new File(o.required("--out"));
-        ShimmyApkZipBuilder apk = new ShimmyApkZipBuilder();
-        try (InputStream in = new FileInputStream(base)) {
-            apk.importTemplateApk(in);
+        Assembly apk = new Assembly();
+        try (ZipInputStream zis = new ZipInputStream(new FileInputStream(base))) {
+            ZipEntry ze;
+            while ((ze = zis.getNextEntry()) != null) {
+                if (ze.isDirectory()) {
+                    continue;
+                }
+                String name = ze.getName();
+                boolean stored = ze.getMethod() == ZipEntry.STORED || name.equals("resources.arsc")
+                    || isNativeLib(name);
+                apk.put(name, new Entry(readAll(zis), null, stored), "--base");
+            }
         }
         for (String dex : o.all("--dex")) {
             File f = existingFile(dex);
             if (!f.getName().matches("classes[0-9]*\\.dex")) {
                 throw new UsageException("--dex takes classes.dex, classes2.dex and so on, not " + f.getName());
             }
-            apk.addFile(f.getName(), f, false);
+            apk.put(f.getName(), new Entry(null, f, false), "--dex");
         }
         for (String lib : o.all("--lib")) {
             String[] kv = split("--lib", lib);
@@ -169,12 +215,12 @@ public final class ShimmyApkPack {
             if (!kv[0].matches("[a-z0-9_-]+") || !f.getName().matches("lib[A-Za-z0-9_.+-]+\\.so")) {
                 throw new UsageException("--lib takes abi=path/libname.so, not " + lib);
             }
-            apk.addFile("lib/" + kv[0] + "/" + f.getName(), f, true);
+            apk.put("lib/" + kv[0] + "/" + f.getName(), new Entry(null, f, true), "--lib");
         }
         for (String asset : o.all("--asset")) {
             String[] kv = split("--asset", asset);
             checkRelative("--asset", kv[0]);
-            apk.addFile("assets/" + kv[0], existingFile(kv[1]), true);
+            apk.put("assets/" + kv[0], new Entry(null, existingFile(kv[1]), true), "--asset");
         }
         for (String dir : o.all("--asset-dir")) {
             String[] kv = split("--asset-dir", dir);
@@ -183,107 +229,125 @@ public final class ShimmyApkPack {
             if (!d.isDirectory()) {
                 throw new IOException("no such folder: " + kv[1]);
             }
-            apk.addDirectory("assets/" + kv[0], d, true);
+            addDirectory(apk, "assets/" + kv[0], d);
         }
-        apk.writeTo(out);
-        return "assembled " + out + " (" + apk.entryNames().size() + " entries)";
+        write(apk, out);
+        return "assembled " + out + " (" + apk.entries.size() + " entries)";
     }
 
-    private static void checkRelative(String flag, String name) throws UsageException {
-        if (name.startsWith("/") || name.contains("..") || name.contains("\\") || name.isEmpty()) {
-            throw new UsageException(flag + " names a relative asset path, not " + name);
+    private static void addDirectory(Assembly apk, String prefix, File dir) throws UsageException {
+        File[] children = dir.listFiles();
+        if (children == null) {
+            return;
         }
-    }
-
-    static String sign(Options o) throws UsageException, IOException, GeneralSecurityException {
-        File in = existingFile(o.required("--in"));
-        File out = new File(o.required("--out"));
-        ShimmyLocalSigningKey key;
-        if (o.has("--generate-key")) {
-            if (o.has("--keystore")) {
-                throw new UsageException("use --keystore or --generate-key, not both");
+        Arrays.sort(children, (a, b) -> a.getName().compareTo(b.getName()));
+        for (File child : children) {
+            String rel = prefix + "/" + child.getName();
+            if (child.isDirectory()) {
+                addDirectory(apk, rel, child);
+            } else if (child.isFile()) {
+                apk.put(rel, new Entry(null, child, true), "--asset-dir");
             }
-            key = ShimmyLocalSigningKey.generate(o.required("--generate-key"));
-        } else {
-            key = loadKeyStore(o);
         }
-        ShimmyApkV2Signer.sign(in, out, key);
-        if (!ShimmyApkV2Signer.verifyV2(out)) {
-            throw new IOException("signed APK failed its v2 check: " + out);
-        }
-        return "signed " + out + " as " + key.getCertificate().getSubjectX500Principal().getName();
     }
 
-    private static char[] secret(String envName, String flag) throws UsageException {
-        String v = System.getenv(envName);
-        if (v == null) {
-            throw new UsageException(flag + " names " + envName + ", which is not set");
+    private static void write(Assembly apk, File out) throws IOException {
+        File parent = out.getAbsoluteFile().getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            throw new IOException("cannot create " + parent);
         }
-        return v.toCharArray();
-    }
-
-    private static char[] secretFile(String path) throws IOException {
-        byte[] raw = java.nio.file.Files.readAllBytes(existingFile(path).toPath());
-        String text = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
-        int end = text.indexOf('\n');
-        if (end >= 0) {
-            text = text.substring(0, end);
-        }
-        if (text.endsWith("\r")) {
-            text = text.substring(0, text.length() - 1);
-        }
-        return text.toCharArray();
-    }
-
-    private static char[] password(Options o, String envFlag, String fileFlag)
-        throws UsageException, IOException {
-        String env = o.one(envFlag);
-        String file = o.one(fileFlag);
-        if (env != null && file != null) {
-            throw new UsageException("use " + envFlag + " or " + fileFlag + ", not both");
-        }
-        if (env != null) {
-            return secret(env, envFlag);
-        }
-        return file == null ? null : secretFile(file);
-    }
-
-    private static ShimmyLocalSigningKey loadKeyStore(Options o)
-        throws UsageException, IOException, GeneralSecurityException {
-        File store = existingFile(o.required("--keystore"));
-        char[] storePass = password(o, "--storepass-env", "--storepass-file");
-        if (storePass == null) {
-            throw new UsageException("--keystore needs --storepass-env or --storepass-file");
-        }
-        char[] keyPass = password(o, "--keypass-env", "--keypass-file");
-        if (keyPass == null) {
-            keyPass = storePass;
-        }
-        KeyStore ks = KeyStore.getInstance(store, storePass);
-        String alias = o.one("--alias");
-        if (alias == null) {
-            Enumeration<String> aliases = ks.aliases();
-            while (aliases.hasMoreElements()) {
-                String a = aliases.nextElement();
-                if (ks.isKeyEntry(a)) {
-                    alias = a;
-                    break;
+        ByteArrayOutputStream cd = new ByteArrayOutputStream();
+        long offset = 0;
+        int count = 0;
+        try (OutputStream os = new BufferedOutputStream(new FileOutputStream(out))) {
+            for (Map.Entry<String, Entry> me : apk.entries.entrySet()) {
+                String name = me.getKey();
+                Entry e = me.getValue();
+                byte[] raw = e.data;
+                long[] crcLen = raw != null ? crcAndLength(raw) : crcAndLength(e.file);
+                byte[] payload = null;
+                long payloadLen;
+                if (e.stored) {
+                    payloadLen = crcLen[1];
+                } else {
+                    payload = deflate(raw != null ? raw : readFile(e.file));
+                    payloadLen = payload.length;
                 }
+                requireZip32(name, crcLen[1]);
+                requireZip32(name, offset);
+                byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
+                int pad = 0;
+                if (e.stored) {
+                    int align = isNativeLib(name) ? ALIGN_LIB : ALIGN_STORED;
+                    long dataAt = offset + 30L + nameBytes.length;
+                    pad = (int) ((align - dataAt % align) % align);
+                }
+                int method = e.stored ? 0 : 8;
+                ByteArrayOutputStream lfh = new ByteArrayOutputStream();
+                le32(lfh, 0x04034B50);
+                le16(lfh, 20);
+                le16(lfh, 0x0800);
+                le16(lfh, method);
+                le16(lfh, 0);
+                le16(lfh, 0x21);
+                le32(lfh, (int) crcLen[0]);
+                le32(lfh, (int) payloadLen);
+                le32(lfh, (int) crcLen[1]);
+                le16(lfh, nameBytes.length);
+                le16(lfh, pad);
+                lfh.write(nameBytes);
+                lfh.write(new byte[pad]);
+                lfh.writeTo(os);
+
+                if (payload != null) {
+                    os.write(payload);
+                } else if (raw != null) {
+                    os.write(raw);
+                } else {
+                    long copied = copy(e.file, os);
+                    if (copied != payloadLen) {
+                        throw new IOException("file changed while writing: " + e.file);
+                    }
+                }
+
+                le32(cd, 0x02014B50);
+                le16(cd, 20);
+                le16(cd, 20);
+                le16(cd, 0x0800);
+                le16(cd, method);
+                le16(cd, 0);
+                le16(cd, 0x21);
+                le32(cd, (int) crcLen[0]);
+                le32(cd, (int) payloadLen);
+                le32(cd, (int) crcLen[1]);
+                le16(cd, nameBytes.length);
+                le16(cd, 0);
+                le16(cd, 0);
+                le16(cd, 0);
+                le16(cd, 0);
+                le32(cd, 0);
+                le32(cd, (int) offset);
+                cd.write(nameBytes);
+
+                offset += lfh.size() + payloadLen;
+                count++;
             }
-            if (alias == null) {
-                throw new GeneralSecurityException("keystore holds no private key: " + store);
-            }
+            requireZip32("central directory", offset);
+            cd.writeTo(os);
+            ByteArrayOutputStream eocd = new ByteArrayOutputStream();
+            le32(eocd, 0x06054B50);
+            le16(eocd, 0);
+            le16(eocd, 0);
+            le16(eocd, count);
+            le16(eocd, count);
+            le32(eocd, cd.size());
+            le32(eocd, (int) offset);
+            le16(eocd, 0);
+            eocd.writeTo(os);
         }
-        Key k = ks.getKey(alias, keyPass);
-        Certificate cert = ks.getCertificate(alias);
-        if (!(k instanceof PrivateKey) || !(cert instanceof X509Certificate)) {
-            throw new GeneralSecurityException("keystore alias " + alias + " is not a private key with an X.509"
-                + " certificate");
-        }
-        return ShimmyLocalSigningKey.of((PrivateKey) k, (X509Certificate) cert);
     }
 
-    static String verify(Options o) throws UsageException, IOException, GeneralSecurityException {
+    static String verify(Options o) throws UsageException, IOException {
         File apk = existingFile(o.required("--apk"));
         List<String> problems = new ArrayList<>();
         int count = 0;
@@ -296,31 +360,135 @@ public final class ShimmyApkPack {
                     problems.add("missing " + name);
                 }
             }
+            Map<String, Long> offsets = dataOffsets(apk);
             Enumeration<? extends ZipEntry> entries = zip.entries();
             while (entries.hasMoreElements()) {
                 ZipEntry e = entries.nextElement();
                 count++;
                 String name = e.getName();
-                boolean lib = name.toLowerCase(Locale.ROOT).startsWith("lib/") && name.endsWith(".so");
-                if (lib && e.getMethod() != ZipEntry.STORED) {
+                if (isNativeLib(name) && e.getMethod() != ZipEntry.STORED) {
                     problems.add(name + " is compressed; native libraries must be stored");
                 }
                 if (e.getMethod() == ZipEntry.STORED) {
-                    int align = ShimmyApkZipBuilder.requires16KAlignment(name, true)
-                        ? ShimmyApkZipBuilder.ALIGN_16K : ShimmyApkZipBuilder.ALIGN_4;
-                    if (!ShimmyApkZipBuilder.verifyEntryAlignment(apk, name, align)) {
+                    int align = isNativeLib(name) ? ALIGN_LIB : ALIGN_STORED;
+                    Long at = offsets.get(name);
+                    if (at == null || at % align != 0) {
                         problems.add(name + " is not " + align + " byte aligned");
                     }
                 }
             }
         }
-        boolean signed = o.has("--signed");
-        if (signed && !ShimmyApkV2Signer.verifyV2(apk)) {
-            problems.add("APK Signature Scheme v2 block is missing or does not verify");
-        }
         if (!problems.isEmpty()) {
             throw new IOException(apk + ": " + String.join("; ", problems));
         }
-        return "verified " + apk + " (" + count + " entries" + (signed ? ", v2 signature" : "") + ")";
+        return "verified " + apk + " (" + count + " entries)";
+    }
+
+    /** Reads the local headers in file order and maps each entry name to its data offset. */
+    static Map<String, Long> dataOffsets(File apk) throws IOException {
+        Map<String, Long> out = new LinkedHashMap<>();
+        try (RandomAccessFile raf = new RandomAccessFile(apk, "r")) {
+            long pos = 0;
+            byte[] hdr = new byte[30];
+            while (pos + 30 <= raf.length()) {
+                raf.seek(pos);
+                raf.readFully(hdr);
+                if (rd32(hdr, 0) != 0x04034B50) {
+                    break;
+                }
+                long size = rd32(hdr, 18) & 0xFFFFFFFFL;
+                int nameLen = rd16(hdr, 26);
+                int extraLen = rd16(hdr, 28);
+                byte[] name = new byte[nameLen];
+                raf.readFully(name);
+                long data = pos + 30L + nameLen + extraLen;
+                out.put(new String(name, StandardCharsets.UTF_8), data);
+                pos = data + size;
+            }
+        }
+        return out;
+    }
+
+    private static void requireZip32(String name, long value) throws IOException {
+        if (value < 0 || value > 0xFFFFFFFFL) {
+            throw new IOException("entry exceeds the 4 GiB ZIP limit: " + name);
+        }
+    }
+
+    private static long[] crcAndLength(byte[] data) {
+        CRC32 crc = new CRC32();
+        crc.update(data);
+        return new long[] {crc.getValue(), data.length};
+    }
+
+    private static long[] crcAndLength(File f) throws IOException {
+        CRC32 crc = new CRC32();
+        byte[] buf = new byte[CHUNK];
+        long total = 0;
+        try (InputStream in = new FileInputStream(f)) {
+            for (int n; (n = in.read(buf)) >= 0;) {
+                crc.update(buf, 0, n);
+                total += n;
+            }
+        }
+        return new long[] {crc.getValue(), total};
+    }
+
+    private static long copy(File f, OutputStream out) throws IOException {
+        byte[] buf = new byte[CHUNK];
+        long total = 0;
+        try (InputStream in = new FileInputStream(f)) {
+            for (int n; (n = in.read(buf)) >= 0;) {
+                out.write(buf, 0, n);
+                total += n;
+            }
+        }
+        return total;
+    }
+
+    private static byte[] readFile(File f) throws IOException {
+        try (InputStream in = new FileInputStream(f)) {
+            return readAll(in);
+        }
+    }
+
+    private static byte[] readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[CHUNK];
+        for (int n; (n = in.read(buf)) >= 0;) {
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] deflate(byte[] input) {
+        Deflater deflater = new Deflater(Deflater.BEST_COMPRESSION, true);
+        deflater.setInput(input);
+        deflater.finish();
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(64, input.length / 2));
+        byte[] buf = new byte[CHUNK];
+        while (!deflater.finished()) {
+            out.write(buf, 0, deflater.deflate(buf));
+        }
+        deflater.end();
+        return out.toByteArray();
+    }
+
+    private static void le16(ByteArrayOutputStream out, int v) {
+        out.write(v & 0xFF);
+        out.write((v >>> 8) & 0xFF);
+    }
+
+    private static void le32(ByteArrayOutputStream out, int v) {
+        le16(out, v);
+        le16(out, v >>> 16);
+    }
+
+    private static int rd16(byte[] b, int off) {
+        return (b[off] & 0xFF) | ((b[off + 1] & 0xFF) << 8);
+    }
+
+    private static int rd32(byte[] b, int off) {
+        return rd16(b, off) | (rd16(b, off + 2) << 16);
     }
 }

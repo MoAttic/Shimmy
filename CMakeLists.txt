@@ -282,11 +282,9 @@ if(BUILD_TESTING)
             set(SHIMMY_ANDROID_JAVA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android/java/io/shimmy/installer")
             set(SHIMMY_ANDROID_JVM_SOURCES)
             # The pure Java helpers. android/tests/stubs/jvm stands in for the four android.content
-            # types the config readers touch.
-            foreach(name ShimmyAndroidConfig ShimmyGameConfig ShimmyVersion ShimmyWizardState
-                         ShimmyMediaExtractor ShimmyMediaSelection ShimmyNativeExtractor ShimmyApkZipBuilder
-                         ShimmyGameApk ShimmyLocalSigningKey ShimmyApkV2Signer ShimmyCrashReport
-                         ShimmyCrashStore ShimmyUninstallPlan)
+            # types the config reader touches.
+            foreach(name ShimmyGameConfig ShimmyGameData ShimmyWizardState ShimmyMediaExtractor
+                         ShimmyMediaSelection ShimmyNativeExtractor ShimmyCrashReport ShimmyCrashStore)
                 list(APPEND SHIMMY_ANDROID_JVM_SOURCES "${SHIMMY_ANDROID_JAVA_DIR}/${name}.java")
             endforeach()
             file(GLOB_RECURSE SHIMMY_ANDROID_JVM_STUBS "${CMAKE_CURRENT_SOURCE_DIR}/android/tests/stubs/jvm/*.java")
@@ -337,7 +335,7 @@ if(BUILD_TESTING)
             add_test(
                 NAME test_shimmy_android_jvm
                 COMMAND "${SHIMMY_JAVA}" ${SHIMMY_JVM_ARGS}
-                    "-Dshimmy.installer.manifest=${CMAKE_CURRENT_SOURCE_DIR}/android/templates/AndroidManifest.installer.xml.in"
+                    "-Dshimmy.source.dir=${CMAKE_CURRENT_SOURCE_DIR}"
                     -cp "${SHIMMY_ANDROID_CLASSES_DIR}" ShimmyAndroidTests
             )
 

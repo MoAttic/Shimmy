@@ -5,7 +5,6 @@
  *
  * A media file validates when it starts with "GOOD:<key>:<label>". Extraction writes
  * <stage>/packs/<index>.bin copies and <stage>/packs/ROMS, and fails on a file holding "FAIL".
- * The icon is PNG bytes for one file and 2x2 pixels for several.
  */
 #include <shimmy/android_jni.h>
 
@@ -105,28 +104,4 @@ static int fixture_extract(ShimmyAndroidExtractJob *job) {
     return shimmy_android_progress(job->progress, 100, "Dumps copied");
 }
 
-static int fixture_icon(ShimmyAndroidIcon *icon) {
-    static const unsigned char png[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 'F', 'I', 'X'};
-    if (icon->media_count >= 2) {
-        icon->argb = (uint32_t *)malloc(4 * sizeof(uint32_t));
-        if (icon->argb == NULL) {
-            return 0;
-        }
-        icon->argb[0] = 0xFFC76B12u;
-        icon->argb[1] = 0xFF000000u;
-        icon->argb[2] = 0x80FFFFFFu;
-        icon->argb[3] = 0x00000000u;
-        icon->width = 2;
-        icon->height = 2;
-        return 1;
-    }
-    icon->png = (unsigned char *)malloc(sizeof png);
-    if (icon->png == NULL) {
-        return 0;
-    }
-    memcpy(icon->png, png, sizeof png);
-    icon->png_size = sizeof png;
-    return 1;
-}
-
-SHIMMY_ANDROID_EXTRACTOR(fixture_validate, fixture_extract, fixture_icon)
+SHIMMY_ANDROID_EXTRACTOR(fixture_validate, fixture_extract)

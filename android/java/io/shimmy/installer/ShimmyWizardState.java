@@ -2,15 +2,13 @@
 package io.shimmy.installer;
 
 /**
- * Pure-JVM 5-step wizard state machine for the Android Material 3 installer flow.
+ * Pure JVM state of the first run setup: pick the media, extract it into app private storage, play.
  */
 public final class ShimmyWizardState {
     public enum Step {
         SELECT_MEDIA("Select Media"),
-        OPTIONS("Install Summary"),
-        READY("Ready to Build"),
-        INSTALLING("Building APK"),
-        FINISH("Install and Launch");
+        EXTRACTING("Setting Up"),
+        FINISH("Ready to Play");
 
         private final String title;
 
@@ -23,7 +21,7 @@ public final class ShimmyWizardState {
         }
     }
 
-    private final ShimmyAndroidConfig config;
+    private final ShimmyGameConfig config;
     private Step step = Step.SELECT_MEDIA;
     private String mediaDisplayName = "";
     private boolean mediaValid;
@@ -31,26 +29,15 @@ public final class ShimmyWizardState {
     private String editionLabel = "";
     private String mediaStatus = "";
 
-    private String installedVersion = "";
-    private boolean gameInstalled;
-    private ShimmyVersion.Summary versionSummary;
-
     private int progressPercent;
     private String progressStage = "";
-    private boolean buildSucceeded;
-    private String outputApkPath = "";
     private String errorMessage = "";
 
-    public ShimmyWizardState(ShimmyAndroidConfig config) {
+    public ShimmyWizardState(ShimmyGameConfig config) {
         if (config == null) {
             throw new IllegalArgumentException("config is required");
         }
         this.config = config;
-        this.versionSummary = ShimmyVersion.compare(null, config.getTargetVersion());
-    }
-
-    public ShimmyAndroidConfig getConfig() {
-        return config;
     }
 
     public Step getStep() {
@@ -77,14 +64,6 @@ public final class ShimmyWizardState {
         return mediaStatus;
     }
 
-    public String getInstalledVersion() {
-        return installedVersion;
-    }
-
-    public ShimmyVersion.Summary getVersionSummary() {
-        return versionSummary;
-    }
-
     public int getProgressPercent() {
         return progressPercent;
     }
@@ -93,46 +72,8 @@ public final class ShimmyWizardState {
         return progressStage;
     }
 
-    public boolean isBuildSucceeded() {
-        return buildSucceeded;
-    }
-
-    public String getOutputApkPath() {
-        return outputApkPath;
-    }
-
     public String getErrorMessage() {
         return errorMessage;
-    }
-
-    public void setInstalledVersion(String installedVersion) {
-        this.installedVersion = installedVersion == null ? "" : installedVersion.trim();
-        this.versionSummary = ShimmyVersion.compare(
-            this.installedVersion.isEmpty() ? null : this.installedVersion,
-            config.getTargetVersion()
-        );
-    }
-
-    /**
-     * Records whether the game package is on the device. A package with no versionName still
-     * counts, so this is kept apart from {@link #setInstalledVersion(String)}.
-     */
-    public void setGameInstalled(boolean gameInstalled) {
-        this.gameInstalled = gameInstalled;
-    }
-
-    public boolean isGameInstalled() {
-        return gameInstalled;
-    }
-
-    /** Step 3 shows Uninstall only while the game package is on the device. */
-    public boolean isUninstallOffered() {
-        return gameInstalled;
-    }
-
-    /** Uninstall takes a tap while it is offered and no build is running. */
-    public boolean isUninstallEnabled() {
-        return gameInstalled && step != Step.INSTALLING;
     }
 
     public void setMediaValidation(String displayName, ShimmyMediaExtractor.ValidationResult result) {
@@ -152,50 +93,20 @@ public final class ShimmyWizardState {
         this.mediaStatus = this.editionLabel.isEmpty() ? "Media verified." : ("Verified: " + this.editionLabel);
     }
 
-    public boolean canGoBack() {
-        return step == Step.OPTIONS || step == Step.READY;
+    /** The player may pick or clear media until the extraction starts. */
+    public boolean isPickEnabled() {
+        return step == Step.SELECT_MEDIA;
     }
 
-    public boolean canGoNext() {
-        switch (step) {
-            case SELECT_MEDIA:
-                return mediaValid;
-            case OPTIONS:
-            case READY:
-                return mediaValid;
-            case INSTALLING:
-                return false;
-            case FINISH:
-                return true;
-            default:
-                return false;
-        }
+    /** Set Up takes a tap once valid media is picked and no extraction runs or has finished. */
+    public boolean canExtract() {
+        return step == Step.SELECT_MEDIA && mediaValid;
     }
 
-    public boolean goBack() {
-        if (!canGoBack()) {
-            return false;
-        }
-        step = Step.values()[step.ordinal() - 1];
-        return true;
-    }
-
-    public boolean goNext() {
-        if (!canGoNext()) {
-            return false;
-        }
-        if (step.ordinal() + 1 < Step.values().length) {
-            step = Step.values()[step.ordinal() + 1];
-        }
-        return true;
-    }
-
-    public void beginBuild() {
-        this.step = Step.INSTALLING;
+    public void beginExtract() {
+        this.step = Step.EXTRACTING;
         this.progressPercent = 0;
         this.progressStage = "Preparing...";
-        this.buildSucceeded = false;
-        this.outputApkPath = "";
         this.errorMessage = "";
     }
 
@@ -204,33 +115,28 @@ public final class ShimmyWizardState {
         this.progressStage = stage == null ? "" : stage;
     }
 
-    public void finishBuildSuccess(String apkPath) {
+    public void finishSuccess() {
         this.progressPercent = 100;
-        this.progressStage = "APK ready to install.";
-        this.buildSucceeded = true;
-        this.outputApkPath = apkPath == null ? "" : apkPath;
+        this.progressStage = "Game data is ready.";
         this.errorMessage = "";
         this.step = Step.FINISH;
     }
 
-    /** The support link the Finish step shows after a successful build, or null. */
+    /** A failed extraction returns to media selection with the error, so the player can retry. */
+    public void finishFailure(String error) {
+        this.progressPercent = 0;
+        this.progressStage = "";
+        this.errorMessage = (error == null || error.isEmpty()) ? "Setup failed." : error;
+        this.step = Step.SELECT_MEDIA;
+    }
+
+    /** The support link the Finish step shows, or null before the setup succeeds. */
     public String getSupportLink() {
-        return (step == Step.FINISH && buildSucceeded) ? config.getSupportUrl() : null;
+        return step == Step.FINISH ? config.getSupportUrl() : null;
     }
 
-    /**
-     * The one sentence the Finish step shows once the built game is on the device, or null.
-     * Steps carry no subtitle.
-     */
+    /** The one sentence the Finish step shows, or null. Steps carry no subtitle. */
     public String getSuccessText() {
-        return (step == Step.FINISH && buildSucceeded && gameInstalled)
-            ? config.getTitle() + " has been successfully installed." : null;
-    }
-
-    public void finishBuildFailure(String error) {
-        this.buildSucceeded = false;
-        this.outputApkPath = "";
-        this.errorMessage = (error == null || error.isEmpty()) ? "APK build failed." : error;
-        this.step = Step.FINISH;
+        return step == Step.FINISH ? config.getTitle() + " is ready to play." : null;
     }
 }

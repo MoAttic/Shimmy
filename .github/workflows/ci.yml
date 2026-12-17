@@ -99,7 +99,7 @@ jobs:
             -cp "$ANDROID_JAR:build-android/classes" -d build-android/sdl-classes \
             android/tests/stubs/sdl/org/libsdl/app/SDLActivity.java android/sdl/io/shimmy/installer/*.java
 
-      - name: Package both port shapes with cmake/ShimmyAndroidApk.cmake (aapt2, javac, d8, sign, verify)
+      - name: Package both port shapes as single game APKs with cmake/ShimmyAndroidApk.cmake
         run: |
           cmake -DANDROID_SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}" -DWORK="$PWD/build-android/apk" \
             -P tests/android/shimmy_android_apk_test.cmake

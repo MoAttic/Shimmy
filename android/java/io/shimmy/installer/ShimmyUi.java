@@ -28,7 +28,7 @@ import android.widget.Toast;
 import java.io.IOException;
 import java.io.InputStream;
 
-/** Material 3 DayNight colors and widgets shared by the crash report and uninstall Activities. */
+/** Material 3 DayNight colors and widgets shared by the setup and crash report Activities. */
 final class ShimmyUi {
     private final Activity activity;
     final boolean dark;
@@ -89,17 +89,17 @@ final class ShimmyUi {
                 }
             }
         };
-        Bitmap bmp = loadIcon(ShimmyAndroidConfig.SUPPORT_BADGE_ASSET);
+        Bitmap bmp = loadIcon(ShimmyGameConfig.SUPPORT_BADGE_ASSET);
         if (bmp != null) {
             badge.setImageBitmap(bmp);
         }
         badge.setScaleType(ImageView.ScaleType.FIT_CENTER);
         badge.setAdjustViewBounds(true);
-        badge.setLayoutParams(new LinearLayout.LayoutParams(dp(ShimmyAndroidConfig.SUPPORT_BADGE_WIDTH_DP),
-            dp(ShimmyAndroidConfig.SUPPORT_BADGE_HEIGHT_DP)));
+        badge.setLayoutParams(new LinearLayout.LayoutParams(dp(ShimmyGameConfig.SUPPORT_BADGE_WIDTH_DP),
+            dp(ShimmyGameConfig.SUPPORT_BADGE_HEIGHT_DP)));
         badge.setClickable(true);
         badge.setFocusable(true);
-        badge.setContentDescription(ShimmyAndroidConfig.SUPPORT_BADGE_LABEL);
+        badge.setContentDescription(ShimmyGameConfig.SUPPORT_BADGE_LABEL);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             badge.setPointerIcon(PointerIcon.getSystemIcon(activity, PointerIcon.TYPE_HAND));
         }
@@ -183,16 +183,9 @@ final class ShimmyUi {
     }
 
     /**
-     * Accent bar, the game's icon, title and version, as the installer header draws them. An icon
-     * that does not decode leaves a plain accent square.
-     */
-    View header(String title, String version, int accentArgb, String caption, String iconAsset) {
-        return header(title, version, accentArgb, caption, null, iconAsset);
-    }
-
-    /**
-     * The header with iconDrawable, such as the launcher icon of the game package on the device.
-     * A null iconDrawable falls back to iconAsset.
+     * Accent bar, the game's icon, title and version, as the setup header draws them. iconDrawable,
+     * such as the game's launcher icon, comes first. A null iconDrawable falls back to iconAsset, and
+     * an asset that does not decode leaves a plain accent square.
      */
     View header(String title, String version, int accentArgb, String caption, Drawable iconDrawable,
                 String iconAsset) {

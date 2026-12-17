@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Packages a single disc NativeActivity port and a multi ROM SDL port with
-# cmake/ShimmyAndroidApk.cmake, then reads back what landed in both installers and game templates.
+# cmake/ShimmyAndroidApk.cmake, then reads back what landed in each single game APK.
 #   cmake -DANDROID_SDK=<sdk> -DWORK=<scratch> -P tests/android/shimmy_android_apk_test.cmake
 cmake_minimum_required(VERSION 3.18)
 get_filename_component(SHIMMY "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
@@ -11,7 +11,7 @@ if(NOT WORK OR NOT ANDROID_SDK)
 endif()
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}/libs" "${WORK}/docs" "${WORK}/out")
-foreach(lib libdutyfree2000 libdfinstaller libSDL3 libmain libmwinstaller)
+foreach(lib libdutyfree2000 libdfextract libSDL3 libmain libmwextract)
     file(WRITE "${WORK}/libs/${lib}.so" "${lib} stand-in\n")
 endforeach()
 file(WRITE "${WORK}/docs/readme.txt" "controls\n")
@@ -64,21 +64,19 @@ function(dex_has dex descriptor out)
     endif()
 endfunction()
 
-# Single disc NativeActivity port, DutyFree2000 shaped, signed with a throwaway key.
+# Single disc NativeActivity port, DutyFree2000 shaped, signed with the test key.
 shimmy_android_apk(
-    WORK_DIR "${WORK}/df" OUTPUT "${WORK}/out/DutyFree2000Installer.apk"
-    GAME_TEMPLATE_OUTPUT "${WORK}/out/df-game-template.apk"
+    WORK_DIR "${WORK}/df" OUTPUT "${WORK}/out/DutyFree2000.apk"
     ANDROID_SDK "${ANDROID_SDK}"
     VERSION_NAME 1.4.0 VERSION_CODE 14
-    GAME_ID dutyfree2000 TITLE DutyFree2000
-    INSTALLER_PACKAGE_ID org.dutyfree2000.installer GAME_PACKAGE_ID org.dutyfree2000
+    GAME_ID dutyfree2000 TITLE DutyFree2000 PACKAGE_ID org.dutyfree2000
     MEDIA_LABEL "TimeSplitters disc image" MEDIA_EXTENSIONS iso bin chd
-    LOGO_PNG "${icon}" GAME_ICON_PNG "${icon}" INSTALLER_ICON_PNG "${icon}"
+    LOGO_PNG "${icon}" ICON_PNG "${icon}"
     ISSUE_URL "https://example.org/dutyfree2000/issues/new"
-    INSTALLER_NATIVE_LIBRARY dfinstaller INSTALLER_NATIVE_LIBS "${WORK}/libs/libdfinstaller.so"
+    EXTRACTOR_LIBRARY dfextract EXTRACTOR_NATIVE_LIBS "${WORK}/libs/libdfextract.so"
     GAME_ACTIVITY NATIVE GAME_NATIVE_LIBRARY dutyfree2000 GAME_NATIVE_LIBS "${WORK}/libs/libdutyfree2000.so"
-    CAPTURE_STDERR_LOG UNPACK_ASSET_DIR edition UNPACK_MARKER_FILE disc.bin
-    GENERATED_KEY)
+    CAPTURE_STDERR_LOG DATA_DIR edition DATA_MARKER_FILE disc.bin
+    TEST_KEY)
 
 # Multi ROM SDL port, MonkeyWars shaped, signed with a PKCS12 release keystore.
 find_program(keytool keytool HINTS "$ENV{JAVA_HOME}/bin")
@@ -91,17 +89,14 @@ execute_process(COMMAND "${keytool}" -genkeypair -keystore "${WORK}/release.p12"
     -dname "CN=Release Test" RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
 expect("keytool made a release keystore" rc EQUAL 0)
 shimmy_android_apk(
-    WORK_DIR "${WORK}/mw" OUTPUT "${WORK}/out/MonkeyWarsInstaller.apk"
-    GAME_TEMPLATE_OUTPUT "${WORK}/out/mw-game-template.apk"
+    WORK_DIR "${WORK}/mw" OUTPUT "${WORK}/out/MonkeyWars.apk"
     ANDROID_SDK "${ANDROID_SDK}"
     VERSION_NAME 2.0.0 VERSION_CODE 20
-    GAME_ID monkeywars TITLE MonkeyWars
-    INSTALLER_PACKAGE_ID org.monkeywars.installer GAME_PACKAGE_ID org.monkeywars.game
+    GAME_ID monkeywars TITLE MonkeyWars PACKAGE_ID org.monkeywars.game
     ACCENT_RGB 0xC76B12 MEDIA_LABEL "N64 ROM" MEDIA_EXTENSIONS .z64 .n64 .v64 .zip MULTI_MEDIA
-    GAME_ICON_PNG "${icon}" GENERATED_APK_NAME MonkeyWars.apk SIGNING_NAME "MonkeyWars Local Installer"
-    SUPPORT_URL "https://example.org/support"
-    INSTALLER_NATIVE_LIBRARY mwinstaller
-    INSTALLER_NATIVE_LIBS "arm64-v8a=${WORK}/libs/libmwinstaller.so" "x86_64=${WORK}/libs/libmwinstaller.so"
+    ICON_PNG "${icon}" SUPPORT_URL "https://example.org/support"
+    EXTRACTOR_LIBRARY mwextract
+    EXTRACTOR_NATIVE_LIBS "arm64-v8a=${WORK}/libs/libmwextract.so" "x86_64=${WORK}/libs/libmwextract.so"
     GAME_ACTIVITY SDL SDL_JAVA_DIR "${SHIMMY}/android/tests/stubs/sdl"
     GAME_NATIVE_LIBS "arm64-v8a=${WORK}/libs/libSDL3.so" "arm64-v8a=${WORK}/libs/libmain.so"
         "x86_64=${WORK}/libs/libSDL3.so" "x86_64=${WORK}/libs/libmain.so"
@@ -112,87 +107,81 @@ shimmy_android_apk(
 foreach(port df mw)
     set(x "${WORK}/x/${port}")
     if(port STREQUAL "df")
-        file(ARCHIVE_EXTRACT INPUT "${WORK}/out/DutyFree2000Installer.apk" DESTINATION "${x}/installer")
+        set(apk "${WORK}/out/DutyFree2000.apk")
     else()
-        file(ARCHIVE_EXTRACT INPUT "${WORK}/out/MonkeyWarsInstaller.apk" DESTINATION "${x}/installer")
+        set(apk "${WORK}/out/MonkeyWars.apk")
     endif()
-    file(ARCHIVE_EXTRACT INPUT "${x}/installer/assets/game-template.apk" DESTINATION "${x}/game")
-    file(SHA256 "${x}/installer/assets/game-template.apk" inner)
-    file(SHA256 "${WORK}/out/${port}-game-template.apk" outer)
-    expect("${port}: GAME_TEMPLATE_OUTPUT is the template the installer carries" inner STREQUAL outer)
-    dump_manifest("${x}/installer/assets/game-template.apk" "${x}/game.manifest.txt")
-    if(port STREQUAL "df")
-        dump_manifest("${WORK}/out/DutyFree2000Installer.apk" "${x}/installer.manifest.txt")
-    else()
-        dump_manifest("${WORK}/out/MonkeyWarsInstaller.apk" "${x}/installer.manifest.txt")
-    endif()
-    expect_contains("${x}/installer.manifest.txt" "io.shimmy.installer.ShimmyInstallerActivity"
-        "${port}: installer manifest names ShimmyInstallerActivity")
-    expect_contains("${x}/installer.manifest.txt" "io.shimmy.installer.ShimmyUninstallActivity"
-        "${port}: installer manifest names ShimmyUninstallActivity")
-    expect_contains("${x}/installer.manifest.txt" "io.shimmy.installer.action.UNINSTALL"
-        "${port}: uninstall Activity answers the installer's Uninstall button")
-    dex_has("${x}/installer/classes.dex" "io\\.shimmy\\.installer\\.action\\.UNINSTALL" inst_uninstall_action)
-    expect("${port}: installer DEX starts the uninstall action" inst_uninstall_action)
-    expect_contains("${x}/installer.manifest.txt" "REQUEST_INSTALL_PACKAGES" "${port}: installer may install")
-    expect_contains("${x}/game.manifest.txt" "io.shimmy.installer.ShimmyLaunchActivity"
-        "${port}: game launcher is ShimmyLaunchActivity")
-    expect_contains("${x}/game.manifest.txt" "hasFragileUserData" "${port}: game keeps fragile user data")
-    expect_contains("${x}/game.manifest.txt" "extractNativeLibs" "${port}: game keeps libraries in the APK")
-    expect_contains("${x}/game.manifest.txt" "screenOrientation" "${port}: game sets an orientation")
-    expect_lacks("${x}/game.manifest.txt" "uses-permission" "${port}: game asks for no permission")
-    dex_has("${x}/installer/classes.dex" "Lio/shimmy/installer/ShimmyInstallerActivity;" inst_has)
-    expect("${port}: installer DEX holds the installer Activity" inst_has)
+    file(ARCHIVE_EXTRACT INPUT "${apk}" DESTINATION "${x}/apk")
+    file(GLOB nested LIST_DIRECTORIES false "${x}/apk/assets/*.apk")
+    expect("${port}: the APK carries no nested APK" NOT nested)
+    dump_manifest("${apk}" "${x}/manifest.txt")
+    expect_contains("${x}/manifest.txt" "io.shimmy.installer.ShimmyLaunchActivity"
+        "${port}: launcher is ShimmyLaunchActivity")
+    expect_contains("${x}/manifest.txt" "io.shimmy.installer.ShimmySetupActivity"
+        "${port}: first run setup ships in the game APK")
+    expect_contains("${x}/manifest.txt" "io.shimmy.installer.ShimmyCrashReportActivity"
+        "${port}: crash report ships in the game APK")
+    expect_contains("${x}/manifest.txt" "hasFragileUserData" "${port}: game keeps fragile user data")
+    expect_contains("${x}/manifest.txt" "extractNativeLibs" "${port}: game keeps libraries in the APK")
+    expect_contains("${x}/manifest.txt" "screenOrientation" "${port}: game sets an orientation")
+    foreach(banned uses-permission REQUEST_INSTALL_PACKAGES REQUEST_DELETE_PACKAGES provider profileable
+                   debuggable testOnly)
+        expect_lacks("${x}/manifest.txt" "${banned}" "${port}: manifest holds no ${banned}")
+    endforeach()
+    dex_has("${x}/apk/classes.dex" "Lio/shimmy/installer/ShimmySetupActivity;" has_setup)
+    dex_has("${x}/apk/classes.dex" "Lio/shimmy/installer/ShimmyGameData;" has_data)
+    dex_has("${x}/apk/classes.dex" "Lio/shimmy/installer/ShimmyApkPack;" has_pack)
+    dex_has("${x}/apk/classes.dex" "PackageInstaller" has_installer)
+    expect("${port}: DEX holds the setup and no APK builder or package installer"
+        has_setup AND has_data AND NOT has_pack AND NOT has_installer)
+    expect("${port}: Ko-fi badge ships" EXISTS "${x}/apk/assets/shimmy-kofi-badge.png")
+    expect("${port}: launcher icon resource ships" EXISTS "${x}/apk/res/mipmap-xxxhdpi-v4/ic_launcher.png")
 endforeach()
 
 set(df "${WORK}/x/df")
 set(mw "${WORK}/x/mw")
-expect_contains("${df}/installer/assets/shimmy-installer.properties" "gameId=dutyfree2000" "df: installer props")
-expect_contains("${df}/installer/assets/shimmy-installer.properties" "mediaExtensions=iso,bin,chd" "df: extensions")
-expect_contains("${df}/installer/assets/shimmy-installer.properties" "multiMedia=false" "df: single media")
-expect_contains("${df}/installer/assets/shimmy-installer.properties" "nativeLibrary=dfinstaller" "df: extractor")
-expect_contains("${df}/installer/assets/shimmy-installer.properties" "logoAsset=icon.png" "df: logo asset")
-expect("df: logo and game icon assets ship" EXISTS "${df}/installer/assets/icon.png"
-    AND EXISTS "${df}/installer/assets/shimmy-game-icon.png")
-expect("df: installer library ships" EXISTS "${df}/installer/lib/arm64-v8a/libdfinstaller.so")
-expect_contains("${df}/game/assets/shimmy-game.properties" "unpackAssetDir=edition" "df: unpack dir")
-expect_contains("${df}/game/assets/shimmy-game.properties" "unpackMarkerFile=disc.bin" "df: unpack marker")
-expect_contains("${df}/game/assets/shimmy-game.properties" "captureStderrLog=true" "df: stderr capture")
-expect_contains("${df}/game/assets/shimmy-game.properties"
-    "targetActivityClass=io.shimmy.installer.ShimmyNativeGameActivity" "df: native target")
-expect_contains("${df}/game.manifest.txt" "android.app.lib_name" "df: NativeActivity names its library")
-expect_contains("${df}/game.manifest.txt" "io.shimmy.installer.ShimmyNativeGameActivity" "df: native Activity")
-expect("df: game library ships" EXISTS "${df}/game/lib/arm64-v8a/libdutyfree2000.so")
-dex_has("${df}/game/classes.dex" "Lio/shimmy/installer/ShimmyNativeGameActivity;" df_native)
-dex_has("${df}/game/classes.dex" "Lio/shimmy/installer/ShimmySdlGameActivity;" df_sdl)
-expect("df: game DEX holds the native Activity and no SDL Activity" df_native AND NOT df_sdl)
+set(dfp "${df}/apk/assets/shimmy-game.properties")
+set(mwp "${mw}/apk/assets/shimmy-game.properties")
+expect_contains("${dfp}" "gameId=dutyfree2000" "df: props")
+expect_contains("${dfp}" "mediaExtensions=iso,bin,chd" "df: extensions")
+expect_contains("${dfp}" "multiMedia=false" "df: single media")
+expect_contains("${dfp}" "extractorLibrary=dfextract" "df: extractor")
+expect_contains("${dfp}" "logoAsset=icon.png" "df: logo asset")
+expect_contains("${dfp}" "dataDir=edition" "df: data dir")
+expect_contains("${dfp}" "dataMarkerFile=disc.bin" "df: data marker")
+expect_contains("${dfp}" "captureStderrLog=true" "df: stderr capture")
+expect_contains("${dfp}" "targetActivityClass=io.shimmy.installer.ShimmyNativeGameActivity" "df: native target")
+expect("df: logo asset ships" EXISTS "${df}/apk/assets/icon.png")
+expect("df: extractor and game libraries ship side by side"
+    EXISTS "${df}/apk/lib/arm64-v8a/libdfextract.so" AND EXISTS "${df}/apk/lib/arm64-v8a/libdutyfree2000.so")
+expect_contains("${df}/manifest.txt" "android.app.lib_name" "df: NativeActivity names its library")
+expect_contains("${df}/manifest.txt" "io.shimmy.installer.ShimmyNativeGameActivity" "df: native Activity")
+dex_has("${df}/apk/classes.dex" "Lio/shimmy/installer/ShimmyNativeGameActivity;" df_native)
+dex_has("${df}/apk/classes.dex" "Lio/shimmy/installer/ShimmySdlGameActivity;" df_sdl)
+expect("df: DEX holds the native Activity and no SDL Activity" df_native AND NOT df_sdl)
 
-expect_contains("${mw}/installer/assets/shimmy-installer.properties" "multiMedia=true" "mw: multi media")
-expect_contains("${mw}/installer/assets/shimmy-installer.properties" "mediaExtensions=.z64,.n64,.v64,.zip"
-    "mw: extensions")
-expect_contains("${mw}/installer/assets/shimmy-installer.properties" "accentRgb=0xC76B12" "mw: accent")
-expect_contains("${mw}/installer/assets/shimmy-installer.properties" "generatedApkName=MonkeyWars.apk" "mw: APK name")
-expect_contains("${mw}/installer/assets/shimmy-installer.properties" "signingName=MonkeyWars Local Installer"
-    "mw: signing name")
-expect_lacks("${mw}/installer/assets/shimmy-installer.properties" "logoAsset=" "mw: no logo, no logo key")
-expect_contains("${mw}/game/assets/shimmy-game.properties"
-    "targetActivityClass=io.shimmy.installer.ShimmySdlGameActivity" "mw: SDL target")
-expect_lacks("${mw}/game/assets/shimmy-game.properties" "unpackAssetDir" "mw: no unpack")
-expect_contains("${mw}/game.manifest.txt" "io.shimmy.installer.ShimmySdlGameActivity" "mw: SDL Activity")
-expect_contains("${mw}/game.manifest.txt" "glEsVersion" "mw: GLES feature")
-expect_lacks("${mw}/game.manifest.txt" "android.app.lib_name" "mw: no NativeActivity library")
-expect("mw: SDL libraries and extra assets ship across both ABIs"
-    EXISTS "${mw}/installer/lib/arm64-v8a/libmwinstaller.so"
-    AND EXISTS "${mw}/installer/lib/x86_64/libmwinstaller.so"
-    AND EXISTS "${mw}/game/lib/arm64-v8a/libSDL3.so"
-    AND EXISTS "${mw}/game/lib/arm64-v8a/libmain.so"
-    AND EXISTS "${mw}/game/lib/x86_64/libSDL3.so"
-    AND EXISTS "${mw}/game/lib/x86_64/libmain.so"
-    AND EXISTS "${mw}/game/assets/docs/readme.txt")
-expect("mw: launcher icon resource ships" EXISTS "${mw}/game/res/mipmap-xxxhdpi-v4/ic_launcher.png")
-dex_has("${mw}/game/classes.dex" "Lio/shimmy/installer/ShimmySdlGameActivity;" mw_sdl)
-dex_has("${mw}/game/classes.dex" "Lorg/libsdl/app/SDLActivity;" mw_sdl_base)
-expect("mw: game DEX holds the SDL Activity and SDL3 Java" mw_sdl AND mw_sdl_base)
+expect_contains("${mwp}" "multiMedia=true" "mw: multi media")
+expect_contains("${mwp}" "mediaExtensions=.z64,.n64,.v64,.zip" "mw: extensions")
+expect_contains("${mwp}" "accentRgb=0xC76B12" "mw: accent")
+expect_contains("${mwp}" "supportUrl=https://example.org/support" "mw: support url")
+expect_contains("${mwp}" "dataDir=game" "mw: data dir defaults to game")
+expect_lacks("${mwp}" "logoAsset=" "mw: no logo, no logo key")
+expect_lacks("${mwp}" "dataMarkerFile" "mw: no marker")
+expect_contains("${mwp}" "targetActivityClass=io.shimmy.installer.ShimmySdlGameActivity" "mw: SDL target")
+expect_contains("${mw}/manifest.txt" "io.shimmy.installer.ShimmySdlGameActivity" "mw: SDL Activity")
+expect_contains("${mw}/manifest.txt" "glEsVersion" "mw: GLES feature")
+expect_lacks("${mw}/manifest.txt" "android.app.lib_name" "mw: no NativeActivity library")
+expect("mw: extractor, SDL libraries and extra assets ship across both ABIs"
+    EXISTS "${mw}/apk/lib/arm64-v8a/libmwextract.so"
+    AND EXISTS "${mw}/apk/lib/x86_64/libmwextract.so"
+    AND EXISTS "${mw}/apk/lib/arm64-v8a/libSDL3.so"
+    AND EXISTS "${mw}/apk/lib/arm64-v8a/libmain.so"
+    AND EXISTS "${mw}/apk/lib/x86_64/libSDL3.so"
+    AND EXISTS "${mw}/apk/lib/x86_64/libmain.so"
+    AND EXISTS "${mw}/apk/assets/docs/readme.txt")
+dex_has("${mw}/apk/classes.dex" "Lio/shimmy/installer/ShimmySdlGameActivity;" mw_sdl)
+dex_has("${mw}/apk/classes.dex" "Lorg/libsdl/app/SDLActivity;" mw_sdl_base)
+expect("mw: DEX holds the SDL Activity and SDL3 Java" mw_sdl AND mw_sdl_base)
 
 # Refusals name the field.
 execute_process(COMMAND "${CMAKE_COMMAND}" "-DSHIMMY_APK_ARGS=WORK_DIR;${WORK}/bad;OUTPUT;${WORK}/bad.apk"
