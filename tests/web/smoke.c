@@ -25,7 +25,8 @@ EM_JS(void, set_title, (const char *text), { if (typeof document !== "undefined"
 
 static void on_upload(void *arg, const char *path, uint64_t size) {
     (void)arg;
-    CHECK(!strcmp(path, "/persist/inbox/rom.bin") && size == 12);
+    /* The smoke program simulates rom.bin itself. A file dropped on the page arrives here too. */
+    CHECK(!strncmp(path, "/persist/inbox/", 15) && size > 0);
     uploaded++;
 }
 
