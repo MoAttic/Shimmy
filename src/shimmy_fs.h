@@ -36,6 +36,10 @@ bool shimmy_fs_remove_tree(const char *path, char *err, size_t err_cap);
 /* Reads up to cap - 1 bytes into out and NUL terminates. Answers the byte count or -1. */
 long shimmy_fs_read_text(const char *path, char *out, size_t cap);
 
+/* Reads a whole file of 1 to max_size bytes into *out, which the caller frees with free().
+ * Answers false with *out NULL when the file is missing, empty, larger or unreadable. */
+bool shimmy_fs_read_all(const char *path, size_t max_size, uint8_t **out, size_t *out_size);
+
 /* Reads the last tail_cap - 1 bytes of path. Answers the byte count or -1. */
 long shimmy_fs_read_tail(const char *path, char *out, size_t tail_cap);
 

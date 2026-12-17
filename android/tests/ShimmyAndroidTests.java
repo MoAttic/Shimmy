@@ -854,13 +854,23 @@ public final class ShimmyAndroidTests {
     }
 
     private static void testUninstallPlan() throws IOException {
-        File files = freshDir("files");
-        File cache = freshDir("cache");
-        File out = freshDir("out");
+        // A neutral root keeps the library name out of the temp paths the preview prints.
+        File root = Files.createTempDirectory("plan-").toFile();
+        root.deleteOnExit();
+        File files = new File(root, "files");
+        File cache = new File(root, "cache");
+        File out = new File(files, ShimmyUninstallPlan.OUTPUT_DIR);
+        files.mkdirs();
+        cache.mkdirs();
+        out.mkdirs();
+        check(ShimmyUninstallPlan.OUTPUT_DIR.equals("installer_out"), "built APKs stage in installer_out");
+        check(ShimmyUninstallPlan.INPUT_PREFIX.equals("installer_input_"), "picked media copies start installer_input_");
+        check(ShimmyUninstallPlan.SIGNING_DIR.equals("installer_signing"), "the signing key sits in installer_signing");
+        check(ShimmyUninstallPlan.STAGE_DIR.equals("installer_stage"), "staged media sits in installer_stage");
         new File(files, ShimmyUninstallPlan.SIGNING_DIR).mkdirs();
-        Files.write(new File(files, "shimmy_signing/key.p12").toPath(), new byte[] {1});
-        new File(cache, "shimmy_stage/assets").mkdirs();
-        Files.write(new File(cache, "shimmy_input_disc.iso").toPath(), new byte[] {1});
+        Files.write(new File(files, "installer_signing/key.p12").toPath(), new byte[] {1});
+        new File(cache, "installer_stage/assets").mkdirs();
+        Files.write(new File(cache, "installer_input_disc.iso").toPath(), new byte[] {1});
         Files.write(new File(cache, "example-game_unsigned.apk").toPath(), new byte[] {1});
         Files.write(new File(cache, "unrelated.bin").toPath(), new byte[] {1});
         Files.write(new File(out, "example-game.apk").toPath(), new byte[] {1});
@@ -872,6 +882,13 @@ public final class ShimmyAndroidTests {
         check(keep.packageUri().equals("package:io.example.game"), "package uri names the game package");
         check(keep.systemDialogHint().contains("tick Keep app data"), "keep hint asks to tick the box");
         check(keep.describe().contains("Keep    ") && keep.describe().contains("Remove  "), "keep plan text");
+        String preview = keep.describe() + ShimmyUninstallPlan.build(ShimmyUninstallPlan.Choice.REMOVE_EVERYTHING,
+            "example-game", "io.example.game", "example-game.apk", files, cache, out).describe();
+        check(preview.contains("installer_out") && preview.contains("installer_input_disc.iso")
+                  && preview.contains("installer_signing") && preview.contains("installer_stage"),
+              "the preview lists the installer staging paths");
+        check(!preview.toLowerCase(java.util.Locale.ROOT).contains("shimmy"),
+              "the uninstall preview shows zero shimmy strings");
 
         ShimmyUninstallPlan all = ShimmyUninstallPlan.build(ShimmyUninstallPlan.Choice.REMOVE_EVERYTHING,
             "example-game", "io.example.game", "example-game.apk", files, cache, out);
@@ -879,8 +896,23 @@ public final class ShimmyAndroidTests {
         check(all.systemDialogHint().contains("leave Keep app data clear"), "everything hint");
         check(all.executeFiles() == 0, "everything removes every installer file");
         check(!new File(files, ShimmyUninstallPlan.SIGNING_DIR).exists(), "signing key is gone");
-        check(!new File(cache, "shimmy_stage").exists(), "staged media is gone");
+        check(!new File(cache, "installer_stage").exists(), "staged media is gone");
         check(new File(cache, "unrelated.bin").isFile(), "unrelated cache files stay");
+
+        // The Activity and the APK provider are not built for this JVM, so their sources are read:
+        // every staging name comes from the plan and no old name is left anywhere.
+        String manifest = System.getProperty("shimmy.installer.manifest");
+        check(manifest != null, "the manifest property locates the Android sources");
+        File javaDir = new File(new File(manifest).getParentFile().getParentFile(), "java/io/shimmy/installer");
+        File[] sources = javaDir.listFiles((d, n) -> n.endsWith(".java"));
+        check(sources != null && sources.length > 0, "installer sources are found");
+        String[] oldNames = {"shimmy" + "_out", "shimmy" + "_input_", "shimmy" + "_signing", "shimmy" + "_stage"};
+        for (File src : sources == null ? new File[0] : sources) {
+            String text = new String(Files.readAllBytes(src.toPath()), StandardCharsets.UTF_8);
+            for (String old : oldNames) {
+                check(!text.contains("\"" + old), src.getName() + " has no " + old + " path");
+            }
+        }
     }
 
     // ---- Declarative config, game config, multi media, game APK and host tool ----

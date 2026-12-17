@@ -504,7 +504,7 @@ public class ShimmyInstallerActivity extends Activity {
             final List<Object[]> picked = new ArrayList<>();
             for (Uri uri : uris) {
                 String name = queryDisplayName(uri);
-                File cacheFile = new File(getCacheDir(), "shimmy_input_"
+                File cacheFile = new File(getCacheDir(), ShimmyUninstallPlan.INPUT_PREFIX
                     + Integer.toHexString(name.hashCode()) + "_" + sanitizeFileName(name));
                 ShimmyMediaExtractor.ValidationResult res;
                 try {
@@ -536,7 +536,7 @@ public class ShimmyInstallerActivity extends Activity {
         final List<File> mediaFiles = selection.files();
         final String editionKey = state.getEditionKey();
         worker.execute(() -> {
-            File stageDir = new File(getCacheDir(), "shimmy_stage");
+            File stageDir = new File(getCacheDir(), ShimmyUninstallPlan.STAGE_DIR);
             deleteRecursive(stageDir);
             stageDir.mkdirs();
 
@@ -555,7 +555,7 @@ public class ShimmyInstallerActivity extends Activity {
                 Map<String, byte[]> launcherIcons = provideLauncherIcons(mediaFiles, stageDir);
 
                 postProgress(70, "Assembling and signing the game APK...");
-                File keyDir = new File(getFilesDir(), "shimmy_signing");
+                File keyDir = new File(getFilesDir(), ShimmyUninstallPlan.SIGNING_DIR);
                 ShimmyLocalSigningKey key = ShimmyLocalSigningKey.loadOrCreate(keyDir, config.getSigningName());
                 try (InputStream tpl = getAssets().open(config.getTemplateApkAsset())) {
                     ShimmyGameApk.build(tpl, stageDir, iconPng, launcherIcons, key, unsignedApk, signedApk);

@@ -643,14 +643,15 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
                                      state->installed_binary_path,
                                      sizeof state->installed_binary_path);
 
-    /* Save extracted game icon (or embedded game_icon_png) for shortcuts. A Windows .lnk needs
-     * an .ico (Explorer shows a blank page for a PNG). A Linux .desktop keeps the PNG. */
+    /* Save extracted game icon (or embedded game_icon_png) as <id>.png for the uninstaller
+     * sidebar and the Linux .desktop. A Windows .lnk needs an .ico (Explorer shows a blank page
+     * for a PNG), so Windows writes <id>.ico beside it and the shortcut points at the .ico. */
 #if defined(_WIN32)
     const bool icon_as_ico = true;
 #else
     const bool icon_as_ico = false;
 #endif
-    shimmy_desktop_save_shortcut_icon(state->install_dir, desc->id,
+    shimmy_desktop_save_install_icons(state->install_dir, desc->id,
                                       state->extracted_icon_rgba,
                                       state->extracted_icon_w, state->extracted_icon_h,
                                       desc->game_icon_png, desc->game_icon_png_size,

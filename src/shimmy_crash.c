@@ -328,7 +328,6 @@ size_t shimmy_crash_format_report(const ShimmyCrashRecord *rec,
         if (rec->has_program_counter && rec->program_counter >= rec->module_base)
             wr(&w, "Program counter offset: 0x%" PRIx64 "\n", rec->program_counter - rec->module_base);
     }
-    wr(&w, "Crash reporter: %s\n", pick(rec->shimmy_version, NULL, "unknown"));
     if (log_tail && log_tail[0]) {
         size_t len = strlen(log_tail);
         bool ends_nl = log_tail[len - 1] == '\n';

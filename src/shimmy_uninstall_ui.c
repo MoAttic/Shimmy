@@ -4,6 +4,7 @@
 
 #include "shimmy/dialog.h"
 #include "shimmy/uninstall.h"
+#include "shimmy_fs.h"
 #include "shimmy_uninstall_ui.h"
 
 #include <stdio.h>
@@ -72,6 +73,45 @@ static ShimmyDialogAfter uninstall_on_button(ShimmyDialogModel *m, int id, Shimm
     return SHIMMY_DIALOG_CLOSE;
 }
 
+/* The largest installed icon the sidebar reads. A 256 by 256 RGBA PNG is far smaller. */
+#define SHIMMY_INSTALLED_ICON_MAX (8u * 1024u * 1024u)
+
+/* Points the sidebar brand at <install_dir>/<id>.png when the install saved one. */
+static void load_installed_icon(ShimmyUninstallDialog *d)
+{
+    static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    if (!d->desc || !d->desc->id || !d->desc->id[0] || !d->paths.install_dir[0])
+        return;
+    char leaf[256];
+    int n = snprintf(leaf, sizeof leaf, "%s.png", d->desc->id);
+    char path[SHIMMY_PATHS_MAX];
+    if (n < 0 || (size_t)n >= sizeof leaf || !shimmy_fs_join(path, sizeof path, d->paths.install_dir, leaf))
+        return;
+    uint8_t *png = NULL;
+    size_t size = 0;
+    if (!shimmy_fs_read_all(path, SHIMMY_INSTALLED_ICON_MAX, &png, &size))
+        return;
+    if (size < sizeof sig || memcmp(png, sig, sizeof sig) != 0) {
+        free(png);
+        return;
+    }
+    d->installed_icon_png = png;
+    d->brand.game_icon_png = png;
+    d->brand.game_icon_png_size = size;
+}
+
+void shimmy_uninstall_dialog_release(ShimmyUninstallDialog *d)
+{
+    if (!d)
+        return;
+    free(d->installed_icon_png);
+    d->installed_icon_png = NULL;
+    if (d->desc) {
+        d->brand.game_icon_png = d->desc->game_icon_png;
+        d->brand.game_icon_png_size = d->desc->game_icon_png_size;
+    }
+}
+
 void shimmy_uninstall_dialog_init(ShimmyUninstallDialog *d,
                                   ShimmyDialogModel *m,
                                   const ShimmyGameDescriptor *desc,
@@ -84,7 +124,11 @@ void shimmy_uninstall_dialog_init(ShimmyUninstallDialog *d,
     d->paths = *paths;
     d->env = *env;
     const char *title = (desc && desc->title) ? desc->title : "Game";
-    m->desc = desc;
+    if (desc) {
+        d->brand = *desc;
+        load_installed_icon(d);
+        m->desc = &d->brand;
+    }
     m->userdata = d;
     m->on_button = uninstall_on_button;
     m->on_choice = rebuild_plan;
@@ -136,6 +180,7 @@ int shimmy_uninstall_run_gui_choice(const ShimmyGameDescriptor *desc,
     int rc = shimmy_dialog_run(&m);
     if (rc == 0 && d->ran && !d->succeeded)
         rc = 1;
+    shimmy_uninstall_dialog_release(d);
     free(d);
     return rc;
 }

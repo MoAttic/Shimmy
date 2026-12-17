@@ -13,6 +13,10 @@ enum {
 
 typedef struct {
     const ShimmyGameDescriptor *desc;
+    /* The sidebar brand: desc with game_icon_png set to <install_dir>/<id>.png when the install
+     * saved one, so the sidebar shows the game's extracted icon. */
+    ShimmyGameDescriptor brand;
+    uint8_t *installed_icon_png;
     ShimmyPaths paths;
     ShimmyUninstallEnv env;
     ShimmyUninstallPlan plan;
@@ -29,11 +33,15 @@ int shimmy_uninstall_run_gui_choice(const ShimmyGameDescriptor *desc,
                                     const ShimmyPaths *paths,
                                     ShimmyUninstallChoice choice);
 
-/* Fills the dialog model for one install. d must outlive m. */
+/* Fills the dialog model for one install. d must outlive m. The sidebar shows the icon saved at
+ * <install_dir>/<id>.png when it is a PNG, else the descriptor's own game icon. */
 void shimmy_uninstall_dialog_init(ShimmyUninstallDialog *d,
                                   ShimmyDialogModel *m,
                                   const ShimmyGameDescriptor *desc,
                                   const ShimmyPaths *paths,
                                   const ShimmyUninstallEnv *env);
+
+/* Frees what init loaded. d may be initialised again afterwards. */
+void shimmy_uninstall_dialog_release(ShimmyUninstallDialog *d);
 
 #endif

@@ -30,10 +30,14 @@ public final class ShimmyUninstallPlan {
      */
     public static final String ACTION_OPEN = "io.shimmy.installer.action.UNINSTALL";
 
-    /** Installer side folder names under getFilesDir() and getCacheDir() that Shimmy creates. */
-    public static final String SIGNING_DIR = "shimmy_signing";
-    public static final String STAGE_DIR = "shimmy_stage";
-    public static final String INPUT_PREFIX = "shimmy_input_";
+    /**
+     * Installer side names under getFilesDir() and getCacheDir() that the installer creates. The
+     * uninstall preview prints them, so they name the installer and never the library.
+     */
+    public static final String OUTPUT_DIR = "installer_out";
+    public static final String SIGNING_DIR = "installer_signing";
+    public static final String STAGE_DIR = "installer_stage";
+    public static final String INPUT_PREFIX = "installer_input_";
 
     private final Choice choice;
     private final String gamePackageId;

@@ -316,6 +316,36 @@ long shimmy_fs_read_text(const char *path, char *out, size_t cap)
     return (long)n;
 }
 
+bool shimmy_fs_read_all(const char *path, size_t max_size, uint8_t **out, size_t *out_size)
+{
+    if (out)
+        *out = NULL;
+    if (out_size)
+        *out_size = 0;
+    if (!path || !out || !out_size)
+        return false;
+    FILE *f = open_file(path, MODE_RB);
+    if (!f)
+        return false;
+    long size = -1;
+    if (fseek(f, 0, SEEK_END) == 0)
+        size = ftell(f);
+    if (size <= 0 || (unsigned long)size > max_size || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return false;
+    }
+    uint8_t *buf = (uint8_t *)malloc((size_t)size);
+    bool ok = buf && fread(buf, 1, (size_t)size, f) == (size_t)size;
+    fclose(f);
+    if (!ok) {
+        free(buf);
+        return false;
+    }
+    *out = buf;
+    *out_size = (size_t)size;
+    return true;
+}
+
 long shimmy_fs_read_tail(const char *path, char *out, size_t tail_cap)
 {
     if (!out || tail_cap == 0)

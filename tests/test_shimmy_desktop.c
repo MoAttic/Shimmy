@@ -198,6 +198,39 @@ static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *rgba
                                              out, sizeof out, err, sizeof err) && out[0] == '\0',
           "no icon source writes nothing");
 
+    /* A Windows install keeps <id>.png beside <id>.ico for the uninstaller, and the shortcut
+     * still points strictly at the .ico. */
+    char kept_png[640];
+    char kept_ico[640];
+    snprintf(kept_png, sizeof kept_png, "%s/mwinst.png", tmp_root);
+    snprintf(kept_ico, sizeof kept_ico, "%s/mwinst.ico", tmp_root);
+    remove(kept_png);
+    remove(kept_ico);
+    check(shimmy_desktop_save_install_icons(tmp_root, "mwinst", rgba, 4, 4, NULL, 0, true,
+                                            out, sizeof out, err, sizeof err),
+          "save Windows install icons from RGBA");
+    check(ends_with(out, "/mwinst.ico") && !shimmy_desktop_path_is_png(out), "Windows shortcut icon stays the .ico");
+    check_png_ico(kept_ico, png, png_sz, 4);
+    lin_n = read_bin_file(kept_png, lin_buf, sizeof lin_buf);
+    check(lin_n == png_sz && memcmp(lin_buf, png, png_sz) == 0, "Windows install keeps <id>.png beside the .ico");
+
+    /* A Linux install writes <id>.png only and the shortcut uses it. */
+    snprintf(kept_png, sizeof kept_png, "%s/mwinstlin.png", tmp_root);
+    snprintf(kept_ico, sizeof kept_ico, "%s/mwinstlin.ico", tmp_root);
+    remove(kept_png);
+    remove(kept_ico);
+    check(shimmy_desktop_save_install_icons(tmp_root, "mwinstlin", NULL, 0, 0, png, png_sz, false,
+                                            out, sizeof out, err, sizeof err),
+          "save Linux install icons from PNG bytes");
+    check(ends_with(out, "/mwinstlin.png"), "Linux shortcut icon is <id>.png");
+    lin_n = read_bin_file(kept_png, lin_buf, sizeof lin_buf);
+    check(lin_n == png_sz && memcmp(lin_buf, png, png_sz) == 0, "Linux install writes <id>.png");
+    check(read_bin_file(kept_ico, lin_buf, sizeof lin_buf) == 0, "Linux install writes no .ico");
+
+    check(!shimmy_desktop_save_install_icons(tmp_root, "none", NULL, 0, 0, NULL, 0, true,
+                                             out, sizeof out, err, sizeof err) && out[0] == '\0',
+          "no install icon source writes nothing");
+
 #if defined(_WIN32)
     /* A real .lnk never carries a PNG IconLocation. */
     char slashed_ico[640];

@@ -149,6 +149,23 @@ bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
                                        char *err,
                                        size_t err_cap);
 
+/* Saves the icons of an install. <install_dir>/<id>.png is always written, the image the
+ * uninstaller sidebar shows. When windows_ico, <install_dir>/<id>.ico is written beside it and
+ * shortcut_path names the .ico, since a .lnk never points at a PNG. Otherwise shortcut_path names
+ * the .png. Answers false with shortcut_path empty when there is no image or a write fails. */
+bool shimmy_desktop_save_install_icons(const char *install_dir,
+                                       const char *id,
+                                       const uint8_t *rgba,
+                                       int width,
+                                       int height,
+                                       const uint8_t *png_bytes,
+                                       size_t png_size,
+                                       bool windows_ico,
+                                       char *shortcut_path,
+                                       size_t shortcut_cap,
+                                       char *err,
+                                       size_t err_cap);
+
 #if defined(_WIN32)
 /* Creates a Windows .lnk shortcut pointing to binary_path with empty Arguments. The icon is
  * icon_path, or binary_path resource 0 when icon_path is empty or a .png. */

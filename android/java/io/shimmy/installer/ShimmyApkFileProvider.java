@@ -19,7 +19,7 @@ import java.io.IOException;
  * from the installer app's private output directory without AndroidX dependencies.
  */
 public final class ShimmyApkFileProvider extends ContentProvider {
-    public static final String OUTPUT_SUBDIR = "shimmy_out";
+    public static final String OUTPUT_SUBDIR = ShimmyUninstallPlan.OUTPUT_DIR;
     public static final String APK_MIME_TYPE = "application/vnd.android.package-archive";
 
     public static File getOutputDirectory(Context context) {

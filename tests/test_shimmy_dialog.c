@@ -294,7 +294,57 @@ static void test_uninstall_dialog(const char *scratch)
     check(!m.buttons[1].enabled, "Uninstall is disabled for a refused folder");
     check(m.status_is_error && strstr(d->body, "not a game install") != NULL, "the refusal shows in the dialog");
     check(m.on_button(&m, SHIMMY_UNINSTALL_BTN_CANCEL, &host) == SHIMMY_DIALOG_CLOSE, "Cancel closes");
+    shimmy_uninstall_dialog_release(d);
     free(d);
+}
+
+/* The sidebar shows the icon the install saved as <install_dir>/<id>.png, and falls back to the
+ * descriptor's embedded game icon only when that file is absent. */
+static void test_uninstall_dialog_icon(const char *scratch)
+{
+    static const uint8_t embedded[] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0};
+    ShimmyGameDescriptor branded = g_desc;
+    branded.game_icon_png = embedded;
+    branded.game_icon_png_size = sizeof embedded;
+
+    char dir[1024];
+    build_portable(dir, sizeof dir, scratch);
+    ShimmyUninstallEnv env;
+    memset(&env, 0, sizeof env);
+    ShimmyPaths paths;
+    char err[256];
+    check(shimmy_paths_resolve_with(&branded, dir, &env.path_env, &paths, err, sizeof err), "icon portable resolves");
+    ShimmyUninstallDialog *d = (ShimmyUninstallDialog *)malloc(sizeof *d);
+    ShimmyDialogModel m;
+
+    shimmy_uninstall_dialog_init(d, &m, &branded, &paths, &env);
+    size_t got_size = 0;
+    const uint8_t *got = shimmy_brand_icon_png(m.desc, true, &got_size);
+    check(got == embedded && got_size == sizeof embedded, "no installed icon falls back to the embedded game icon");
+    shimmy_uninstall_dialog_release(d);
+
+    char icon_path[1024];
+    join(icon_path, sizeof icon_path, dir, "shimmy-test-dialog-game.png");
+    check(shimmy_fs_write(icon_path, k_png_teal_icon, sizeof k_png_teal_icon, NULL, 0), "installed icon written");
+    shimmy_uninstall_dialog_init(d, &m, &branded, &paths, &env);
+    got = shimmy_brand_icon_png(m.desc, true, &got_size);
+    check(got != NULL && got_size == sizeof k_png_teal_icon && memcmp(got, k_png_teal_icon, got_size) == 0,
+          "the sidebar shows the installed game icon from install_dir");
+    check(m.desc && strcmp(m.desc->title, branded.title) == 0 && m.desc->accent_rgb == branded.accent_rgb,
+          "the sidebar keeps the game title and accent");
+    check(d->desc == &branded, "the plan keeps the caller descriptor");
+    uint8_t px[16 * 16 * 4];
+    check(shimmy_brand_icon_rgba(m.desc, true, 16, px), "the installed icon decodes for the sidebar");
+    shimmy_uninstall_dialog_release(d);
+
+    /* A damaged file is no PNG and the embedded icon shows. */
+    check(shimmy_fs_write(icon_path, "not a png", 9, NULL, 0), "damaged icon written");
+    shimmy_uninstall_dialog_init(d, &m, &branded, &paths, &env);
+    got = shimmy_brand_icon_png(m.desc, true, &got_size);
+    check(got == embedded, "a damaged installed icon falls back to the embedded game icon");
+    shimmy_uninstall_dialog_release(d);
+    free(d);
+    shimmy_fs_remove_tree(dir, NULL, 0);
 }
 
 #if defined(SHIMMY_TEST_LINUX_GUI)
@@ -702,6 +752,7 @@ static void test_linux_session(const char *scratch)
           "the pointer turns into a hand over the badge and back to the arrow off it");
     check(!m.status_is_error, "the badge click keeps the success status");
     check(g_script.next == 7, "the last Return pressed Close");
+    shimmy_uninstall_dialog_release(ud);
     free(ud);
 
     /* No backend at all answers 1 with every cause. */
@@ -724,6 +775,7 @@ int main(int argc, char **argv)
     }
     test_crash_dialog();
     test_uninstall_dialog(scratch);
+    test_uninstall_dialog_icon(scratch);
 #if defined(SHIMMY_TEST_LINUX_GUI)
     test_render_layout();
     test_linux_session(scratch);

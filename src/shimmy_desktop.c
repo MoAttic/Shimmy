@@ -1727,6 +1727,40 @@ bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
     return true;
 }
 
+bool shimmy_desktop_save_install_icons(const char *install_dir,
+                                       const char *id,
+                                       const uint8_t *rgba,
+                                       int width,
+                                       int height,
+                                       const uint8_t *png_bytes,
+                                       size_t png_size,
+                                       bool windows_ico,
+                                       char *shortcut_path,
+                                       size_t shortcut_cap,
+                                       char *err,
+                                       size_t err_cap)
+{
+    char png_path[SHIMMY_EXEC_TEXT_MAX];
+    if (!shimmy_desktop_save_shortcut_icon(install_dir, id, rgba, width, height, png_bytes, png_size, false,
+                                           png_path, sizeof png_path, err, err_cap)) {
+        if (shortcut_path && shortcut_cap > 0)
+            shortcut_path[0] = '\0';
+        return false;
+    }
+    if (!windows_ico) {
+        if (!shortcut_path || shortcut_cap == 0 || strlen(png_path) >= shortcut_cap) {
+            if (shortcut_path && shortcut_cap > 0)
+                shortcut_path[0] = '\0';
+            set_err(err, err_cap, "shortcut icon path too long");
+            return false;
+        }
+        snprintf(shortcut_path, shortcut_cap, "%s", png_path);
+        return true;
+    }
+    return shimmy_desktop_save_shortcut_icon(install_dir, id, rgba, width, height, png_bytes, png_size, true,
+                                             shortcut_path, shortcut_cap, err, err_cap);
+}
+
 static bool wildcard_match_ci(const char *pattern, const char *str)
 {
     while (*pattern) {
