@@ -114,3 +114,32 @@ jobs:
           cmake -B build-jvm -DCMAKE_BUILD_TYPE=Release -DSHIMMY_BUILD_GUI=OFF
           cmake --build build-jvm --target shimmy_android_jvm_tests --parallel
           ctest --test-dir build-jvm -R test_shimmy_android_jvm --output-on-failure
+
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Emscripten SDK
+        run: |
+          git clone https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          git -C "$RUNNER_TEMP/emsdk" checkout 99c1928d46a29232be300eb18ebe8b3a8069b414
+          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
+          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
+
+      - name: Build the WebAssembly runtime and bundle, run the smoke test under node
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          sudo apt-get install -y ninja-build
+          emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-wasm --parallel
+          ctest --test-dir build-wasm --output-on-failure
+
+      - name: Boot the web bundle in headless Chrome
+        run: |
+          cd build-wasm/web/shimmy_smoke_web
+          python3 serve.py 8765 . &
+          for i in $(seq 1 20); do curl -sf http://127.0.0.1:8765/ >/dev/null && break; sleep 0.5; done
+          dom=$(google-chrome --headless=new --no-sandbox --virtual-time-budget=20000 --dump-dom http://127.0.0.1:8765/)
+          echo "$dom" | grep -q "<title>SMOKE PASS</title>"
