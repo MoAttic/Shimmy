@@ -111,5 +111,6 @@ jobs:
 
       - name: Run pure-JVM Android helper unit tests with the JNI fixture
         run: |
-          cmake -B build-jvm -DCMAKE_BUILD_TYPE=Release -DSHIMMY_BUILD_GUI=OFF          cmake --build build-jvm --target shimmy_android_jvm_tests --parallel
+          cmake -B build-jvm -DCMAKE_BUILD_TYPE=Release -DSHIMMY_BUILD_GUI=OFF
+          cmake --build build-jvm --target shimmy_android_jvm_tests --parallel
           ctest --test-dir build-jvm -R test_shimmy_android_jvm --output-on-failure
