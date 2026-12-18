@@ -17,7 +17,8 @@
  *     --root DIR           repository root (default: the current directory)
  *     --files FILE         newline separated tracked file list (default: git ls-files)
  *     --allow PREFIX       language check skips paths under PREFIX (repeatable)
- *     --md-exempt PREFIX   markdown check skips files whose name starts with PREFIX (repeatable)
+ *     --skip PREFIX        every file check skips paths under PREFIX, such as vendored code (repeatable)
+ *     --md-exempt PREFIX  markdown check skips files whose name starts with PREFIX (repeatable)
  *     --leak-word TEXT     extra text the leak check refuses (repeatable)
  *     --message-file FILE  commit check reads this message (repeatable)
  *     --rev REV            commit check reads the message of this commit (repeatable)
@@ -478,6 +479,7 @@ typedef struct {
     const char *files;
     gate_list allow;
     gate_list md_exempt;
+    gate_list skip;
     gate_list leak_words;
     gate_list message_files;
     gate_list revs;
@@ -522,6 +524,9 @@ static int gate_check_file(gate_report *r, const gate_options *o, const char *pa
 {
     gate_buf b = {NULL, 0};
     int checks = o->checks;
+    if (gate_path_allowed(&o->skip, path)) {
+        return 1;
+    }
     if (checks & CHECK_LANGUAGE) {
         if (!gate_path_allowed(&o->allow, path)) {
             gate_check_language_path(r, path);
@@ -702,7 +707,7 @@ static int gate_usage(void)
 {
     fprintf(stderr,
             "usage: shimmy_gate <language|markdown|format|leak|commit|all>... [--root DIR] [--files FILE]\n"
-            "       [--allow PREFIX] [--md-exempt PREFIX] [--leak-word TEXT] [--message-file FILE] [--rev REV]\n");
+            "       [--allow PREFIX] [--skip PREFIX] [--md-exempt PREFIX] [--leak-word TEXT] [--message-file FILE] [--rev REV]\n");
     return 2;
 }
 
@@ -726,6 +731,8 @@ static int gate_parse(int argc, char **argv, gate_options *o)
         }
         if (strcmp(a, "--allow") == 0) {
             target = &o->allow;
+        } else if (strcmp(a, "--skip") == 0) {
+            target = &o->skip;
         } else if (strcmp(a, "--md-exempt") == 0) {
             target = &o->md_exempt;
         } else if (strcmp(a, "--leak-word") == 0) {
@@ -757,6 +764,7 @@ static void gate_free_options(gate_options *o)
 {
     free((void *)o->allow.items);
     free((void *)o->md_exempt.items);
+    free((void *)o->skip.items);
     free((void *)o->leak_words.items);
     free((void *)o->message_files.items);
     free((void *)o->revs.items);

@@ -277,7 +277,9 @@ static int write_file(const char *path, const char *text)
 static void test_run(void)
 {
     char *argv_ok[] = {"gate", "all", "--files", "shimmy_gate_t_list.txt", "--allow", "shimmy_gate_t_allowed"};
-    char *argv_bad[] = {"gate", "all", "--files", "shimmy_gate_t_list.txt"};
+    char *argv_skip[] = {"gate", "all", "--files", "shimmy_gate_t_list.txt", "--skip", "shimmy_gate_t_bad"};
+    char *argv_skip_other[] = {"gate", "all", "--files", "shimmy_gate_t_list.txt", "--skip", "elsewhere/"};
+    char *argv_bad[] ={"gate", "all", "--files", "shimmy_gate_t_list.txt"};
     char *argv_none[] = {"gate", "bogus"};
     char *argv_bare[] = {"gate"};
     char *argv_msg[] = {"gate", "commit", "--message-file", "shimmy_gate_t_msg.txt"};
@@ -294,6 +296,8 @@ static void test_run(void)
     check(write_file("shimmy_gate_t_list.txt", "shimmy_gate_t_ok.c\nshimmy_gate_t_bad.c\n") != 0, "write list");
     check(gate_main(4, argv_bad) == 1, "bad file fails the run");
     check(gate_main(6, argv_ok) == 1, "allow of another prefix still fails");
+    check(gate_main(6, argv_skip) == 0, "skip of the bad file passes the run");
+    check(gate_main(6, argv_skip_other) == 1, "skip of another prefix still fails");
 
     check(write_file("shimmy_gate_t_list.txt", "shimmy_gate_t_allowed.py\n") != 0, "write list");
     check(write_file("shimmy_gate_t_allowed.py", "x = 1\n") != 0, "write py");
