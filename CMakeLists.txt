@@ -76,6 +76,7 @@ endif()
 
 set(SHIMMY_SOURCES
     src/shimmy_version.c
+    src/shimmy_release.c
     src/shimmy_desktop.c
     src/shimmy_wizard.c
     src/shimmy_png.c
@@ -227,6 +228,14 @@ include(cmake/ShimmyDesktopBundle.cmake)
 # The keyboard enter guard for ports that build SDL3 from source.
 include(cmake/ShimmySDL3Wayland.cmake)
 
+add_executable(shimmy_release tools/shimmy_release.c)
+target_link_libraries(shimmy_release PRIVATE shimmy)
+if(NOT MSVC)
+    target_compile_options(shimmy_release PRIVATE -Wall -Wextra -Werror)
+else()
+    target_compile_options(shimmy_release PRIVATE /W4 /D_CRT_SECURE_NO_WARNINGS)
+endif()
+
 if(UNIX AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
     add_executable(shimmy_pack_run tools/shimmy_pack_run.c)
     target_compile_options(shimmy_pack_run PRIVATE -Wall -Wextra -Werror)
@@ -247,6 +256,16 @@ if(BUILD_TESTING)
     endfunction()
 
     shimmy_add_c_test(test_shimmy_version tests/test_shimmy_version.c)
+    shimmy_add_c_test(test_shimmy_release tests/test_shimmy_release.c)
+    # The release helper prints canonical names and globs, and refuses a desktop name with no moniker.
+    add_test(NAME shimmy_release_name COMMAND shimmy_release name Game 1.2.3 linux portable tar.gz)
+    set_tests_properties(shimmy_release_name PROPERTIES PASS_REGULAR_EXPRESSION "^Game-1.2.3-Linux-x86_64-Portable.tar.gz")
+    add_test(NAME shimmy_release_glob COMMAND shimmy_release glob windows portable zip)
+    set_tests_properties(shimmy_release_glob PROPERTIES PASS_REGULAR_EXPRESSION "^[*]-Windows-x86_64-Portable.zip")
+    add_test(NAME shimmy_release_check COMMAND shimmy_release check Game-1.2.3-Windows-x64-Installer.exe SHA256SUMS
+                                              Game-1.2.3-Android-universal.apk)
+    add_test(NAME shimmy_release_check_refuses COMMAND shimmy_release check Game-1.2.3-Windows-x86_64.exe)
+    set_tests_properties(shimmy_release_check_refuses PROPERTIES WILL_FAIL TRUE)
     shimmy_add_c_test(test_shimmy_desktop tests/test_shimmy_desktop.c)
     shimmy_add_c_test(test_shimmy_exec_quote tests/test_shimmy_exec_quote.c)
     shimmy_add_c_test(test_shimmy_wizard tests/test_shimmy_wizard.c)
