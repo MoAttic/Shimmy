@@ -50,6 +50,8 @@ void shimmy_paths_env_current(ShimmyPathEnv *env)
     if (!env)
         return;
     memset(env, 0, sizeof *env);
+    env->launcher_data = getenv("RECOMPLAUNCHER_DATA");
+    env->launcher = getenv("RECOMPLAUNCHER");
 #if defined(_WIN32)
     env->local_app_data = getenv("LOCALAPPDATA");
 #else
@@ -74,12 +76,55 @@ static bool xdg_base(const char *xdg, const char *home, const char *home_rel, ch
 }
 #endif
 
+bool shimmy_launcher_managed_value(const char *value)
+{
+    return has_text(value) && strcmp(value, "0") != 0;
+}
+
+bool shimmy_launcher_managed_with(const ShimmyPathEnv *env)
+{
+    return env && shimmy_launcher_managed_value(env->launcher);
+}
+
+bool shimmy_launcher_managed(void)
+{
+    return shimmy_launcher_managed_value(getenv("RECOMPLAUNCHER"));
+}
+
+/* Sets user_dir to root with trailing separators stripped and crash_dir beneath it. */
+static bool explicit_root(const char *root, ShimmyPaths *out, char *err, size_t err_cap)
+{
+    int n = snprintf(out->user_dir, sizeof out->user_dir, "%s", root);
+    if (n < 0 || (size_t)n >= sizeof out->user_dir) {
+        out->user_dir[0] = '\0';
+        set_err(err, err_cap, "paths: user folder path is too long");
+        return false;
+    }
+    shimmy_fs_strip_seps(out->user_dir);
+    if (!shimmy_fs_join(out->crash_dir, sizeof out->crash_dir, out->user_dir, SHIMMY_CRASH_DIR_NAME)) {
+        set_err(err, err_cap, "paths: user folder path is too long");
+        return false;
+    }
+    return true;
+}
+
 bool shimmy_paths_resolve_with(const ShimmyGameDescriptor *desc,
                                const char *install_dir,
                                const ShimmyPathEnv *env,
                                ShimmyPaths *out,
                                char *err,
                                size_t err_cap)
+{
+    return shimmy_paths_resolve_user_with(desc, install_dir, NULL, env, out, err, err_cap);
+}
+
+bool shimmy_paths_resolve_user_with(const ShimmyGameDescriptor *desc,
+                                    const char *install_dir,
+                                    const char *user_dir_override,
+                                    const ShimmyPathEnv *env,
+                                    ShimmyPaths *out,
+                                    char *err,
+                                    size_t err_cap)
 {
     if (!desc || !has_text(desc->id) || !has_text(install_dir) || !env || !out) {
         set_err(err, err_cap, "paths: missing descriptor id, install folder or environment");
@@ -90,7 +135,17 @@ bool shimmy_paths_resolve_with(const ShimmyGameDescriptor *desc,
     shimmy_fs_strip_seps(out->install_dir);
     out->mode = shimmy_paths_detect_mode(out->install_dir);
 
+    if (has_text(user_dir_override)) {
+        out->source = SHIMMY_USER_ROOT_OVERRIDE;
+        return explicit_root(user_dir_override, out, err, err_cap);
+    }
+    if (has_text(env->launcher_data)) {
+        out->source = SHIMMY_USER_ROOT_LAUNCHER;
+        return explicit_root(env->launcher_data, out, err, err_cap);
+    }
+
     if (out->mode == SHIMMY_INSTALL_PORTABLE) {
+        out->source = SHIMMY_USER_ROOT_PORTABLE;
         if (!shimmy_fs_join(out->user_dir, sizeof out->user_dir, out->install_dir, SHIMMY_PORTABLE_USER_DIR) ||
             !shimmy_fs_join(out->crash_dir, sizeof out->crash_dir, out->user_dir, SHIMMY_CRASH_DIR_NAME)) {
             set_err(err, err_cap, "paths: portable folder path is too long");
@@ -170,7 +225,11 @@ bool shimmy_paths_binary_dir(char *out, size_t out_cap)
     return true;
 }
 
-bool shimmy_paths_resolve(const ShimmyGameDescriptor *desc, ShimmyPaths *out, char *err, size_t err_cap)
+bool shimmy_paths_resolve_user(const ShimmyGameDescriptor *desc,
+                               const char *user_dir_override,
+                               ShimmyPaths *out,
+                               char *err,
+                               size_t err_cap)
 {
     char dir[SHIMMY_PATHS_MAX];
     if (!shimmy_paths_binary_dir(dir, sizeof dir)) {
@@ -179,7 +238,12 @@ bool shimmy_paths_resolve(const ShimmyGameDescriptor *desc, ShimmyPaths *out, ch
     }
     ShimmyPathEnv env;
     shimmy_paths_env_current(&env);
-    return shimmy_paths_resolve_with(desc, dir, &env, out, err, err_cap);
+    return shimmy_paths_resolve_user_with(desc, dir, user_dir_override, &env, out, err, err_cap);
+}
+
+bool shimmy_paths_resolve(const ShimmyGameDescriptor *desc, ShimmyPaths *out, char *err, size_t err_cap)
+{
+    return shimmy_paths_resolve_user(desc, NULL, out, err, err_cap);
 }
 
 bool shimmy_paths_ensure(const ShimmyPaths *paths, char *err, size_t err_cap)

@@ -15,7 +15,8 @@
  *            user/ folder beside the binary. Nothing is written to the OS profile, no shortcut
  *            is made and no elevation is ever asked for.
  *
- * The mode is read from the file system only. No environment variable selects it. */
+ * The mode is read from the file system only. An external launcher (RECOMPLAUNCHER_DATA) or an
+ * explicit user_dir only moves the user root and never changes the mode. */
 
 #include "shimmy/shimmy.h"
 
@@ -43,14 +44,35 @@ typedef struct {
     const char *xdg_data_home;   /* Linux XDG_DATA_HOME */
     const char *xdg_state_home;  /* Linux XDG_STATE_HOME */
     const char *local_app_data;  /* Windows LOCALAPPDATA */
+    const char *launcher_data;   /* RECOMPLAUNCHER_DATA, the launcher owned user root */
+    const char *launcher;        /* RECOMPLAUNCHER, "1" when an external launcher runs the game */
 } ShimmyPathEnv;
+
+/* Which rule chose user_dir. */
+typedef enum {
+    SHIMMY_USER_ROOT_STANDARD = 0, /* Per-user OS data folder. */
+    SHIMMY_USER_ROOT_PORTABLE = 1, /* user/ beside the binary, selected by portable.txt. */
+    SHIMMY_USER_ROOT_LAUNCHER = 2, /* RECOMPLAUNCHER_DATA. */
+    SHIMMY_USER_ROOT_OVERRIDE = 3  /* Explicit command line user_dir. */
+} ShimmyUserRootSource;
 
 typedef struct {
     ShimmyInstallMode mode;
     char install_dir[SHIMMY_PATHS_MAX]; /* Folder holding the game binary. */
     char user_dir[SHIMMY_PATHS_MAX];    /* Saves, settings and mods the game writes. */
     char crash_dir[SHIMMY_PATHS_MAX];   /* Pending crash records and crash bundles. */
+    ShimmyUserRootSource source;        /* The rule that chose user_dir. */
 } ShimmyPaths;
+
+/* Answers true when value names an external launcher: set, not empty and not "0". */
+bool shimmy_launcher_managed_value(const char *value);
+
+/* Answers true when env.launcher names an external launcher. NULL env answers false. */
+bool shimmy_launcher_managed_with(const ShimmyPathEnv *env);
+
+/* Answers true when the process runs under an external launcher (RECOMPLAUNCHER).
+ * Games skip their built in update check when this answers true. */
+bool shimmy_launcher_managed(void);
 
 /* Answers the display name of a mode: "Standard" or "Portable". */
 const char *shimmy_install_mode_name(ShimmyInstallMode mode);
@@ -70,6 +92,29 @@ void shimmy_paths_env_current(ShimmyPathEnv *env);
 bool shimmy_paths_resolve_with(const ShimmyGameDescriptor *desc,
                                const char *install_dir,
                                const ShimmyPathEnv *env,
+                               ShimmyPaths *out,
+                               char *err,
+                               size_t err_cap);
+
+/* Like shimmy_paths_resolve_with, with the user root chosen in this order:
+ *  1. user_dir_override when not empty (the command line choice),
+ *  2. env->launcher_data when not empty,
+ *  3. portable.txt beside the binary,
+ *  4. the platform standard or XDG folders.
+ * Trailing separators are stripped from rules 1 and 2. crash_dir is <user_dir>/crashes for
+ * rules 1 and 2. shimmy_paths_resolve_with is this call with no override. */
+bool shimmy_paths_resolve_user_with(const ShimmyGameDescriptor *desc,
+                                    const char *install_dir,
+                                    const char *user_dir_override,
+                                    const ShimmyPathEnv *env,
+                                    ShimmyPaths *out,
+                                    char *err,
+                                    size_t err_cap);
+
+/* Resolves user paths for the running binary with the process environment and an optional
+ * command line user_dir override. */
+bool shimmy_paths_resolve_user(const ShimmyGameDescriptor *desc,
+                               const char *user_dir_override,
                                ShimmyPaths *out,
                                char *err,
                                size_t err_cap);
