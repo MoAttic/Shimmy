@@ -53,11 +53,13 @@
 #define IDC_LIST_MEDIA 1014
 #define IDC_BTN_CLEAR_MEDIA 1015
 #define IDC_CHK_PORTABLE 1016
+#define IDC_EDIT_LOG 1017
+#define IDC_PARSE_BAR 1018
 
 /* The step body starts under the title and its divider, as on Linux. Steps carry no subtitle. */
 #define BODY_Y SHIMMY_RENDER_BODY_Y
 
-/* Multi-media list box on Select Media. The status line sits under it. */
+/* Multi-media list box on Welcome. The status line sits under it. */
 #define MEDIA_LIST_Y (BODY_Y + 28)
 #define MEDIA_LIST_H 132
 
@@ -87,6 +89,8 @@ typedef struct {
     HWND chk_portable;
     HWND chk_launch;
     HWND progress_bar;
+    HWND edit_log;   /* Parsing: the scrolling log, one entry per phase per ROM. */
+    HWND parse_bar;  /* Parsing: the one overall bar across every ROM. */
     HWND support_link; /* The clickable support badge. */
     uint8_t icon[48 * 48 * 4]; /* The descriptor icon scaled for the sidebar. */
     bool has_icon;
@@ -129,12 +133,48 @@ static void win32_progress_cb(int percent, const char *stage, void *userdata)
         PostMessageW(w->hwnd, WM_SHIMMY_PROGRESS, (WPARAM)percent, 0);
 }
 
-static DWORD WINAPI win32_install_thread(LPVOID param)
+/* Runs Parsing or the install, by the step the wizard is on, then reports done. */
+static DWORD WINAPI win32_worker_thread(LPVOID param)
 {
     Win32Wizard *w = (Win32Wizard *)param;
-    shimmy_wizard_execute_install(&w->state, win32_progress_cb, w);
+    if (w->state.step == SHIMMY_STEP_PARSING)
+        shimmy_wizard_parse_run(&w->state, win32_progress_cb, w);
+    else
+        shimmy_wizard_execute_install(&w->state, win32_progress_cb, w);
     PostMessageW(w->hwnd, WM_SHIMMY_DONE, 0, 0);
     return 0;
+}
+
+/* Fills the log textarea from the wizard log, scrolls it to the newest line and sets the one bar. */
+static void sync_parse_view(Win32Wizard *w)
+{
+    char text[SHIMMY_PARSE_LOG_MAX * (SHIMMY_PARSE_LINE_MAX + 2) + 1];
+    char crlf[sizeof text * 2];
+    shimmy_wizard_parse_log_text(&w->state, text, sizeof text);
+    size_t o = 0;
+    for (const char *p = text; *p && o + 2 < sizeof crlf; ++p) {
+        if (*p == '\n')
+            crlf[o++] = '\r';
+        crlf[o++] = *p;
+    }
+    crlf[o] = '\0';
+    static wchar_t wtext[sizeof crlf];
+    utf8_to_wide_buf(crlf, wtext, (int)(sizeof wtext / sizeof wtext[0]));
+    SetWindowTextW(w->edit_log, wtext);
+    SendMessageW(w->edit_log, WM_VSCROLL, SB_BOTTOM, 0);
+    SendMessageW(w->parse_bar, PBM_SETPOS, (WPARAM)shimmy_wizard_parse_percent(&w->state), 0);
+}
+
+static void start_worker(Win32Wizard *w)
+{
+    if (w->worker_active)
+        return;
+    w->worker_active = true;
+    w->worker_thread = CreateThread(NULL, 0, win32_worker_thread, w, 0, NULL);
+    if (!w->worker_thread) {
+        w->worker_active = false;
+        win32_worker_thread(w);
+    }
 }
 
 static bool win32_open_url(const char *url, void *ctx)
@@ -175,40 +215,41 @@ static void sync_controls_visibility(Win32Wizard *w)
     ShimmyWizardStep step = w->state.step;
 
     bool multi = w->state.desc && w->state.desc->multi_media;
-    ShowWindow(w->edit_media, (step == SHIMMY_STEP_SELECT_MEDIA && !multi) ? SW_SHOW : SW_HIDE);
-    ShowWindow(w->btn_browse_media, step == SHIMMY_STEP_SELECT_MEDIA ? SW_SHOW : SW_HIDE);
-    ShowWindow(w->list_media, (step == SHIMMY_STEP_SELECT_MEDIA && multi) ? SW_SHOW : SW_HIDE);
-    ShowWindow(w->btn_clear_media, (step == SHIMMY_STEP_SELECT_MEDIA && multi) ? SW_SHOW : SW_HIDE);
+    ShowWindow(w->edit_media, (step == SHIMMY_STEP_WELCOME && !multi) ? SW_SHOW : SW_HIDE);
+    ShowWindow(w->btn_browse_media, step == SHIMMY_STEP_WELCOME ? SW_SHOW : SW_HIDE);
+    ShowWindow(w->list_media, (step == SHIMMY_STEP_WELCOME && multi) ? SW_SHOW : SW_HIDE);
+    ShowWindow(w->btn_clear_media, (step == SHIMMY_STEP_WELCOME && multi) ? SW_SHOW : SW_HIDE);
     if (multi) {
         EnableWindow(w->btn_browse_media, w->state.media_count < SHIMMY_MAX_MEDIA_ITEMS);
         EnableWindow(w->btn_clear_media, w->state.media_count > 0);
         sync_media_list(w);
     }
 
-    ShowWindow(w->edit_dir, step == SHIMMY_STEP_DESTINATION ? SW_SHOW : SW_HIDE);
-    ShowWindow(w->btn_browse_dir, step == SHIMMY_STEP_DESTINATION ? SW_SHOW : SW_HIDE);
-    ShowWindow(w->chk_desktop, step == SHIMMY_STEP_DESTINATION ? SW_SHOW : SW_HIDE);
-    ShowWindow(w->chk_menu, step == SHIMMY_STEP_DESTINATION ? SW_SHOW : SW_HIDE);
-    ShowWindow(w->chk_portable, step == SHIMMY_STEP_DESTINATION ? SW_SHOW : SW_HIDE);
+    ShowWindow(w->edit_dir, step == SHIMMY_STEP_OPTIONS ? SW_SHOW : SW_HIDE);
+    ShowWindow(w->btn_browse_dir, step == SHIMMY_STEP_OPTIONS ? SW_SHOW : SW_HIDE);
+    ShowWindow(w->chk_desktop, step == SHIMMY_STEP_OPTIONS ? SW_SHOW : SW_HIDE);
+    ShowWindow(w->chk_menu, step == SHIMMY_STEP_OPTIONS ? SW_SHOW : SW_HIDE);
+    ShowWindow(w->chk_portable, step == SHIMMY_STEP_OPTIONS ? SW_SHOW : SW_HIDE);
     EnableWindow(w->chk_desktop, !w->state.portable_mode);
     EnableWindow(w->chk_menu, !w->state.portable_mode);
     SendMessageW(w->chk_portable, BM_SETCHECK, w->state.portable_mode ? BST_CHECKED : BST_UNCHECKED, 0);
 
-    ShowWindow(w->progress_bar, step == SHIMMY_STEP_INSTALLING ? SW_SHOW : SW_HIDE);
+    ShowWindow(w->progress_bar, step == SHIMMY_STEP_INSTALL ? SW_SHOW : SW_HIDE);
+    ShowWindow(w->edit_log, step == SHIMMY_STEP_PARSING ? SW_SHOW : SW_HIDE);
+    ShowWindow(w->parse_bar, step == SHIMMY_STEP_PARSING ? SW_SHOW : SW_HIDE);
+    if (step == SHIMMY_STEP_PARSING)
+        sync_parse_view(w);
     ShowWindow(w->chk_launch,
-               (step == SHIMMY_STEP_FINISH && w->state.install_succeeded) ? SW_SHOW : SW_HIDE);
+               (step == SHIMMY_STEP_COMPLETE && w->state.install_succeeded) ? SW_SHOW : SW_HIDE);
     sync_support_link(w);
 
-    EnableWindow(w->btn_cancel, step != SHIMMY_STEP_INSTALLING);
-    EnableWindow(w->btn_back, shimmy_wizard_can_go_back(&w->state));
-    EnableWindow(w->btn_next, shimmy_wizard_can_go_next(&w->state));
+    EnableWindow(w->btn_cancel, !w->worker_active);
+    EnableWindow(w->btn_back, !w->worker_active && shimmy_wizard_can_go_back(&w->state));
+    EnableWindow(w->btn_next, !w->worker_active && shimmy_wizard_can_go_next(&w->state));
 
-    if (step == SHIMMY_STEP_READY)
-        SetWindowTextW(w->btn_next, L"Install");
-    else if (step == SHIMMY_STEP_FINISH)
-        SetWindowTextW(w->btn_next, L"Finish");
-    else
-        SetWindowTextW(w->btn_next, L"Next");
+    wchar_t wnext[32];
+    utf8_to_wide_buf(shimmy_wizard_next_label(&w->state), wnext, 32);
+    SetWindowTextW(w->btn_next, wnext);
 
     SendMessageW(w->chk_desktop, BM_SETCHECK, !w->state.portable_mode && w->state.create_desktop_shortcut ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(w->chk_menu, BM_SETCHECK, !w->state.portable_mode && w->state.create_menu_shortcut ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -220,7 +261,7 @@ static void sync_controls_visibility(Win32Wizard *w)
     utf8_to_wide_buf(w->state.install_dir, wbuf, SHIMMY_PATH_MAX);
     SetWindowTextW(w->edit_dir, wbuf);
 
-    if (step == SHIMMY_STEP_INSTALLING)
+    if (step == SHIMMY_STEP_INSTALL)
         SendMessageW(w->progress_bar, PBM_SETPOS, (WPARAM)w->state.progress_percent, 0);
 
     InvalidateRect(w->hwnd, NULL, TRUE);
@@ -423,7 +464,7 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
     for (int i = 0; i < (int)SHIMMY_STEP_COUNT; ++i) {
         ShimmyWizardStep s = (ShimmyWizardStep)i;
         bool active = (s == w->state.step);
-        bool done = (i < (int)w->state.step) || (w->state.step == SHIMMY_STEP_FINISH && w->state.install_succeeded);
+        bool done = (i < (int)w->state.step) || (w->state.step == SHIMMY_STEP_COMPLETE && w->state.install_succeeded);
 
         COLORREF dot_col = active ? accent : (done ? RGB(0x16, 0xA3, 0x4A) : RGB(0x26, 0x2E, 0x40));
         HBRUSH dbr = CreateSolidBrush(dot_col);
@@ -471,9 +512,9 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
     FillRect(hdc, &hdiv, br_div);
 
     /* Step-specific text and version badges */
-    if (w->state.step == SHIMMY_STEP_SELECT_MEDIA) {
-        char lbl[192];
-        snprintf(lbl, sizeof lbl, "%s (%s)",
+    if (w->state.step == SHIMMY_STEP_WELCOME) {
+        char lbl[320];
+        snprintf(lbl, sizeof lbl, "Welcome. Browse for your %s (%s).",
                  (w->state.desc && w->state.desc->media_label) ? w->state.desc->media_label : "Game media",
                  (w->state.desc && w->state.desc->media_filter) ? w->state.desc->media_filter : "*.*");
         wchar_t wlbl[192];
@@ -494,43 +535,29 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
         int st_y = multi ? MEDIA_LIST_Y + MEDIA_LIST_H + 14 : BODY_Y + 84;
         RECT str = {cx, st_y, cx + cw, st_y + 40};
         DrawTextW(hdc, wst, -1, &str, DT_LEFT | DT_WORDBREAK);
-    } else if (w->state.step == SHIMMY_STEP_DESTINATION) {
+    } else if (w->state.step == SHIMMY_STEP_OPTIONS) {
         SetTextColor(hdc, RGB(0x1E, 0x29, 0x3B));
         RECT lr = {cx, BODY_Y - 2, cx + cw, BODY_Y + 20};
         DrawTextW(hdc, L"Install folder", -1, &lr, DT_LEFT | DT_SINGLELINE);
 
         RECT badge = {cx, BODY_Y + 74, cx + cw, BODY_Y + 122};
         draw_version_badge_gdi(hdc, w, badge);
-    } else if (w->state.step == SHIMMY_STEP_READY) {
-        char media[SHIMMY_PATH_MAX];
-        if (w->state.desc && w->state.desc->multi_media)
-            snprintf(media, sizeof media, "%u item%s", (unsigned)w->state.media_count,
-                     w->state.media_count == 1 ? "" : "s");
-        else
-            snprintf(media, sizeof media, "%s", w->state.media_path);
-        char sum[SHIMMY_PATH_MAX * 2 + 256];
-        snprintf(sum, sizeof sum,
-                 "Media: %s\nDestination: %s\nMode: %s\nShortcuts: Desktop=%s, Start Menu=%s (zero arguments)",
-                 media,
-                 w->state.install_dir,
-                 w->state.portable_mode ? "Portable" : "Standard",
-                 !w->state.portable_mode && w->state.create_desktop_shortcut ? "Yes" : "No",
-                 !w->state.portable_mode && w->state.create_menu_shortcut ? "Yes" : "No");
-        wchar_t wsum[SHIMMY_PATH_MAX * 2 + 256];
-        utf8_to_wide_buf(sum, wsum, (int)(sizeof wsum / sizeof wsum[0]));
-        SetTextColor(hdc, RGB(0x0F, 0x17, 0x2A));
-        RECT sr = {cx, BODY_Y + 2, cx + cw, BODY_Y + 106};
-        DrawTextW(hdc, wsum, -1, &sr, DT_LEFT | DT_WORDBREAK);
-
-        RECT badge = {cx, BODY_Y + 122, cx + cw, BODY_Y + 170};
-        draw_version_badge_gdi(hdc, w, badge);
-    } else if (w->state.step == SHIMMY_STEP_INSTALLING) {
+    } else if (w->state.step == SHIMMY_STEP_PARSING) {
+        char head[160];
+        snprintf(head, sizeof head, "Reading %u ROM%s or disc%s.", (unsigned)shimmy_wizard_rom_count(&w->state),
+                 shimmy_wizard_rom_count(&w->state) == 1 ? "" : "s", shimmy_wizard_rom_count(&w->state) == 1 ? "" : "s");
+        wchar_t whead2[160];
+        utf8_to_wide_buf(head, whead2, 160);
+        SetTextColor(hdc, RGB(0x1E, 0x29, 0x3B));
+        RECT lr = {cx, BODY_Y - 2, cx + cw, BODY_Y + 20};
+        DrawTextW(hdc, whead2, -1, &lr, DT_LEFT | DT_SINGLELINE);
+    } else if (w->state.step == SHIMMY_STEP_INSTALL) {
         wchar_t wstage[256];
         utf8_to_wide_buf(w->state.progress_stage[0] ? w->state.progress_stage : "Installing...", wstage, 256);
         SetTextColor(hdc, RGB(0x1E, 0x29, 0x3B));
         RECT sr = {cx, BODY_Y + 16, cx + cw, BODY_Y + 42};
         DrawTextW(hdc, wstage, -1, &sr, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
-    } else if (w->state.step == SHIMMY_STEP_FINISH) {
+    } else if (w->state.step == SHIMMY_STEP_COMPLETE) {
         /* Success is one plain sentence. The launch checkbox and the badge controls sit under it. */
         char fmsg[SHIMMY_PATH_MAX + 256];
         if (shimmy_wizard_success_text(&w->state, fmsg, sizeof fmsg)) {
@@ -589,7 +616,7 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                                         WS_CHILD | ES_AUTOHSCROLL | ES_READONLY,
                                         cx, BODY_Y + 28, cw - 114, 30, hwnd, (HMENU)IDC_EDIT_MEDIA, NULL, NULL);
         bool multi = w->state.desc && w->state.desc->multi_media;
-        w->btn_browse_media = CreateWindowW(L"BUTTON", multi ? L"Add..." : L"Browse...",
+        w->btn_browse_media = CreateWindowW(L"BUTTON", L"Browse...",
                                             WS_CHILD | BS_PUSHBUTTON,
                                             cx + cw - 104, BODY_Y + 28, 104, 30, hwnd, (HMENU)IDC_BTN_BROWSE_MEDIA,
                                             NULL, NULL);
@@ -624,6 +651,16 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                                           cx, BODY_Y + 52, cw, 24, hwnd, (HMENU)IDC_PROGRESS_BAR, NULL, NULL);
         SendMessageW(w->progress_bar, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
 
+        /* Parsing: the log textarea over the one overall bar at the bottom of the body. */
+        int parse_bar_y = rc.bottom - 68 - 16 - 24;
+        int log_y = BODY_Y + 28;
+        w->edit_log = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                                      WS_CHILD | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
+                                      cx, log_y, cw, parse_bar_y - 12 - log_y, hwnd, (HMENU)IDC_EDIT_LOG, NULL, NULL);
+        w->parse_bar = CreateWindowExW(0, PROGRESS_CLASSW, NULL, WS_CHILD | PBS_SMOOTH,
+                                       cx, parse_bar_y, cw, 24, hwnd, (HMENU)IDC_PARSE_BAR, NULL, NULL);
+        SendMessageW(w->parse_bar, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
+
         /* Finish: the success sentence, a line break, this checkbox, then the badge under it. */
         wchar_t launch_lbl[160];
         wchar_t wtitle[128];
@@ -644,7 +681,7 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 
         HWND ctrls[] = {
             w->edit_media, w->btn_browse_media, w->list_media, w->btn_clear_media, w->edit_dir, w->btn_browse_dir,
-            w->chk_desktop, w->chk_menu, w->chk_portable, w->chk_launch,
+            w->chk_desktop, w->chk_menu, w->chk_portable, w->chk_launch, w->edit_log,
             w->btn_cancel, w->btn_back, w->btn_next
         };
         for (size_t i = 0; i < sizeof ctrls / sizeof ctrls[0]; ++i)
@@ -697,20 +734,22 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             if (!w->worker_active)
                 DestroyWindow(hwnd);
         } else if (id == IDC_BTN_BACK) {
-            if (shimmy_wizard_go_back(&w->state))
+            if (!w->worker_active && shimmy_wizard_go_back(&w->state))
                 sync_controls_visibility(w);
         } else if (id == IDC_BTN_NEXT) {
-            if (w->state.step == SHIMMY_STEP_READY && !w->worker_active) {
-                w->state.step = SHIMMY_STEP_INSTALLING;
-                w->worker_active = true;
-                sync_controls_visibility(w);
-                w->worker_thread = CreateThread(NULL, 0, win32_install_thread, w, 0, NULL);
-            } else if (w->state.step == SHIMMY_STEP_FINISH) {
+            if (w->worker_active) {
+                /* Parsing and the install hold Next until they end. */
+            } else if (w->state.step == SHIMMY_STEP_COMPLETE) {
                 if (w->state.install_succeeded && w->state.launch_on_finish)
                     w->launch_after_close = true;
                 DestroyWindow(hwnd);
             } else if (shimmy_wizard_go_next(&w->state)) {
+                /* Welcome starts Parsing and Install Options starts the install. Both run on a worker. */
                 sync_controls_visibility(w);
+                if (w->state.step == SHIMMY_STEP_PARSING || w->state.step == SHIMMY_STEP_INSTALL) {
+                    start_worker(w);
+                    sync_controls_visibility(w);
+                }
             }
         }
         return 0;
@@ -718,7 +757,10 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 
     case WM_SHIMMY_PROGRESS:
         if (w) {
-            SendMessageW(w->progress_bar, PBM_SETPOS, wp, 0);
+            if (w->state.step == SHIMMY_STEP_PARSING)
+                sync_parse_view(w);
+            else
+                SendMessageW(w->progress_bar, PBM_SETPOS, wp, 0);
             InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;

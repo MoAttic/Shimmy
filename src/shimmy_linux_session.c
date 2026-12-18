@@ -329,10 +329,19 @@ static void worker_progress_cb(int percent, const char *stage, void *userdata)
     notify_main((Session *)userdata, 1);
 }
 
+/* Runs the job of the current step: the Parsing log or the install. */
+static void run_worker_job(ShimmyWizardState *state, ShimmyProgressFn cb, void *userdata)
+{
+    if (state->step == SHIMMY_STEP_PARSING)
+        shimmy_wizard_parse_run(state, cb, userdata);
+    else
+        shimmy_wizard_execute_install(state, cb, userdata);
+}
+
 static void *worker_thread_main(void *arg)
 {
     Session *s = (Session *)arg;
-    shimmy_wizard_execute_install(s->worker.state, worker_progress_cb, s);
+    run_worker_job(s->worker.state, worker_progress_cb, s);
     pthread_mutex_lock(&s->mu);
     s->worker.done = true;
     pthread_mutex_unlock(&s->mu);
@@ -340,17 +349,17 @@ static void *worker_thread_main(void *arg)
     return NULL;
 }
 
-static void start_install(Session *s)
+/* Starts the Parsing or Installing job on a thread. Without a thread it runs in place. */
+static void start_worker(Session *s)
 {
-    if (s->state.step != SHIMMY_STEP_READY || s->worker_active)
+    if (s->worker_active)
         return;
-    s->state.step = SHIMMY_STEP_INSTALLING;
     s->worker.state = &s->state;
     s->worker.done = false;
     if (pthread_create(&s->worker_thread, NULL, worker_thread_main, s) == 0)
         s->worker_active = true;
     else
-        shimmy_wizard_execute_install(&s->state, NULL, NULL);
+        run_worker_job(&s->state, NULL, NULL);
     s->dirty = true;
 }
 
@@ -449,13 +458,16 @@ static void drain_notifications(Session *s)
 
 static void finish_or_advance(Session *s)
 {
-    if (s->state.step == SHIMMY_STEP_READY) {
-        start_install(s);
-    } else if (s->state.step == SHIMMY_STEP_FINISH) {
+    if (s->worker_active)
+        return;
+    if (s->state.step == SHIMMY_STEP_COMPLETE) {
         if (s->state.install_succeeded && s->state.launch_on_finish)
             s->launch_after_close = true;
         s->running = false;
-    } else if (s->state.step != SHIMMY_STEP_INSTALLING && shimmy_wizard_go_next(&s->state)) {
+    } else if (shimmy_wizard_go_next(&s->state)) {
+        /* Welcome starts Parsing and Install Options starts the install. Both end on their own. */
+        if (s->state.step == SHIMMY_STEP_PARSING || s->state.step == SHIMMY_STEP_INSTALL)
+            start_worker(s);
         s->dirty = true;
     }
 }
@@ -625,14 +637,20 @@ static void on_key(Session *s, ShimmyLinuxKey key)
         erase_last_utf8(field);
         field_edited(s);
     } else if (key == SHIMMY_KEY_BACKSPACE && !field && s->desc->multi_media &&
-               s->state.step == SHIMMY_STEP_SELECT_MEDIA && s->state.media_count > 0) {
+               s->state.step == SHIMMY_STEP_WELCOME && s->state.media_count > 0) {
         /* Backspace on the multi-media list drops the last item added. */
         shimmy_wizard_remove_media(&s->state, s->state.media_count - 1);
         s->dirty = true;
+    } else if (key == SHIMMY_KEY_UP && s->state.step == SHIMMY_STEP_PARSING) {
+        shimmy_wizard_parse_scroll(&s->state, 1);
+        s->dirty = true;
+    } else if (key == SHIMMY_KEY_DOWN && s->state.step == SHIMMY_STEP_PARSING) {
+        shimmy_wizard_parse_scroll(&s->state, -1);
+        s->dirty = true;
     } else if (key == SHIMMY_KEY_TAB) {
-        if (s->state.step == SHIMMY_STEP_SELECT_MEDIA && !s->desc->multi_media)
+        if (s->state.step == SHIMMY_STEP_WELCOME && !s->desc->multi_media)
             s->ropts.focused = SHIMMY_CTRL_MEDIA_FIELD;
-        else if (s->state.step == SHIMMY_STEP_DESTINATION)
+        else if (s->state.step == SHIMMY_STEP_OPTIONS)
             s->ropts.focused = SHIMMY_CTRL_DIR_FIELD;
         s->dirty = true;
     }

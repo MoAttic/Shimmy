@@ -49,6 +49,10 @@ public final class ShimmyAndroidTests {
         testGameData();
         testMediaCopies();
         testWizardState();
+        testFiveStepFlow();
+        testMultiRomParseLog();
+        testOverallProgressMath();
+        testExtractionAutoForward();
         testPlayerFacingCopy();
         testCrashReportFormat();
         testCrashStoreHandoff();
@@ -361,32 +365,49 @@ public final class ShimmyAndroidTests {
 
     // ---- Setup state ----
 
+    private static ShimmyMediaSelection picks(boolean multi, String... names) {
+        ShimmyMediaSelection sel = new ShimmyMediaSelection(multi);
+        for (String name : names) {
+            boolean pal = name.contains("pal");
+            sel.add(name, new File(name), ShimmyMediaExtractor.ValidationResult.ok(
+                pal ? "eu" : "us", pal ? "Europe (PAL)" : "North America (US)"));
+        }
+        return sel;
+    }
+
+    private static ShimmyWizardState readyState(ShimmyGameConfig cfg, ShimmyMediaSelection sel) {
+        ShimmyWizardState st = new ShimmyWizardState(cfg);
+        st.setMediaValidation(sel.displayName(), sel.aggregate());
+        st.setRoms(sel);
+        return st;
+    }
+
     private static void testWizardState() throws IOException {
         ShimmyGameConfig mw = config(MONKEYWARS_PROPS);
         ShimmyWizardState st = new ShimmyWizardState(mw);
-        check(st.getStep() == ShimmyWizardState.Step.SELECT_MEDIA, "the setup starts at media selection");
-        check(st.isPickEnabled() && !st.canExtract(), "Set Up waits for valid media");
+        check(st.getStep() == ShimmyWizardState.Step.WELCOME, "the setup starts at Welcome");
+        check(st.isPickEnabled() && !st.canInstall(), "Install waits for valid media");
         check(st.getSupportLink() == null && st.getSuccessText() == null, "no badge and no sentence before setup");
 
         st.setMediaValidation("bad.bin", ShimmyMediaExtractor.ValidationResult.error("Bad checksum"));
-        check(!st.isMediaValid() && !st.canExtract() && st.getMediaStatus().equals("Bad checksum"),
-              "invalid media blocks Set Up and shows why");
+        check(!st.isMediaValid() && !st.canNext() && st.getMediaStatus().equals("Bad checksum"),
+              "invalid media blocks Next and shows why");
         st.setMediaValidation("x.z64", null);
         check(st.getMediaStatus().equals("Selected media could not be validated."), "no verdict reads plainly");
         st.setMediaValidation("game_us.z64", ShimmyMediaExtractor.ValidationResult.ok("us", "North America (US)"));
-        check(st.isMediaValid() && st.canExtract() && st.getEditionKey().equals("us")
+        check(st.isMediaValid() && st.canNext() && st.getEditionKey().equals("us")
                   && st.getMediaStatus().equals("Verified: North America (US)"),
-              "valid media enables Set Up");
+              "valid media enables Next");
 
         st.beginExtract();
-        check(st.getStep() == ShimmyWizardState.Step.EXTRACTING && !st.isPickEnabled() && !st.canExtract(),
-              "extraction locks the media picker and Set Up");
+        check(st.getStep() == ShimmyWizardState.Step.INSTALLING && !st.isPickEnabled() && !st.canInstall(),
+              "extraction locks the media picker and Install");
         st.updateProgress(140, "Copying");
         check(st.getProgressPercent() == 100 && st.getProgressStage().equals("Copying"), "progress clamps");
         st.finishFailure("Disk full.");
-        check(st.getStep() == ShimmyWizardState.Step.SELECT_MEDIA && st.canExtract()
+        check(st.getStep() == ShimmyWizardState.Step.OPTIONS && st.canInstall()
                   && st.getErrorMessage().equals("Disk full.") && st.getProgressPercent() == 0,
-              "a failed setup returns to media selection with the error, ready to retry");
+              "a failed setup returns to Install Options with the error, ready to retry");
         check(st.getSupportLink() == null && st.getSuccessText() == null, "a failed setup shows no badge");
         st.finishFailure(null);
         check(st.getErrorMessage().equals("Setup failed."), "an unnamed failure reads plainly");
@@ -394,11 +415,11 @@ public final class ShimmyAndroidTests {
         st.beginExtract();
         check(st.getErrorMessage().isEmpty(), "a retry clears the old error");
         st.finishSuccess();
-        check(st.getStep() == ShimmyWizardState.Step.FINISH && st.getProgressPercent() == 100,
-              "a finished setup reaches Finish");
-        check(!st.isPickEnabled() && !st.canExtract(), "Finish locks the picker and Set Up");
-        check("https://example.org/support".equals(st.getSupportLink()), "Finish shows the port's support link");
-        check("MonkeyWars is ready to play.".equals(st.getSuccessText()), "Finish says the game is ready to play");
+        check(st.getStep() == ShimmyWizardState.Step.COMPLETE && st.getProgressPercent() == 100,
+              "a finished setup reaches Complete");
+        check(!st.isPickEnabled() && !st.canInstall(), "Complete locks the picker and Install");
+        check("https://example.org/support".equals(st.getSupportLink()), "Complete shows the port's support link");
+        check("MonkeyWars is ready to play.".equals(st.getSuccessText()), "Complete says the game is ready to play");
 
         boolean refused = false;
         try {
@@ -407,6 +428,103 @@ public final class ShimmyAndroidTests {
             refused = true;
         }
         check(refused, "the setup state needs a config");
+    }
+
+    // The five steps in order with their titles and Next labels.
+    private static void testFiveStepFlow() throws IOException {
+        ShimmyWizardState.Step[] steps = ShimmyWizardState.Step.values();
+        check(steps.length == 5, "the wizard has five steps");
+        String[] titles = {"Welcome", "Parsing", "Install Options", "Installing", "Complete"};
+        for (int i = 0; i < 5; i++) {
+            check(steps[i].getTitle().equals(titles[i]), "step " + (i + 1) + " is " + titles[i]);
+        }
+        ShimmyWizardState st = readyState(config(MONKEYWARS_PROPS), picks(false, "game_us.z64"));
+        check(st.getStep() == ShimmyWizardState.Step.WELCOME && st.nextLabel().equals("Next") && !st.canBack(),
+              "Welcome starts with Next and no Back");
+        check(st.next() && st.getStep() == ShimmyWizardState.Step.PARSING, "Next goes to Parsing");
+        check(st.canBack() && !st.canNext() && !st.next(), "Parsing has Back and holds Next until parsed");
+        st.parseRun();
+        check(st.isParseComplete() && st.canNext(), "Parsing completes and opens Next");
+        check(st.next() && st.getStep() == ShimmyWizardState.Step.OPTIONS, "Next goes to Install Options");
+        check(st.canBack() && st.nextLabel().equals("Install"), "Install Options has Back and Install");
+        check(st.next() && st.getStep() == ShimmyWizardState.Step.INSTALLING, "Install goes to Installing");
+        check(!st.canBack() && !st.canNext(), "Installing holds Back and Next");
+
+        ShimmyWizardState back = readyState(config(MONKEYWARS_PROPS), picks(false, "game_us.z64"));
+        back.next();
+        back.parseRun();
+        back.next();
+        check(back.back() && back.getStep() == ShimmyWizardState.Step.PARSING, "Back goes to Parsing");
+        check(back.back() && back.getStep() == ShimmyWizardState.Step.WELCOME, "Back goes to Welcome");
+        check(back.getParseLog().isEmpty() && !back.isParseComplete() && back.getParsePercent() == 0,
+              "Back to Welcome clears the parse");
+    }
+
+    // Each ROM logs its own entries and one bar covers all of them.
+    private static void testMultiRomParseLog() throws IOException {
+        ShimmyWizardState st = readyState(config(MONKEYWARS_PROPS), picks(true, "parse_us.iso", "parse_pal.iso"));
+        check(st.getRomCount() == 2, "two ROMs to parse");
+        check(st.next() && st.getParsePercent() == 0 && st.getParseLog().isEmpty(), "Parsing starts empty at 0");
+        check(st.parseStep() && st.getParseLog().get(0).text.contains("Loading ROM")
+                  && st.getParseLog().get(0).text.contains("parse_us.iso"),
+              "the first entry says Loading ROM with the file name");
+        check(st.getParsePercent() == 12, "one of eight phases is 12 percent");
+        check(st.parseStep() && st.getParseLog().get(1).text.contains("Finding headers"), "second phase finds headers");
+        check(st.parseStep() && st.getParseLog().get(2).text.contains("Matching version")
+                  && st.getParseLog().get(2).text.contains("North America (US)"),
+              "third phase matches the edition");
+        check(st.parseStep() && st.getParseLog().get(3).text.contains("Mapping blobs"), "fourth phase maps blobs");
+        check(st.getParsePercent() == 50 && !st.isParseComplete() && !st.canNext(), "ROM 1 done is 50 percent");
+        check(st.romLogCount(0) == 4 && st.romLogCount(1) == 0, "ROM 1 has four entries and ROM 2 none yet");
+        st.parseRun();
+        check(st.getParsePercent() == 100 && st.isParseComplete(), "the bar reaches 100 percent");
+        check(!st.parseStep(), "no phase runs after the end");
+        check(st.getParseLog().size() == 8 && st.romLogCount(1) == 4, "eight entries across both ROMs");
+        check(st.getParseLog().get(4).rom == 1 && st.getParseLog().get(4).text.contains("parse_pal.iso")
+                  && st.getParseLog().get(6).text.contains("Europe (PAL)"),
+              "ROM 2 entries name ROM 2 and its edition");
+        String all = st.parseLogText();
+        check(all.contains("parse_us.iso") && all.contains("parse_pal.iso") && all.split("\n").length == 8,
+              "the textarea text holds one line per entry");
+        check(st.romLogText(1).contains("parse_pal.iso") && !st.romLogText(1).contains("parse_us.iso"),
+              "a per ROM text holds only that ROM");
+    }
+
+    private static void testOverallProgressMath() throws IOException {
+        check(new ShimmyWizardState(config(MONKEYWARS_PROPS)).getParsePercent() == 0, "no ROM is 0 percent");
+        for (int n = 1; n <= 3; n++) {
+            String[] names = new String[n];
+            for (int i = 0; i < n; i++) {
+                names[i] = "math_" + i + ".iso";
+            }
+            ShimmyWizardState st = readyState(config(MONKEYWARS_PROPS), picks(true, names));
+            st.next();
+            int last = 0;
+            for (int phase = 1; phase <= n * 4; phase++) {
+                check(st.parseStep(), "a phase runs");
+                int want = phase * 100 / (n * 4);
+                check(st.getParsePercent() == want && want >= last, "the overall percent is phases done over all");
+                last = want;
+            }
+            check(last == 100 && st.isParseComplete() && st.getParseLog().size() == n * 4,
+                  n + " ROMs end at 100 percent with four entries each");
+        }
+    }
+
+    // A finished extraction moves itself to Complete, where Launch waits.
+    private static void testExtractionAutoForward() throws IOException {
+        ShimmyWizardState st = readyState(config(MONKEYWARS_PROPS), picks(false, "forward_us.z64"));
+        st.next();
+        st.parseRun();
+        st.next();
+        check(st.next() && st.getStep() == ShimmyWizardState.Step.INSTALLING, "Install starts extraction");
+        st.updateProgress(60, "Extracting");
+        check(st.getStep() == ShimmyWizardState.Step.INSTALLING, "progress alone stays on Installing");
+        st.finishSuccess();
+        check(st.getStep() == ShimmyWizardState.Step.COMPLETE && st.getProgressPercent() == 100,
+              "success forwards to Complete with no tap");
+        check(st.nextLabel().equals("Launch") && st.canNext() && !st.canBack(), "Complete offers Launch");
+        check(st.next() == false, "Launch is the last step");
     }
 
     private static void testPlayerFacingCopy() throws IOException {

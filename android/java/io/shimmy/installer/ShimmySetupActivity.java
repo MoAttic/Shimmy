@@ -30,14 +30,17 @@ import java.util.concurrent.Executors;
 
 /**
  * Material 3 DayNight first run setup of a game APK, started by {@link ShimmyLaunchActivity} while
- * the game data folder is empty.
+ * the game data folder is empty. It follows the five steps of the desktop wizard with the same Next
+ * and Back buttons: Welcome with Browse, Parsing with a live log and one overall bar, Install
+ * Options, the extraction, then Complete with Launch.
  *
- * <p>The player picks the ROM or disc through the system file picker. The port's native extractor
- * validates it and extracts it into app private storage through {@link ShimmyGameData}. Finish
- * shows one sentence, Play and the support badge. Nothing is installed and no permission is asked.
+ * <p>The player picks one or more ROMs or discs through the system file picker. The port's native
+ * extractor validates and extracts them into app private storage through {@link ShimmyGameData}.
+ * Nothing is installed and no permission is asked.
  */
 public class ShimmySetupActivity extends Activity {
     private static final int REQ_PICK_MEDIA = 4101;
+    private static final long PARSE_TICK_MS = 140;
 
     private ShimmyGameConfig config;
     private ShimmyMediaExtractor extractor;
@@ -49,15 +52,44 @@ public class ShimmySetupActivity extends Activity {
     private volatile boolean closed;
     private boolean validating;
 
+    private LinearLayout railHolder;
+    private View welcomePanel;
+    private View parsingPanel;
+    private View optionsPanel;
+    private View installPanel;
+    private View completePanel;
+
     private TextView mediaStatusView;
     private Button pickMediaButton;
     private Button clearMediaButton;
+    private TextView parseHeadView;
+    private TextView parseLogView;
+    private ScrollView parseLogScroll;
+    private TextView parsePercentView;
+    private ProgressBar parseBar;
+    private TextView optionsSummaryView;
+    private TextView optionsErrorView;
     private TextView progressStageView;
     private ProgressBar progressBar;
-    private Button setupButton;
     private TextView successView;
-    private Button playButton;
     private View supportBadge;
+    private Button backButton;
+    private Button nextButton;
+
+    private final Runnable parseTick = new Runnable() {
+        @Override
+        public void run() {
+            if (closed || state.getStep() != ShimmyWizardState.Step.PARSING) {
+                return;
+            }
+            if (state.parseStep()) {
+                refreshUi();
+            }
+            if (!state.isParseComplete()) {
+                mainHandler.postDelayed(this, PARSE_TICK_MS);
+            }
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -82,18 +114,21 @@ public class ShimmySetupActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         closed = true;
+        mainHandler.removeCallbacks(parseTick);
         worker.shutdownNow();
     }
 
     private View buildRootLayout() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(ui.surface());
-        scroll.setFillViewport(true);
-        scroll.setFitsSystemWindows(true);
+        LinearLayout frame = new LinearLayout(this);
+        frame.setOrientation(LinearLayout.VERTICAL);
+        frame.setBackgroundColor(ui.surface());
+        frame.setFitsSystemWindows(true);
 
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(ui.dp(20), ui.dp(24), ui.dp(20), ui.dp(28));
+        root.setPadding(ui.dp(20), ui.dp(24), ui.dp(20), ui.dp(12));
         scroll.addView(root, new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -101,9 +136,27 @@ public class ShimmySetupActivity extends Activity {
             ? getApplicationInfo().loadIcon(getPackageManager()) : null;
         root.addView(ui.header(config.getTitle(), ShimmyGameConfig.versionName(this), config.getAccentArgb(),
             "Setup", launcherIcon, config.getLogoAsset()), ui.cardParams());
-        root.addView(buildMediaCard(), ui.cardParams());
-        root.addView(buildSetupCard(), ui.cardParams());
-        return scroll;
+
+        railHolder = new LinearLayout(this);
+        railHolder.setOrientation(LinearLayout.VERTICAL);
+        root.addView(railHolder, ui.cardParams());
+
+        welcomePanel = buildWelcomePanel();
+        parsingPanel = buildParsingPanel();
+        optionsPanel = buildOptionsPanel();
+        installPanel = buildInstallPanel();
+        completePanel = buildCompletePanel();
+        root.addView(welcomePanel, ui.cardParams());
+        root.addView(parsingPanel, ui.cardParams());
+        root.addView(optionsPanel, ui.cardParams());
+        root.addView(installPanel, ui.cardParams());
+        root.addView(completePanel, ui.cardParams());
+
+        frame.addView(scroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        frame.addView(buildButtonBar(), new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return frame;
     }
 
     private LinearLayout.LayoutParams rowParams(int topDp, int bottomDp) {
@@ -114,15 +167,36 @@ public class ShimmySetupActivity extends Activity {
         return lp;
     }
 
-    private View buildMediaCard() {
+    /** Back and Next at the bottom edge on every step, as on the desktop wizard. */
+    private View buildButtonBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(16));
+        bar.setBackgroundColor(ui.card());
+
+        backButton = ui.button("Back", false, config.getAccentArgb());
+        backButton.setOnClickListener(v -> goBack());
+        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        backLp.rightMargin = ui.dp(12);
+        bar.addView(backButton, backLp);
+
+        nextButton = ui.button("Next", true, config.getAccentArgb());
+        nextButton.setOnClickListener(v -> goNext());
+        bar.addView(nextButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return bar;
+    }
+
+    private View buildWelcomePanel() {
         LinearLayout card = ui.cardLayout();
-        card.addView(ui.text("1. Select " + config.getMediaLabel(), 16, ui.primaryText(), true));
+        card.addView(ui.text("Welcome to the " + config.getTitle() + " setup", 16, ui.primaryText(), true));
+        card.addView(ui.text("Browse for your " + config.getMediaLabel()
+            + (config.isMultiMedia() ? ". You can pick more than one." : "."), 13, ui.secondaryText(), false),
+            rowParams(6, 4));
 
         mediaStatusView = ui.text("", 13, ui.secondaryText(), false);
         card.addView(mediaStatusView, rowParams(6, 12));
 
-        pickMediaButton = ui.button(config.isMultiMedia() ? "Add " + config.getMediaLabel() + " Files"
-            : "Choose " + config.getMediaLabel(), true, config.getAccentArgb());
+        pickMediaButton = ui.button("Browse", true, config.getAccentArgb());
         pickMediaButton.setOnClickListener(v -> openMediaPicker());
         card.addView(pickMediaButton);
 
@@ -133,41 +207,63 @@ public class ShimmySetupActivity extends Activity {
         return card;
     }
 
-    private View buildSetupCard() {
+    private View buildParsingPanel() {
         LinearLayout card = ui.cardLayout();
-        card.addView(ui.text("2. Set Up " + config.getTitle(), 16, ui.primaryText(), true));
+        parseHeadView = ui.text("", 16, ui.primaryText(), true);
+        card.addView(parseHeadView);
 
-        progressStageView = ui.text("Select verified media first.", 13, ui.secondaryText(), false);
+        parseLogView = ui.text("", 12, ui.primaryText(), false);
+        parseLogScroll = ui.logArea(parseLogView, 240);
+        card.addView(parseLogScroll, rowParams(10, 12));
+
+        parsePercentView = ui.text("0%", 13, ui.secondaryText(), false);
+        card.addView(parsePercentView, rowParams(0, 6));
+        // One bar for every ROM, at the bottom of the step.
+        parseBar = ui.progressBar(config.getAccentArgb());
+        card.addView(parseBar);
+        return card;
+    }
+
+    private View buildOptionsPanel() {
+        LinearLayout card = ui.cardLayout();
+        card.addView(ui.text("Ready to install " + config.getTitle(), 16, ui.primaryText(), true));
+        optionsSummaryView = ui.text("", 13, ui.secondaryText(), false);
+        card.addView(optionsSummaryView, rowParams(8, 8));
+        optionsErrorView = ui.text("", 13, ui.errorText(), false);
+        card.addView(optionsErrorView, rowParams(4, 0));
+        return card;
+    }
+
+    private View buildInstallPanel() {
+        LinearLayout card = ui.cardLayout();
+        card.addView(ui.text("Installing " + config.getTitle(), 16, ui.primaryText(), true));
+        progressStageView = ui.text("", 13, ui.secondaryText(), false);
         card.addView(progressStageView, rowParams(6, 10));
+        progressBar = ui.progressBar(config.getAccentArgb());
+        card.addView(progressBar);
+        return card;
+    }
 
-        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progressBar.setMax(100);
-        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(10));
-        pbLp.bottomMargin = ui.dp(12);
-        card.addView(progressBar, pbLp);
-
-        setupButton = ui.button("Set Up", true, config.getAccentArgb());
-        setupButton.setOnClickListener(v -> startSetup());
-        card.addView(setupButton);
-
-        // Finish: one plain sentence, then Play, then the badge.
+    private View buildCompletePanel() {
+        LinearLayout card = ui.cardLayout();
         successView = ui.text("", 16, ui.primaryText(), false);
         card.addView(successView, rowParams(4, 12));
-        successView.setVisibility(View.GONE);
-
-        playButton = ui.button("Play " + config.getTitle(), true, config.getAccentArgb());
-        playButton.setOnClickListener(v -> launchGame());
-        card.addView(playButton);
-
         supportBadge = ui.supportBadge(config.getSupportUrl());
-        ((LinearLayout.LayoutParams) supportBadge.getLayoutParams()).topMargin = ui.dp(16);
         card.addView(supportBadge);
         return card;
     }
 
     private void refreshUi() {
-        boolean finished = state.getStep() == ShimmyWizardState.Step.FINISH;
+        ShimmyWizardState.Step step = state.getStep();
+        railHolder.removeAllViews();
+        railHolder.addView(ui.stepRail(step, config.getAccentArgb()));
+
+        welcomePanel.setVisibility(step == ShimmyWizardState.Step.WELCOME ? View.VISIBLE : View.GONE);
+        parsingPanel.setVisibility(step == ShimmyWizardState.Step.PARSING ? View.VISIBLE : View.GONE);
+        optionsPanel.setVisibility(step == ShimmyWizardState.Step.OPTIONS ? View.VISIBLE : View.GONE);
+        installPanel.setVisibility(step == ShimmyWizardState.Step.INSTALLING ? View.VISIBLE : View.GONE);
+        completePanel.setVisibility(step == ShimmyWizardState.Step.COMPLETE ? View.VISIBLE : View.GONE);
+
         if (validating) {
             mediaStatusView.setText("Validating " + config.getMediaLabel() + "...");
         } else if (selection.isEmpty()) {
@@ -181,24 +277,54 @@ public class ShimmySetupActivity extends Activity {
         pickMediaButton.setEnabled(pick);
         clearMediaButton.setEnabled(pick && !selection.isEmpty());
 
+        int roms = state.getRomCount();
+        parseHeadView.setText("Reading " + roms + (roms == 1 ? " ROM or disc" : " ROMs or discs"));
+        parseLogView.setText(state.parseLogText());
+        parseLogScroll.post(() -> parseLogScroll.fullScroll(View.FOCUS_DOWN));
+        parsePercentView.setText(state.getParsePercent() + "%");
+        parseBar.setProgress(state.getParsePercent());
+
+        optionsSummaryView.setText(selection.describe() + "\nThe game data is stored privately on this device.");
+        optionsErrorView.setText(state.getErrorMessage().isEmpty() ? "" : "Error: " + state.getErrorMessage());
+        optionsErrorView.setVisibility(state.getErrorMessage().isEmpty() ? View.GONE : View.VISIBLE);
+
         progressBar.setProgress(state.getProgressPercent());
-        if (!state.getErrorMessage().isEmpty()) {
-            progressStageView.setText("Error: " + state.getErrorMessage());
-            progressStageView.setTextColor(ui.errorText());
-        } else {
-            progressStageView.setTextColor(ui.secondaryText());
-            if (!state.getProgressStage().isEmpty()) {
-                progressStageView.setText(state.getProgressStage());
-            }
-        }
-        setupButton.setEnabled(state.canExtract() && selection.isValid() && !validating);
-        setupButton.setVisibility(finished ? View.GONE : View.VISIBLE);
+        progressStageView.setText(state.getProgressStage());
 
         String success = state.getSuccessText();
         successView.setText(success == null ? "" : success);
-        successView.setVisibility(success != null ? View.VISIBLE : View.GONE);
-        playButton.setVisibility(finished ? View.VISIBLE : View.GONE);
         supportBadge.setVisibility(state.getSupportLink() != null ? View.VISIBLE : View.GONE);
+
+        backButton.setEnabled(state.canBack());
+        nextButton.setEnabled(state.canNext() && !validating);
+        nextButton.setText(state.nextLabel());
+        backButton.setVisibility(step == ShimmyWizardState.Step.COMPLETE ? View.GONE : View.VISIBLE);
+        nextButton.setVisibility(step == ShimmyWizardState.Step.INSTALLING ? View.INVISIBLE : View.VISIBLE);
+    }
+
+    private void goBack() {
+        mainHandler.removeCallbacks(parseTick);
+        if (state.back()) {
+            refreshUi();
+        }
+    }
+
+    private void goNext() {
+        ShimmyWizardState.Step from = state.getStep();
+        if (from == ShimmyWizardState.Step.WELCOME && state.canNext()) {
+            state.setRoms(selection);
+            state.next();
+            refreshUi();
+            mainHandler.postDelayed(parseTick, PARSE_TICK_MS);
+        } else if (from == ShimmyWizardState.Step.OPTIONS && state.canInstall() && selection.isValid()) {
+            state.next();
+            refreshUi();
+            startSetup();
+        } else if (from == ShimmyWizardState.Step.COMPLETE) {
+            launchGame();
+        } else if (state.next()) {
+            refreshUi();
+        }
     }
 
     private void openMediaPicker() {
@@ -270,12 +396,8 @@ public class ShimmySetupActivity extends Activity {
         });
     }
 
+    /** Extracts the picked media. The state is on Installing and moves itself to Complete or back. */
     private void startSetup() {
-        if (!state.canExtract() || !selection.isValid()) {
-            return;
-        }
-        state.beginExtract();
-        refreshUi();
         final List<File> mediaFiles = selection.files();
         final String editionKey = state.getEditionKey();
         final File filesDir = getFilesDir();

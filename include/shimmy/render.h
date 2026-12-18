@@ -84,7 +84,7 @@ typedef enum {
     SHIMMY_CTRL_TOGGLE_MENU = 9,
     SHIMMY_CTRL_TOGGLE_LAUNCH = 10,
     SHIMMY_CTRL_SUPPORT_LINK = 11,
-    SHIMMY_CTRL_CLEAR_MEDIA = 12, /* Multi-media Select Media only. Add reuses SHIMMY_CTRL_BROWSE_MEDIA. */
+    SHIMMY_CTRL_CLEAR_MEDIA = 12, /* Multi-media Welcome only. Browse adds a ROM. */
     SHIMMY_CTRL_TOGGLE_PORTABLE = 13
 } ShimmyControlId;
 

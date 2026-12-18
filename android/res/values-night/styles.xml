@@ -6,6 +6,7 @@
     <style name="Theme.Shimmy.DayNight" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#0F1117</item>
         <item name="android:statusBarColor">#0F1117</item>
+        <item name="android:navigationBarColor">#191D26</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

@@ -28,7 +28,7 @@ void shimmy_wizard_init(ShimmyWizardState *state, const ShimmyGameDescriptor *de
         return;
     memset(state, 0, sizeof *state);
     state->desc = desc;
-    state->step = SHIMMY_STEP_SELECT_MEDIA;
+    state->step = SHIMMY_STEP_WELCOME;
     state->create_desktop_shortcut = true;
     state->create_menu_shortcut = true;
     state->launch_on_finish = true;
@@ -47,16 +47,16 @@ void shimmy_wizard_destroy(ShimmyWizardState *state)
 const char *shimmy_wizard_step_title(ShimmyWizardStep step)
 {
     switch (step) {
-    case SHIMMY_STEP_SELECT_MEDIA:
-        return "Select Media";
-    case SHIMMY_STEP_DESTINATION:
-        return "Destination and Options";
-    case SHIMMY_STEP_READY:
-        return "Ready to Install";
-    case SHIMMY_STEP_INSTALLING:
+    case SHIMMY_STEP_WELCOME:
+        return "Welcome";
+    case SHIMMY_STEP_PARSING:
+        return "Parsing";
+    case SHIMMY_STEP_OPTIONS:
+        return "Install Options";
+    case SHIMMY_STEP_INSTALL:
         return "Installing";
-    case SHIMMY_STEP_FINISH:
-        return "Finish";
+    case SHIMMY_STEP_COMPLETE:
+        return "Complete";
     default:
         return "";
     }
@@ -67,7 +67,7 @@ bool shimmy_wizard_success_text(const ShimmyWizardState *state, char *out, size_
     if (!out || out_cap == 0)
         return false;
     out[0] = '\0';
-    if (!state || state->step != SHIMMY_STEP_FINISH || !state->install_succeeded)
+    if (!state || state->step != SHIMMY_STEP_COMPLETE || !state->install_succeeded)
         return false;
     snprintf(out, out_cap, "%s has been successfully installed.", shimmy_display_title(state->desc));
     return true;
@@ -107,7 +107,9 @@ bool shimmy_wizard_set_media(ShimmyWizardState *state, const char *media_path)
         return false;
     }
 
-    snprintf(state->media_path, sizeof state->media_path, "%s", media_path);
+    /* The typed field passes its own buffer back in, which snprintf must not copy onto itself. */
+    if (media_path != state->media_path)
+        snprintf(state->media_path, sizeof state->media_path, "%s", media_path);
 
     if (state->desc->validate_media) {
         char err[256] = {0};
@@ -350,7 +352,220 @@ bool shimmy_wizard_can_go_back(const ShimmyWizardState *state)
 {
     if (!state)
         return false;
-    return state->step == SHIMMY_STEP_DESTINATION || state->step == SHIMMY_STEP_READY;
+    return state->step == SHIMMY_STEP_PARSING || state->step == SHIMMY_STEP_OPTIONS;
+}
+
+size_t shimmy_wizard_rom_count(const ShimmyWizardState *state)
+{
+    if (!state)
+        return 0;
+    if (state->desc && state->desc->multi_media)
+        return state->media_count;
+    return (state->media_valid && state->media_path[0]) ? 1 : 0;
+}
+
+static const char *rom_path(const ShimmyWizardState *state, size_t index)
+{
+    if (index >= shimmy_wizard_rom_count(state))
+        return NULL;
+    if (state->desc && state->desc->multi_media)
+        return state->media_items[index].path;
+    return state->media_path;
+}
+
+void shimmy_wizard_rom_name(const ShimmyWizardState *state, size_t index, char *out, size_t out_cap)
+{
+    if (!out || out_cap == 0)
+        return;
+    out[0] = '\0';
+    const char *path = rom_path(state, index);
+    if (!path)
+        return;
+    const char *name = path;
+    for (const char *p = path; *p; ++p)
+        if (*p == '/' || *p == '\\')
+            name = p + 1;
+    snprintf(out, out_cap, "%s", name);
+}
+
+void shimmy_wizard_parse_reset(ShimmyWizardState *state)
+{
+    if (!state)
+        return;
+    memset(state->parse_log, 0, sizeof state->parse_log);
+    memset(state->parse_phases, 0, sizeof state->parse_phases);
+    state->parse_log_count = 0;
+    state->parse_complete = false;
+    state->parse_log_scroll = 0;
+}
+
+static void parse_log_add(ShimmyWizardState *state, size_t rom, const char *name, const char *phase,
+                          const char *detail)
+{
+    if (state->parse_log_count >= SHIMMY_PARSE_LOG_MAX)
+        return;
+    ShimmyParseLogEntry *e = &state->parse_log[state->parse_log_count++];
+    e->rom = rom;
+    snprintf(e->text, sizeof e->text, "%s: %s (%s)", name, phase, detail);
+}
+
+/* Bytes of the ROM file, or -1 when it cannot be opened. */
+static long rom_file_size(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return -1;
+    long size = -1;
+    if (fseek(f, 0, SEEK_END) == 0)
+        size = ftell(f);
+    fclose(f);
+    return size;
+}
+
+bool shimmy_wizard_parse_step(ShimmyWizardState *state)
+{
+    if (!state)
+        return false;
+    size_t roms = shimmy_wizard_rom_count(state);
+    if (roms > SHIMMY_MAX_MEDIA_ITEMS)
+        roms = SHIMMY_MAX_MEDIA_ITEMS;
+    size_t rom = 0;
+    while (rom < roms && state->parse_phases[rom] >= SHIMMY_PARSE_PHASES)
+        ++rom;
+    if (rom >= roms) {
+        state->parse_complete = roms > 0;
+        return false;
+    }
+
+    char name[SHIMMY_PATH_MAX];
+    shimmy_wizard_rom_name(state, rom, name, sizeof name);
+    const char *path = rom_path(state, rom);
+    const char *key = (state->desc && state->desc->multi_media) ? state->media_items[rom].edition_key
+                                                                 : state->edition_key;
+    const char *label = (state->desc && state->desc->multi_media) ? state->media_items[rom].edition_label
+                                                                   : state->edition_label;
+    char detail[128];
+    switch (state->parse_phases[rom]) {
+    case 0: {
+        long size = path ? rom_file_size(path) : -1;
+        if (size >= 0)
+            snprintf(detail, sizeof detail, "%ld bytes", size);
+        else
+            snprintf(detail, sizeof detail, "ready");
+        parse_log_add(state, rom, name, "Loading ROM", detail);
+        break;
+    }
+    case 1:
+        parse_log_add(state, rom, name, "Finding headers", key[0] ? key : "single edition");
+        break;
+    case 2:
+        parse_log_add(state, rom, name, "Matching version",
+                      label[0] ? label : (state->desc && state->desc->version ? state->desc->version : "current"));
+        break;
+    default:
+        snprintf(detail, sizeof detail, "%s assets",
+                 state->desc && state->desc->title ? state->desc->title : "game");
+        parse_log_add(state, rom, name, "Mapping blobs", detail);
+        break;
+    }
+    state->parse_phases[rom]++;
+
+    bool all_done = true;
+    for (size_t i = 0; i < roms; ++i)
+        if (state->parse_phases[i] < SHIMMY_PARSE_PHASES)
+            all_done = false;
+    state->parse_complete = all_done;
+    return true;
+}
+
+int shimmy_wizard_parse_percent(const ShimmyWizardState *state)
+{
+    if (!state)
+        return 0;
+    size_t roms = shimmy_wizard_rom_count(state);
+    if (roms > SHIMMY_MAX_MEDIA_ITEMS)
+        roms = SHIMMY_MAX_MEDIA_ITEMS;
+    if (roms == 0)
+        return 0;
+    size_t done = 0;
+    for (size_t i = 0; i < roms; ++i)
+        done += (size_t)state->parse_phases[i];
+    return (int)(done * 100 / (roms * SHIMMY_PARSE_PHASES));
+}
+
+bool shimmy_wizard_parse_run(ShimmyWizardState *state, ShimmyProgressFn on_progress, void *progress_userdata)
+{
+    if (!state)
+        return false;
+    while (shimmy_wizard_parse_step(state)) {
+        if (on_progress)
+            on_progress(shimmy_wizard_parse_percent(state), state->parse_log[state->parse_log_count - 1].text,
+                        progress_userdata);
+    }
+    return state->parse_complete;
+}
+
+size_t shimmy_wizard_rom_log_count(const ShimmyWizardState *state, size_t rom)
+{
+    if (!state)
+        return 0;
+    size_t n = 0;
+    for (size_t i = 0; i < state->parse_log_count; ++i)
+        if (state->parse_log[i].rom == rom)
+            ++n;
+    return n;
+}
+
+static size_t log_text(const ShimmyWizardState *state, bool one_rom, size_t rom, char *out, size_t out_cap)
+{
+    if (!out || out_cap == 0)
+        return 0;
+    out[0] = '\0';
+    if (!state)
+        return 0;
+    size_t used = 0;
+    for (size_t i = 0; i < state->parse_log_count; ++i) {
+        if (one_rom && state->parse_log[i].rom != rom)
+            continue;
+        int n = snprintf(out + used, out_cap - used, "%s\n", state->parse_log[i].text);
+        if (n < 0 || (size_t)n >= out_cap - used)
+            break;
+        used += (size_t)n;
+    }
+    return used;
+}
+
+size_t shimmy_wizard_rom_log_text(const ShimmyWizardState *state, size_t rom, char *out, size_t out_cap)
+{
+    return log_text(state, true, rom, out, out_cap);
+}
+
+size_t shimmy_wizard_parse_log_text(const ShimmyWizardState *state, char *out, size_t out_cap)
+{
+    return log_text(state, false, 0, out, out_cap);
+}
+
+void shimmy_wizard_parse_scroll(ShimmyWizardState *state, int lines)
+{
+    if (!state)
+        return;
+    int max = state->parse_log_count > 0 ? (int)state->parse_log_count - 1 : 0;
+    int next = state->parse_log_scroll + lines;
+    state->parse_log_scroll = next < 0 ? 0 : (next > max ? max : next);
+}
+
+const char *shimmy_wizard_next_label(const ShimmyWizardState *state)
+{
+    if (!state)
+        return "Next";
+    switch (state->step) {
+    case SHIMMY_STEP_OPTIONS:
+        return "Install";
+    case SHIMMY_STEP_COMPLETE:
+        return (state->install_succeeded && state->launch_on_finish) ? "Launch" : "Finish";
+    default:
+        return "Next";
+    }
 }
 
 bool shimmy_wizard_can_go_next(const ShimmyWizardState *state)
@@ -358,15 +573,15 @@ bool shimmy_wizard_can_go_next(const ShimmyWizardState *state)
     if (!state)
         return false;
     switch (state->step) {
-    case SHIMMY_STEP_SELECT_MEDIA:
+    case SHIMMY_STEP_WELCOME:
         return state->media_valid;
-    case SHIMMY_STEP_DESTINATION:
-        return state->install_dir[0] != '\0';
-    case SHIMMY_STEP_READY:
+    case SHIMMY_STEP_PARSING:
+        return state->parse_complete;
+    case SHIMMY_STEP_OPTIONS:
         return state->media_valid && state->install_dir[0] != '\0';
-    case SHIMMY_STEP_INSTALLING:
+    case SHIMMY_STEP_INSTALL:
         return false;
-    case SHIMMY_STEP_FINISH:
+    case SHIMMY_STEP_COMPLETE:
         return true;
     default:
         return false;
@@ -378,6 +593,8 @@ bool shimmy_wizard_go_back(ShimmyWizardState *state)
     if (!shimmy_wizard_can_go_back(state))
         return false;
     state->step = (ShimmyWizardStep)((int)state->step - 1);
+    if (state->step == SHIMMY_STEP_WELCOME)
+        shimmy_wizard_parse_reset(state);
     return true;
 }
 
@@ -385,9 +602,11 @@ bool shimmy_wizard_go_next(ShimmyWizardState *state)
 {
     if (!shimmy_wizard_can_go_next(state))
         return false;
-    if (state->step < SHIMMY_STEP_FINISH) {
+    if (state->step < SHIMMY_STEP_COMPLETE) {
         state->step = (ShimmyWizardStep)((int)state->step + 1);
-        if (state->step == SHIMMY_STEP_DESTINATION || state->step == SHIMMY_STEP_READY)
+        if (state->step == SHIMMY_STEP_PARSING)
+            shimmy_wizard_parse_reset(state);
+        if (state->step == SHIMMY_STEP_OPTIONS)
             shimmy_wizard_refresh_version(state);
     }
     return true;
@@ -486,7 +705,7 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
         return false;
 
     const ShimmyGameDescriptor *desc = state->desc;
-    state->step = SHIMMY_STEP_INSTALLING;
+    state->step = SHIMMY_STEP_INSTALL;
     state->install_running = true;
     state->install_succeeded = false;
     state->error_message[0] = '\0';
@@ -499,7 +718,7 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
         snprintf(state->error_message, sizeof state->error_message,
                  "Valid media and destination folder are required.");
         state->install_running = false;
-        state->step = SHIMMY_STEP_FINISH;
+        state->step = SHIMMY_STEP_COMPLETE;
         return false;
     }
 
@@ -509,7 +728,7 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
         snprintf(state->error_message, sizeof state->error_message,
                  "Failed to create install folder: %s", err);
         state->install_running = false;
-        state->step = SHIMMY_STEP_FINISH;
+        state->step = SHIMMY_STEP_COMPLETE;
         return false;
     }
 
@@ -526,7 +745,7 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
         snprintf(state->error_message, sizeof state->error_message,
                  "Failed to create staging folder: %s", err[0] ? err : "path too long");
         state->install_running = false;
-        state->step = SHIMMY_STEP_FINISH;
+        state->step = SHIMMY_STEP_COMPLETE;
         return false;
     }
 
@@ -543,7 +762,7 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
             shimmy_desktop_uninstall(stage_dir, NULL, 0, true, NULL, 0);
             snprintf(state->error_message, sizeof state->error_message, "Edition destination path too long.");
             state->install_running = false;
-            state->step = SHIMMY_STEP_FINISH;
+            state->step = SHIMMY_STEP_COMPLETE;
             return false;
         }
     } else {
@@ -557,7 +776,7 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
             snprintf(state->error_message, sizeof state->error_message,
                      "Asset extraction failed: %s", err[0] ? err : "unknown error");
             state->install_running = false;
-            state->step = SHIMMY_STEP_FINISH;
+            state->step = SHIMMY_STEP_COMPLETE;
             return false;
         }
     }
@@ -573,7 +792,7 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
         snprintf(state->error_message, sizeof state->error_message,
                  "Failed to copy extracted files: %s", err[0] ? err : "unknown error");
         state->install_running = false;
-        state->step = SHIMMY_STEP_FINISH;
+        state->step = SHIMMY_STEP_COMPLETE;
         return false;
     }
 
@@ -586,7 +805,7 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
             snprintf(state->error_message, sizeof state->error_message,
                      "Failed to install game binary: %s", err[0] ? err : "unknown error");
             state->install_running = false;
-            state->step = SHIMMY_STEP_FINISH;
+            state->step = SHIMMY_STEP_COMPLETE;
             return false;
         }
     }
@@ -616,7 +835,7 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
             snprintf(state->error_message, sizeof state->error_message,
                      "Failed to write version.txt: %s", err[0] ? err : "unknown error");
             state->install_running = false;
-            state->step = SHIMMY_STEP_FINISH;
+            state->step = SHIMMY_STEP_COMPLETE;
             return false;
         }
     }
@@ -627,7 +846,7 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
             snprintf(state->error_message, sizeof state->error_message,
                      "Failed to write portable.txt: %s", err[0] ? err : "unknown error");
             state->install_running = false;
-            state->step = SHIMMY_STEP_FINISH;
+            state->step = SHIMMY_STEP_COMPLETE;
             return false;
         }
     } else if (state->create_desktop_shortcut || state->create_menu_shortcut) {
@@ -657,7 +876,7 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
             snprintf(state->error_message, sizeof state->error_message,
                      "Failed to register shortcuts: %s", err[0] ? err : "unknown error");
             state->install_running = false;
-            state->step = SHIMMY_STEP_FINISH;
+            state->step = SHIMMY_STEP_COMPLETE;
             return false;
         }
     }
@@ -666,13 +885,13 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
     state->install_running = false;
     state->install_succeeded = true;
     shimmy_wizard_refresh_version(state);
-    state->step = SHIMMY_STEP_FINISH;
+    state->step = SHIMMY_STEP_COMPLETE;
     return true;
 }
 
 const char *shimmy_wizard_support_link(const ShimmyWizardState *state)
 {
-    if (!state || state->step != SHIMMY_STEP_FINISH || !state->install_succeeded)
+    if (!state || state->step != SHIMMY_STEP_COMPLETE || !state->install_succeeded)
         return NULL;
     return shimmy_support_url(state->desc);
 }

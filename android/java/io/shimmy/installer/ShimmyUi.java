@@ -4,6 +4,7 @@ package io.shimmy.installer;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -22,6 +23,8 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -168,6 +171,63 @@ final class ShimmyUi {
         }
         b.setPadding(dp(16), dp(12), dp(16), dp(12));
         return b;
+    }
+
+    /**
+     * The five step rail of the desktop wizard, laid across the top: a numbered circle and the step
+     * title for each step. The current step takes the accent, finished steps turn green.
+     */
+    View stepRail(ShimmyWizardState.Step current, int accentArgb) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        ShimmyWizardState.Step[] steps = ShimmyWizardState.Step.values();
+        for (int i = 0; i < steps.length; i++) {
+            boolean active = steps[i] == current;
+            boolean done = i < current.ordinal();
+            LinearLayout cell = new LinearLayout(activity);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            int fill = active ? accentArgb : (done ? successText() : card());
+            int line = (active || done) ? 0 : stroke();
+            TextView dot = text(String.valueOf(i + 1), 13, (active || done) ? Color.WHITE : secondaryText(), true);
+            dot.setGravity(Gravity.CENTER);
+            dot.setBackground(box(fill, line, 14));
+            cell.addView(dot, new LinearLayout.LayoutParams(dp(28), dp(28)));
+            TextView label = text(steps[i].getTitle(), 10, active ? primaryText() : secondaryText(), active);
+            label.setGravity(Gravity.CENTER);
+            label.setSingleLine(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(4);
+            cell.addView(label, lp);
+            row.addView(cell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        return row;
+    }
+
+    /** A horizontal progress bar in the accent color, 10 dp tall, from 0 to 100. */
+    ProgressBar progressBar(int accentArgb) {
+        ProgressBar bar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgressTintList(ColorStateList.valueOf(accentArgb));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(stroke()));
+        bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
+        return bar;
+    }
+
+    /** The scrolling log textarea of Parsing: monospace text in a bordered box, fixed height. */
+    ScrollView logArea(TextView textView, int heightDp) {
+        textView.setTypeface(Typeface.MONOSPACE);
+        textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        textView.setTextColor(primaryText());
+        textView.setPadding(dp(12), dp(10), dp(12), dp(10));
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setBackground(box(surface(), stroke(), 8));
+        scroll.setFillViewport(true);
+        scroll.addView(textView, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp)));
+        return scroll;
     }
 
     /** Decodes a PNG asset, or answers null when the asset is unset or does not decode. */

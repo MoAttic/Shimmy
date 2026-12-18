@@ -22,14 +22,27 @@ typedef struct {
     char edition_label[SHIMMY_EDITION_LABEL_MAX];
 } ShimmyMediaItem;
 
+/* The five steps: Welcome with Browse, Parsing with the live log, Install Options, the install
+ * itself, then Complete with Launch. */
 typedef enum {
-    SHIMMY_STEP_SELECT_MEDIA = 0,
-    SHIMMY_STEP_DESTINATION = 1,
-    SHIMMY_STEP_READY = 2,
-    SHIMMY_STEP_INSTALLING = 3,
-    SHIMMY_STEP_FINISH = 4,
+    SHIMMY_STEP_WELCOME = 0,
+    SHIMMY_STEP_PARSING = 1,
+    SHIMMY_STEP_OPTIONS = 2,
+    SHIMMY_STEP_INSTALL = 3,
+    SHIMMY_STEP_COMPLETE = 4,
     SHIMMY_STEP_COUNT = 5
 } ShimmyWizardStep;
+
+/* Parsing inspects each ROM in four phases: load, find headers, match version, map blobs. */
+#define SHIMMY_PARSE_PHASES 4
+#define SHIMMY_PARSE_LOG_MAX (SHIMMY_MAX_MEDIA_ITEMS * SHIMMY_PARSE_PHASES)
+#define SHIMMY_PARSE_LINE_MAX 192
+
+/* One live log entry. rom is the zero based index of the ROM it belongs to. */
+typedef struct {
+    size_t rom;
+    char text[SHIMMY_PARSE_LINE_MAX];
+} ShimmyParseLogEntry;
 
 typedef struct {
     const ShimmyGameDescriptor *desc;
@@ -64,6 +77,14 @@ typedef struct {
     ShimmyMediaItem media_items[SHIMMY_MAX_MEDIA_ITEMS];
     size_t media_count;
     bool media_error; /* The last add was refused and media_status holds the cause. */
+
+    /* Parsing state. parse_phases[i] counts the finished phases of ROM i. The log keeps entries in
+     * the order they ran. parse_log_scroll counts lines scrolled up from the newest. */
+    ShimmyParseLogEntry parse_log[SHIMMY_PARSE_LOG_MAX];
+    size_t parse_log_count;
+    int parse_phases[SHIMMY_MAX_MEDIA_ITEMS];
+    bool parse_complete;
+    int parse_log_scroll;
 } ShimmyWizardState;
 
 void shimmy_wizard_init(ShimmyWizardState *state, const ShimmyGameDescriptor *desc);
@@ -94,6 +115,41 @@ bool shimmy_wizard_choose_media(ShimmyWizardState *state, const char *media_path
 void shimmy_wizard_media_row_text(const ShimmyMediaItem *item, char *out, size_t out_cap);
 void shimmy_wizard_set_destination(ShimmyWizardState *state, const char *install_dir);
 void shimmy_wizard_refresh_version(ShimmyWizardState *state);
+
+/* The ROMs Parsing covers: the multi-media list, else the one chosen media. */
+size_t shimmy_wizard_rom_count(const ShimmyWizardState *state);
+
+/* Writes the file name of ROM index, or an empty string for an index out of range. */
+void shimmy_wizard_rom_name(const ShimmyWizardState *state, size_t index, char *out, size_t out_cap);
+
+/* Empties the parse log and the progress of every ROM. */
+void shimmy_wizard_parse_reset(ShimmyWizardState *state);
+
+/* Runs the next phase of the next unfinished ROM and logs one entry for it. Answers false when
+ * every ROM is done. The last phase sets parse_complete. */
+bool shimmy_wizard_parse_step(ShimmyWizardState *state);
+
+/* Runs every remaining phase. on_progress gets the overall percent and the entry just logged after
+ * each phase. Answers true when Parsing is complete. */
+bool shimmy_wizard_parse_run(ShimmyWizardState *state, ShimmyProgressFn on_progress, void *progress_userdata);
+
+/* The one overall percent across every ROM: finished phases over four phases per ROM. */
+int shimmy_wizard_parse_percent(const ShimmyWizardState *state);
+
+/* Counts the log entries of one ROM. */
+size_t shimmy_wizard_rom_log_count(const ShimmyWizardState *state, size_t rom);
+
+/* Writes the entries of one ROM, one per line. Answers the bytes written. */
+size_t shimmy_wizard_rom_log_text(const ShimmyWizardState *state, size_t rom, char *out, size_t out_cap);
+
+/* Writes every entry in run order, one per line, for the log textarea. Answers the bytes written. */
+size_t shimmy_wizard_parse_log_text(const ShimmyWizardState *state, char *out, size_t out_cap);
+
+/* Scrolls the log by lines, positive toward older entries. Clamped to the log. */
+void shimmy_wizard_parse_scroll(ShimmyWizardState *state, int lines);
+
+/* The label of the Next button on the current step: Next, Install, Launch or Finish. */
+const char *shimmy_wizard_next_label(const ShimmyWizardState *state);
 
 bool shimmy_wizard_can_go_back(const ShimmyWizardState *state);
 bool shimmy_wizard_can_go_next(const ShimmyWizardState *state);

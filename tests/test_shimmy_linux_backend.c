@@ -468,6 +468,8 @@ typedef struct {
     int closes;
     int hand_on;
     int hand_off;
+    int wait_parse_at; /* The event index held until the Parsing bar shows full. */
+    bool parse_seen;
 } WizardScript;
 
 static WizardScript g_ws;
@@ -488,6 +490,8 @@ static bool ws_dispatch(ShimmyLinuxWindow *w)
     if (g_ws.next < g_ws.count) {
         if (g_ws.next == g_ws.wait_at && !g_ws.finish_seen)
             return true;
+        if (g_ws.next == g_ws.wait_parse_at && !g_ws.parse_seen)
+            return true;
         w->on_event(w->userdata, &g_ws.events[g_ws.next++]);
         return true;
     }
@@ -502,6 +506,12 @@ static bool ws_present(ShimmyLinuxWindow *w, const uint8_t *rgba, int width, int
 {
     (void)w;
     g_ws.presents++;
+    /* Parsing is done when its one overall bar is filled at the right end of the track. */
+    if (width > 40 && height > 90) {
+        const uint8_t *bp = rgba + ((size_t)(height - 68 - 16 - 20 + 10) * (size_t)width + (size_t)(width - 42)) * 4u;
+        if (bp[0] == 0xE1 && bp[1] == 0x1D && bp[2] == 0x48)
+            g_ws.parse_seen = true;
+    }
     int ux = g_ws.link.x;
     int uy = g_ws.link.y;
     if (ux >= 0 && uy >= 0 && ux < width && uy < height) {
@@ -593,7 +603,7 @@ static void test_session_support_link(void)
 
     ShimmyWizardState ref;
     shimmy_wizard_init(&ref, &k_link_desc);
-    ref.step = SHIMMY_STEP_FINISH;
+    ref.step = SHIMMY_STEP_COMPLETE;
     ref.install_succeeded = true;
     uint8_t *rgba = (uint8_t *)calloc((size_t)SHIMMY_DEFAULT_WIDTH * SHIMMY_DEFAULT_HEIGHT * 4u, 1);
     ShimmyRenderLayout layout;
@@ -617,8 +627,9 @@ static void test_session_support_link(void)
     snprintf(g_ws.events[n++].text, sizeof g_ws.events[0].text, "a.z64");
     g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* validates the typed media */
     g_ws.events[n++] = ws_click(5, 5);            /* clears the field focus */
-    g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Destination */
-    g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Ready */
+    g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Parsing */
+    g_ws.wait_parse_at = n;
+    g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Install Options once the parse ends */
     g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Install */
     g_ws.wait_at = n;
     g_ws.events[n++] = ws_motion(g_ws.link.x + g_ws.link.w / 2, g_ws.link.y + g_ws.link.h / 2);

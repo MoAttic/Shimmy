@@ -94,10 +94,15 @@ int main(void)
     /* Render all 5 wizard steps headlessly and verify distinctness, 2-pane contrast, and hit regions. */
     for (int i = 0; i < (int)SHIMMY_STEP_COUNT; ++i) {
         st.step = (ShimmyWizardStep)i;
-        if (st.step == SHIMMY_STEP_INSTALLING) {
+        if (st.step == SHIMMY_STEP_PARSING) {
+            snprintf(st.media_path, sizeof st.media_path, "/home/user/render_us.z64");
+            shimmy_wizard_parse_reset(&st);
+            shimmy_wizard_parse_step(&st);
+            shimmy_wizard_parse_step(&st);
+        } else if (st.step == SHIMMY_STEP_INSTALL) {
             st.progress_percent = 64;
             snprintf(st.progress_stage, sizeof st.progress_stage, "Extracting assets...");
-        } else if (st.step == SHIMMY_STEP_FINISH) {
+        } else if (st.step == SHIMMY_STEP_COMPLETE) {
             st.install_succeeded = true;
         }
 
@@ -133,8 +138,29 @@ int main(void)
         get_pixel(rgba, w, layout.content_rect.x + 40, SHIMMY_RENDER_HEADER_DIVIDER_Y, div_px);
         check(div_px[0] == 0xE2 && div_px[1] == 0xE8 && div_px[2] == 0xF0, "the title divider sits right under the title");
 
+        /* Parsing draws its log lines and one overall bar at the bottom of the body. */
+        if (st.step == SHIMMY_STEP_PARSING) {
+            int bar_y = h - 68 - 16 - 20 + 10;
+            uint8_t track[4], filled[4];
+            get_pixel(rgba, w, w - 42, bar_y, track);
+            check(track[0] == 0xE2 && track[1] == 0xE8 && track[2] == 0xF0, "a half read ROM leaves the bar track empty");
+            while (shimmy_wizard_parse_step(&st)) {
+            }
+            check(shimmy_render_wizard(ctx, &st, &opts, rgba, w, h, &layout), "render finished parse");
+            get_pixel(rgba, w, w - 42, bar_y, filled);
+            check(filled[0] == 0xF0 && filled[1] == 0x48 && filled[2] == 0x20, "the finished parse fills the bar");
+            bool next_on = false;
+            for (size_t r = 0; r < layout.region_count; ++r)
+                if (layout.regions[r].id == SHIMMY_CTRL_NEXT && layout.regions[r].enabled)
+                    next_on = true;
+            check(next_on, "Next opens once the parse is complete");
+            shimmy_wizard_parse_reset(&st);
+            shimmy_wizard_parse_step(&st);
+            shimmy_wizard_parse_step(&st);
+        }
+
         /* Verify hit-test finds interactive controls on interactive steps */
-        if (st.step == SHIMMY_STEP_SELECT_MEDIA) {
+        if (st.step == SHIMMY_STEP_WELCOME) {
             bool found_browse = false;
             for (size_t r = 0; r < layout.region_count; ++r) {
                 if (layout.regions[r].id == SHIMMY_CTRL_BROWSE_MEDIA) {
@@ -145,9 +171,9 @@ int main(void)
                     found_browse = true;
                 }
             }
-            check(found_browse, "Select Media exposes Browse hit region");
+            check(found_browse, "Welcome exposes Browse hit region");
         }
-        if (st.step == SHIMMY_STEP_DESTINATION) {
+        if (st.step == SHIMMY_STEP_OPTIONS) {
             ShimmyRect desk = {0}, menu = {0}, portable = {0};
             for (size_t r = 0; r < layout.region_count; ++r) {
                 const ShimmyHitRegion *hit = &layout.regions[r];
@@ -178,7 +204,7 @@ int main(void)
     /* Successful Finish: one sentence, the launch checkbox under it, then the clickable Ko-fi badge
      * image under that. Nothing else shows the badge. */
     {
-        st.step = SHIMMY_STEP_FINISH;
+        st.step = SHIMMY_STEP_COMPLETE;
         st.install_succeeded = true;
         char ok[192];
         check(shimmy_wizard_success_text(&st, ok, sizeof ok) &&
@@ -274,16 +300,16 @@ int main(void)
         st.install_succeeded = true;
         st.error_message[0] = '\0';
 
-        st.step = SHIMMY_STEP_READY;
-        check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &fl), "render Ready");
+        st.step = SHIMMY_STEP_OPTIONS;
+        check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &fl), "render Install Options");
         for (size_t r = 0; r < fl.region_count; ++r)
-            check(fl.regions[r].id != SHIMMY_CTRL_SUPPORT_LINK, "Ready has no support link");
+            check(fl.regions[r].id != SHIMMY_CTRL_SUPPORT_LINK, "Install Options has no support link");
     }
 
     /* Header icon: no icon draws the accent square, installer_icon_png draws the real icon, and the
      * sidebar footer carries no library name. */
     {
-        st.step = SHIMMY_STEP_SELECT_MEDIA;
+        st.step = SHIMMY_STEP_WELCOME;
         ShimmyRenderLayout il;
         uint8_t px[4];
         check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &il), "render without an icon");
@@ -320,7 +346,7 @@ int main(void)
     }
 
     /* Verify color-coded version badge tones render visibly different colors (Green vs Neutral vs Amber) */
-    st.step = SHIMMY_STEP_DESTINATION;
+    st.step = SHIMMY_STEP_OPTIONS;
     ShimmyRenderLayout badge_layout;
     uint8_t px_pos[4], px_neu[4], px_warn[4];
 

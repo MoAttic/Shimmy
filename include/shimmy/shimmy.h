@@ -146,7 +146,7 @@ struct ShimmyGameDescriptor {
      * NULL or empty uses SHIMMY_DEFAULT_SUPPORT_URL. */
     const char *support_url;
 
-    /* Multi-media selection. When true, Select Media keeps a list of up to SHIMMY_MAX_MEDIA_ITEMS
+    /* Multi-media selection. When true, Welcome keeps a list of up to SHIMMY_MAX_MEDIA_ITEMS
      * validated paths (one per edition key, else one per normalized path) with Add and Clear.
      * A multi-media install is single-root: assets, version.txt and the binary go to install_dir,
      * and the fallback extract_media call for an edition item stages into <edition_key>/. */

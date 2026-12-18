@@ -223,13 +223,13 @@ static void test_support_link(void)
     FakeOpener o;
     memset(&o, 0, sizeof o);
     o.answer = true;
-    for (int i = 0; i < (int)SHIMMY_STEP_FINISH; ++i) {
+    for (int i = 0; i < (int)SHIMMY_STEP_COMPLETE; ++i) {
         st.step = (ShimmyWizardStep)i;
         st.install_succeeded = true;
         check(shimmy_wizard_support_link(&st) == NULL, "no support link before Finish");
         check(!shimmy_wizard_open_support_link(&st, fake_open_url, &o), "no open before Finish");
     }
-    st.step = SHIMMY_STEP_FINISH;
+    st.step = SHIMMY_STEP_COMPLETE;
     st.install_succeeded = false;
     check(shimmy_wizard_support_link(&st) == NULL, "a failed install shows no support link");
     check(!shimmy_wizard_open_support_link(&st, fake_open_url, &o), "a failed install opens nothing");
@@ -263,13 +263,13 @@ static void test_success_text(void)
     memset(&st, 0, sizeof st);
     st.desc = &desc;
     char out[192];
-    for (int i = 0; i < (int)SHIMMY_STEP_FINISH; ++i) {
+    for (int i = 0; i < (int)SHIMMY_STEP_COMPLETE; ++i) {
         st.step = (ShimmyWizardStep)i;
         st.install_succeeded = true;
         check(!shimmy_wizard_success_text(&st, out, sizeof out) && out[0] == '\0',
               "no success sentence before Finish");
     }
-    st.step = SHIMMY_STEP_FINISH;
+    st.step = SHIMMY_STEP_COMPLETE;
     st.install_succeeded = false;
     check(!shimmy_wizard_success_text(&st, out, sizeof out) && out[0] == '\0', "a failed Finish has no sentence");
     st.install_succeeded = true;
@@ -525,6 +525,211 @@ static void test_multi_media_install(const char *tmp_root)
     shimmy_wizard_destroy(&st);
 }
 
+typedef struct {
+    int calls;
+    int last_percent;
+    bool monotonic;
+    char last_stage[256];
+} ParseProbe;
+
+static void parse_probe_cb(int percent, const char *stage, void *userdata)
+{
+    ParseProbe *p = (ParseProbe *)userdata;
+    if (percent < p->last_percent)
+        p->monotonic = false;
+    p->calls++;
+    p->last_percent = percent;
+    snprintf(p->last_stage, sizeof p->last_stage, "%s", stage ? stage : "");
+}
+
+static void init_flow_desc(ShimmyGameDescriptor *desc, MockCtx *mctx, const char *id, bool multi)
+{
+    static const ShimmyEdition editions[] = {{"us", "North America (US)"}, {"eu", "Europe (PAL)"}};
+    memset(desc, 0, sizeof *desc);
+    desc->id = id;
+    desc->title = "Flow Game";
+    desc->version = "1.0.0";
+    desc->executable_name = id;
+    desc->editions = editions;
+    desc->edition_count = 2;
+    desc->userdata = mctx;
+    desc->validate_media = mock_validate;
+    desc->extract_media = mock_extract;
+    desc->install_binary = mock_install_bin;
+    desc->register_shortcuts = mock_register_shortcuts;
+    desc->launch_game = mock_launch;
+    desc->multi_media = multi;
+}
+
+/* The five steps in order, their titles and the Next label of each. */
+static void test_five_step_flow(const char *tmp_root)
+{
+    MockCtx mctx;
+    memset(&mctx, 0, sizeof mctx);
+    ShimmyGameDescriptor desc;
+    init_flow_desc(&desc, &mctx, "flowgame", false);
+
+    check((int)SHIMMY_STEP_COUNT == 5, "the wizard has five steps");
+    check(strcmp(shimmy_wizard_step_title(SHIMMY_STEP_WELCOME), "Welcome") == 0, "step 1 is Welcome");
+    check(strcmp(shimmy_wizard_step_title(SHIMMY_STEP_PARSING), "Parsing") == 0, "step 2 is Parsing");
+    check(strcmp(shimmy_wizard_step_title(SHIMMY_STEP_OPTIONS), "Install Options") == 0, "step 3 is Install Options");
+    check(strcmp(shimmy_wizard_step_title(SHIMMY_STEP_INSTALL), "Installing") == 0, "step 4 is Installing");
+    check(strcmp(shimmy_wizard_step_title(SHIMMY_STEP_COMPLETE), "Complete") == 0, "step 5 is Complete");
+
+    char dir[600];
+    snprintf(dir, sizeof dir, "%s/flow", tmp_root);
+    ShimmyWizardState st;
+    shimmy_wizard_init(&st, &desc);
+    check(st.step == SHIMMY_STEP_WELCOME && strcmp(shimmy_wizard_next_label(&st), "Next") == 0,
+          "Welcome starts with a Next button");
+    check(!shimmy_wizard_go_next(&st), "Welcome without media does not advance");
+    check(shimmy_wizard_choose_media(&st, "/tmp/flow_us.z64"), "Browse picks a ROM");
+    check(shimmy_wizard_go_next(&st) && st.step == SHIMMY_STEP_PARSING, "Next goes to Parsing");
+    check(shimmy_wizard_can_go_back(&st) && !shimmy_wizard_can_go_next(&st), "Parsing has Back and a held Next");
+    check(strcmp(shimmy_wizard_next_label(&st), "Next") == 0, "Parsing shows Next");
+    check(shimmy_wizard_parse_run(&st, NULL, NULL) && st.parse_complete, "Parsing completes");
+    check(shimmy_wizard_go_next(&st) && st.step == SHIMMY_STEP_OPTIONS, "Next goes to Install Options");
+    check(shimmy_wizard_can_go_back(&st), "Install Options has Back");
+    check(strcmp(shimmy_wizard_next_label(&st), "Install") == 0, "Install Options shows Install");
+    shimmy_wizard_set_destination(&st, dir);
+    check(shimmy_wizard_go_next(&st) && st.step == SHIMMY_STEP_INSTALL, "Install goes to Installing");
+    check(!shimmy_wizard_can_go_back(&st) && !shimmy_wizard_can_go_next(&st), "Installing holds Back and Next");
+    shimmy_wizard_destroy(&st);
+
+    check(!shimmy_wizard_go_next(NULL) && !shimmy_wizard_parse_step(NULL), "a NULL state advances nothing");
+}
+
+/* Every selected ROM logs its own entries and one overall bar covers all of them. */
+static void test_multi_rom_parse_log(void)
+{
+    MockCtx mctx;
+    memset(&mctx, 0, sizeof mctx);
+    ShimmyGameDescriptor desc;
+    init_flow_desc(&desc, &mctx, "parselog", true);
+
+    ShimmyWizardState st;
+    shimmy_wizard_init(&st, &desc);
+    check(shimmy_wizard_add_media(&st, "/tmp/parse_us.iso") && shimmy_wizard_add_media(&st, "/tmp/parse_pal.iso"),
+          "two ROMs added");
+    check(shimmy_wizard_rom_count(&st) == 2, "two ROMs to parse");
+    check(shimmy_wizard_go_next(&st) && st.step == SHIMMY_STEP_PARSING, "Parsing starts");
+    check(shimmy_wizard_parse_percent(&st) == 0 && st.parse_log_count == 0, "Parsing starts empty at 0 percent");
+
+    check(shimmy_wizard_parse_step(&st), "first phase runs");
+    check(shimmy_wizard_rom_log_count(&st, 0) == 1 && shimmy_wizard_rom_log_count(&st, 1) == 0,
+          "the first entry belongs to ROM 1");
+    check(strstr(st.parse_log[0].text, "Loading ROM") && strstr(st.parse_log[0].text, "parse_us.iso"),
+          "the first entry says Loading ROM with the file name");
+    check(shimmy_wizard_parse_percent(&st) == 12, "one of eight phases is 12 percent");
+    check(shimmy_wizard_parse_step(&st) && strstr(st.parse_log[1].text, "Finding headers"),
+          "second phase finds headers");
+    check(shimmy_wizard_parse_step(&st) && strstr(st.parse_log[2].text, "Matching version") &&
+              strstr(st.parse_log[2].text, "North America (US)"),
+          "third phase matches the edition");
+    check(shimmy_wizard_parse_step(&st) && strstr(st.parse_log[3].text, "Mapping blobs"), "fourth phase maps blobs");
+    check(shimmy_wizard_parse_percent(&st) == 50 && !st.parse_complete, "ROM 1 done is 50 percent of two");
+    check(!shimmy_wizard_can_go_next(&st), "Next stays held until the last ROM ends");
+
+    ParseProbe probe;
+    memset(&probe, 0, sizeof probe);
+    probe.monotonic = true;
+    check(shimmy_wizard_parse_run(&st, parse_probe_cb, &probe), "the rest runs to the end");
+    check(probe.calls == 4 && probe.monotonic && probe.last_percent == 100,
+          "the callback fires per phase up to 100");
+    check(shimmy_wizard_parse_percent(&st) == 100 && st.parse_complete, "the overall bar reaches 100 percent");
+    check(!shimmy_wizard_parse_step(&st), "no phase runs after the end");
+    check(shimmy_wizard_rom_log_count(&st, 0) == 4 && shimmy_wizard_rom_log_count(&st, 1) == 4,
+          "each ROM keeps four entries of its own");
+    check(st.parse_log_count == 8, "the log holds eight entries across both ROMs");
+    check(strstr(st.parse_log[4].text, "parse_pal.iso") && strstr(st.parse_log[6].text, "Europe (PAL)"),
+          "ROM 2 entries name ROM 2 and its edition");
+    check(shimmy_wizard_can_go_next(&st), "Next opens once every ROM is parsed");
+
+    char text[2048];
+    size_t used = shimmy_wizard_parse_log_text(&st, text, sizeof text);
+    check(used > 0 && strstr(text, "parse_us.iso") && strstr(text, "parse_pal.iso") && strchr(text, '\n'),
+          "the textarea text carries both ROMs on separate lines");
+    char one[512];
+    shimmy_wizard_rom_log_text(&st, 1, one, sizeof one);
+    check(strstr(one, "parse_pal.iso") && !strstr(one, "parse_us.iso"), "a per ROM text holds only that ROM");
+
+    check(shimmy_wizard_go_back(&st) && st.step == SHIMMY_STEP_WELCOME, "Back returns to Welcome");
+    check(st.parse_log_count == 0 && shimmy_wizard_parse_percent(&st) == 0, "Back clears the log and the bar");
+    shimmy_wizard_destroy(&st);
+}
+
+/* Overall percent is finished phases over four phases per ROM, for any ROM count. */
+static void test_overall_progress_math(void)
+{
+    MockCtx mctx;
+    memset(&mctx, 0, sizeof mctx);
+    ShimmyGameDescriptor desc;
+    init_flow_desc(&desc, &mctx, "mathgame", true);
+    ShimmyWizardState st;
+    shimmy_wizard_init(&st, &desc);
+    check(shimmy_wizard_parse_percent(&st) == 0, "no ROM is 0 percent");
+
+    for (size_t n = 1; n <= 3; ++n) {
+        shimmy_wizard_init(&st, &desc);
+        for (size_t i = 0; i < n; ++i) {
+            snprintf(st.media_items[i].path, sizeof st.media_items[i].path, "/tmp/math_%zu.iso", i);
+            snprintf(st.media_items[i].edition_key, sizeof st.media_items[i].edition_key, "k%zu", i);
+        }
+        st.media_count = n;
+        st.media_valid = true;
+        st.step = SHIMMY_STEP_PARSING;
+        shimmy_wizard_parse_reset(&st);
+        int last = 0;
+        for (size_t phase = 1; phase <= n * 4; ++phase) {
+            check(shimmy_wizard_parse_step(&st), "a phase runs");
+            int want = (int)(phase * 100 / (n * 4));
+            int got = shimmy_wizard_parse_percent(&st);
+            check(got == want && got >= last, "the overall percent is finished phases over all phases");
+            last = got;
+        }
+        check(last == 100 && st.parse_complete, "N ROMs end at exactly 100 percent");
+        check(st.parse_log_count == n * 4, "N ROMs log four entries each");
+    }
+    shimmy_wizard_destroy(&st);
+}
+
+/* A finished install, good or bad, moves itself to Complete where Launch waits. */
+static void test_extraction_auto_forward(const char *tmp_root)
+{
+    MockCtx mctx;
+    memset(&mctx, 0, sizeof mctx);
+    ShimmyGameDescriptor desc;
+    init_flow_desc(&desc, &mctx, "forwardgame", false);
+    char dir[600];
+    snprintf(dir, sizeof dir, "%s/forward", tmp_root);
+
+    ShimmyWizardState st;
+    shimmy_wizard_init(&st, &desc);
+    check(shimmy_wizard_set_media(&st, "/tmp/forward_us.z64"), "ROM chosen");
+    check(shimmy_wizard_go_next(&st) && shimmy_wizard_parse_run(&st, NULL, NULL) && shimmy_wizard_go_next(&st),
+          "walk to Install Options");
+    shimmy_wizard_set_destination(&st, dir);
+    check(shimmy_wizard_go_next(&st) && st.step == SHIMMY_STEP_INSTALL, "Install starts the Installing step");
+    check(shimmy_wizard_execute_install(&st, on_prog, &mctx), "extraction and install succeed");
+    check(st.step == SHIMMY_STEP_COMPLETE && st.install_succeeded && !st.install_running,
+          "success forwards to Complete with no click");
+    check(mctx.last_progress == 100 && st.progress_percent == 100, "the bar ended at 100 percent");
+    check(shimmy_wizard_can_go_next(&st) && !shimmy_wizard_can_go_back(&st), "Complete offers only the last button");
+    check(strcmp(shimmy_wizard_next_label(&st), "Launch") == 0, "Complete shows Launch when launch is on");
+    st.launch_on_finish = false;
+    check(strcmp(shimmy_wizard_next_label(&st), "Finish") == 0, "Complete shows Finish when launch is off");
+    check(shimmy_wizard_launch_installed_game(&st) && mctx.launch_calls == 1, "Launch starts the installed game");
+    shimmy_wizard_destroy(&st);
+
+    shimmy_wizard_init(&st, &desc);
+    st.step = SHIMMY_STEP_INSTALL;
+    check(!shimmy_wizard_execute_install(&st, NULL, NULL), "a missing ROM fails the install");
+    check(st.step == SHIMMY_STEP_COMPLETE && !st.install_succeeded && st.error_message[0],
+          "failure also forwards to Complete with the error");
+    check(strcmp(shimmy_wizard_next_label(&st), "Finish") == 0, "a failed Complete shows Finish");
+    shimmy_wizard_destroy(&st);
+}
+
 static int g_gui_calls;
 
 static int fake_run_gui(const ShimmyGameDescriptor *desc)
@@ -658,7 +863,7 @@ int main(void)
 
     ShimmyWizardState st;
     shimmy_wizard_init(&st, &desc);
-    check(st.step == SHIMMY_STEP_SELECT_MEDIA, "initial step is Select Media");
+    check(st.step == SHIMMY_STEP_WELCOME, "initial step is Welcome");
     check(!shimmy_wizard_can_go_back(&st), "cannot go back from step 0");
     check(!shimmy_wizard_can_go_next(&st), "cannot advance without valid media");
 
@@ -671,24 +876,30 @@ int main(void)
     check(strcmp(st.edition_key, "us") == 0, "detected us edition key");
     check(shimmy_wizard_can_go_next(&st), "next enabled after valid media");
 
-    /* Advance to Destination and Options */
-    check(shimmy_wizard_go_next(&st), "advance to Destination");
-    check(st.step == SHIMMY_STEP_DESTINATION, "step is Destination");
+    /* Welcome, Parsing, then Install Options */
+    check(shimmy_wizard_go_next(&st), "advance to Parsing");
+    check(st.step == SHIMMY_STEP_PARSING, "step is Parsing");
+    check(!shimmy_wizard_can_go_next(&st), "Parsing holds Next until every ROM is parsed");
+    check(shimmy_wizard_parse_run(&st, NULL, NULL), "parse run finishes");
+    check(shimmy_wizard_go_next(&st), "advance to Install Options");
+    check(st.step == SHIMMY_STEP_OPTIONS, "step is Install Options");
     shimmy_wizard_set_destination(&st, tmp_root);
     check(strcmp(st.installed_version, "1.5.0") == 0, "detected installed us edition 1.5.0");
     check(st.version_summary.relation == SHIMMY_VER_UPGRADE && st.version_summary.tone == SHIMMY_TONE_POSITIVE,
           "1.5.0 -> 2.0.0 is positive Upgrade");
 
     /* Check Back and Next roundtrip */
-    check(shimmy_wizard_go_back(&st), "back to Select Media");
-    check(st.step == SHIMMY_STEP_SELECT_MEDIA, "returned to Select Media");
-    check(shimmy_wizard_go_next(&st), "forward to Destination again");
-    check(shimmy_wizard_go_next(&st), "advance to Ready");
-    check(st.step == SHIMMY_STEP_READY, "step is Ready");
+    check(shimmy_wizard_go_back(&st) && st.step == SHIMMY_STEP_PARSING, "back to Parsing");
+    check(shimmy_wizard_go_back(&st) && st.step == SHIMMY_STEP_WELCOME, "returned to Welcome");
+    check(!st.parse_complete && st.parse_log_count == 0, "going back to Welcome clears the parse");
+    check(shimmy_wizard_go_next(&st), "forward to Parsing again");
+    check(shimmy_wizard_parse_run(&st, NULL, NULL) && shimmy_wizard_go_next(&st), "forward to Install Options");
+    check(st.step == SHIMMY_STEP_OPTIONS, "step is Install Options again");
 
     check(!st.portable_mode, "standard mode by default");
+    check(shimmy_wizard_go_next(&st) && st.step == SHIMMY_STEP_INSTALL, "Install moves to the Install step");
     check(shimmy_wizard_execute_install(&st, on_prog, &mctx), "execute install succeeds");
-    check(st.step == SHIMMY_STEP_FINISH, "step transitioned to Finish");
+    check(st.step == SHIMMY_STEP_COMPLETE, "the install auto forwards to Complete");
     check(shimmy_paths_detect_mode(tmp_root) == SHIMMY_INSTALL_STANDARD, "standard skips portable.txt");
     check(st.install_succeeded, "install_succeeded is true");
     check(mctx.extract_calls == 1 && mctx.install_bin_calls == 1 && mctx.shortcut_calls == 1,
@@ -722,6 +933,10 @@ int main(void)
     test_success_text();
     test_multi_media_list();
     test_multi_media_install(tmp_root);
+    test_five_step_flow(tmp_root);
+    test_multi_rom_parse_log();
+    test_overall_progress_math();
+    test_extraction_auto_forward(tmp_root);
     test_installer_main(tmp_root);
 
     shimmy_wizard_destroy(&st);
