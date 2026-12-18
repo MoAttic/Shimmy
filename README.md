@@ -37,45 +37,29 @@ WebAssembly
 - Drop zone streams files with `File.slice` in 4 MiB chunks
 - Generic web shell, so a port repository holds no JavaScript or HTML
 
-## Flows
+Repository gate
+- `tools/shimmy_gate.c` is one C file with no dependency that builds in under a second
+- Checks language, markdown bounds, format, hygiene and commit messages
+- Every port runs the same tool in its CI
 
-Build
+## Flows
 
 ![Build flow](docs/diagrams/build-flow.svg)
 
-Source: [docs/diagrams/build-flow.d2](docs/diagrams/build-flow.d2)
-
-Browser
-
 ![Browser flow](docs/diagrams/web-flow.svg)
-
-Source: [docs/diagrams/web-flow.d2](docs/diagrams/web-flow.d2)
 
 ## Screenshots
 
-Installer
-- WebAssembly: not applicable, the browser needs no install
-- Linux, Windows, Android: captured by each port's own screenshot wave
-
-Drop zone
-- WebAssembly
+Drop zone, runtime viewport and crash card in the browser. The installer and the
+native crash reporter are captured by each port's own screenshot wave.
 
 ![Drop zone in the browser](docs/screenshots/web/dropzone.png)
 
-Runtime
-- WebAssembly: WebGL2 canvas with the 4:3 letterbox viewport
-
 ![WebGL2 viewport in the browser](docs/screenshots/web/runtime.png)
-
-Crash reporter
-- WebAssembly: plain crash card with the last log lines
-- Linux, Windows, Android: captured by each port's own screenshot wave
 
 ![Crash card in the browser](docs/screenshots/web/crash.png)
 
 ## Build
-
-Desktop
 
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -83,16 +67,11 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-WebAssembly with a pinned Emscripten SDK
+WebAssembly with a pinned Emscripten SDK: configure with `emcmake cmake -G Ninja`,
+build, run `ctest`, then serve the bundle with `serve.py`.
 
-```sh
-emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-wasm
-ctest --test-dir build-wasm --output-on-failure
-python3 build-wasm/web/shimmy_smoke_web/serve.py 8080 build-wasm/web/shimmy_smoke_web
-```
-
-A port adds a bundle with `shimmy_add_web_bundle` from `cmake/ShimmyWebBundle.cmake`. It mounts storage with `shimmy_files_persist_mount` and runs its frames with `shimmy_clock_run`. Threads and OPFS need cross-origin isolation, so serve the bundle with `serve.py`.
+A port adds a bundle with `shimmy_add_web_bundle` from `cmake/ShimmyWebBundle.cmake`.
+Threads and OPFS need cross-origin isolation, so serve the bundle with `serve.py`.
 
 ## License
 

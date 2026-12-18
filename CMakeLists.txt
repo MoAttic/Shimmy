@@ -233,6 +233,16 @@ if(UNIX AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
     include(cmake/ShimmyRunBundle.cmake)
 endif()
 
+# The shared repository gate: layout, markdown, format, hygiene and commit message checks.
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(shimmy_gate tools/shimmy_gate.c)
+    if(NOT MSVC)
+        target_compile_options(shimmy_gate PRIVATE -Wall -Wextra -Werror)
+    else()
+        target_compile_options(shimmy_gate PRIVATE /W4 /D_CRT_SECURE_NO_WARNINGS)
+    endif()
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     function(shimmy_add_c_test test_name source_file)
@@ -251,6 +261,18 @@ if(BUILD_TESTING)
     shimmy_add_c_test(test_shimmy_exec_quote tests/test_shimmy_exec_quote.c)
     shimmy_add_c_test(test_shimmy_wizard tests/test_shimmy_wizard.c)
     shimmy_add_c_test(test_shimmy_png tests/test_shimmy_png.c)
+
+    # The gate tool is one C file with no dependency, so its test builds it in directly.
+    if(NOT CMAKE_CROSSCOMPILING)
+        add_executable(test_shimmy_gate tests/test_shimmy_gate.c)
+        if(NOT MSVC)
+            target_compile_options(test_shimmy_gate PRIVATE -Wall -Wextra -Werror)
+        else()
+            target_compile_options(test_shimmy_gate PRIVATE /W4 /D_CRT_SECURE_NO_WARNINGS)
+        endif()
+        add_test(NAME test_shimmy_gate COMMAND test_shimmy_gate
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
 
     # Each engine test writes only under its own scratch folder in the build tree.
     set(SHIMMY_TEST_SCRATCH "${CMAKE_CURRENT_BINARY_DIR}/test-scratch")
