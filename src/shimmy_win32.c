@@ -615,7 +615,6 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         w->edit_media = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                         WS_CHILD | ES_AUTOHSCROLL | ES_READONLY,
                                         cx, BODY_Y + 28, cw - 114, 30, hwnd, (HMENU)IDC_EDIT_MEDIA, NULL, NULL);
-        bool multi = w->state.desc && w->state.desc->multi_media;
         w->btn_browse_media = CreateWindowW(L"BUTTON", L"Browse...",
                                             WS_CHILD | BS_PUSHBUTTON,
                                             cx + cw - 104, BODY_Y + 28, 104, 30, hwnd, (HMENU)IDC_BTN_BROWSE_MEDIA,
