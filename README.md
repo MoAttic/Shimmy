@@ -37,12 +37,6 @@ WebAssembly
 - Drop zone streams files with `File.slice` in 4 MiB chunks
 - Generic web shell, so a port repository holds no JavaScript or HTML
 
-Repository gate
-- `tools/shimmy_gate.c` is one C file with no dependency that builds in under a second
-- Checks language, markdown bounds, format, hygiene and commit messages
-- Every port runs the same tool in its CI
-- A change to the tool opens a pin bump pull request in each consumer, see `.github/workflows/pin-bump.yml`
-
 ## Flows
 
 ![Build flow](docs/diagrams/build-flow.svg)
