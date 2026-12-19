@@ -28,7 +28,23 @@
 #        [KEY_ALIAS <alias>] [KEY_PASSWORD_ENV <VAR> | KEY_PASSWORD_FILE <file>]
 #      | TEST_KEY)                              # TEST_KEY signs with a throwaway key, for tests
 #     [ABI arm64-v8a] [MIN_SDK 26] [TARGET_SDK 35]
-#     [ANDROID_SDK <dir>] [BUILD_TOOLS <dir>] [ANDROID_JAR <file>])
+#     [ANDROID_SDK <dir>] [BUILD_TOOLS <dir>] [ANDROID_JAR <file>]
+#     [STRIP_TOOL <llvm-strip>] [ALLOW_UNSTRIPPED] [COMPRESS_NATIVE_LIBS])
+#
+# Every ELF native library is stripped with llvm-strip --strip-unneeded into the work folder before
+# it joins the APK, and the packer refuses an APK that still holds a symbol table. STRIP_TOOL names
+# the tool. Without it the NDK is searched (ANDROID_NDK_HOME, ANDROID_NDK_ROOT, ANDROID_NDK, then
+# <sdk>/ndk/<newest>) and then PATH. An ELF library with no strip tool is a configure error unless
+# ALLOW_UNSTRIPPED is given. Files that are not ELF, such as test stand ins, pass untouched.
+#
+# Native library storage has two modes. The default stores each library uncompressed and 16 KiB
+# aligned and writes android:extractNativeLibs="false": the system maps it from the APK, nothing is
+# copied at install, and the APK is as large as the libraries. COMPRESS_NATIVE_LIBS deflates each
+# library at level 9 and writes extractNativeLibs="true": the APK shrinks by the compression ratio of
+# the libraries (a stripped game library is usually 55 to 70 percent smaller) and the package
+# manager extracts one copy per library into app storage at install, so the installed size is the
+# uncompressed libraries plus the APK. The 16 KiB ELF segment alignment (p_align) is a property of
+# the linked library and holds in both modes, so a 16 KiB page device runs either.
 #
 # EXTRACTOR_LIBRARY names the library that defines SHIMMY_ANDROID_EXTRACTOR from
 # include/shimmy/android_jni.h. It ships from EXTRACTOR_NATIVE_LIBS, or from GAME_NATIVE_LIBS when
@@ -169,9 +185,93 @@ function(_shimmy_apk_lib_split spec default_abi out_abi out_path)
     endif()
 endfunction()
 
+function(_shimmy_apk_is_elf out file)
+    file(READ "${file}" magic LIMIT 4 HEX)
+    if(magic STREQUAL "7f454c46")
+        set(${out} TRUE PARENT_SCOPE)
+    else()
+        set(${out} FALSE PARENT_SCOPE)
+    endif()
+endfunction()
+
+# Finds llvm-strip: the named tool, the NDK, then PATH. Answers an empty string when there is none.
+function(_shimmy_apk_find_strip prefix out)
+    if(NOT "${${prefix}_STRIP_TOOL}" STREQUAL "")
+        if(NOT EXISTS "${${prefix}_STRIP_TOOL}")
+            message(FATAL_ERROR "shimmy_android_apk: STRIP_TOOL does not exist: ${${prefix}_STRIP_TOOL}")
+        endif()
+        set(${out} "${${prefix}_STRIP_TOOL}" PARENT_SCOPE)
+        return()
+    endif()
+    if(CMAKE_HOST_WIN32)
+        set(exe ".exe")
+    else()
+        set(exe "")
+    endif()
+    set(roots "")
+    foreach(var ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK)
+        if(DEFINED ENV{${var}} AND NOT "$ENV{${var}}" STREQUAL "")
+            list(APPEND roots "$ENV{${var}}")
+        endif()
+    endforeach()
+    set(sdk "${${prefix}_ANDROID_SDK}")
+    if(sdk STREQUAL "" AND DEFINED ENV{ANDROID_HOME})
+        set(sdk "$ENV{ANDROID_HOME}")
+    endif()
+    if(sdk STREQUAL "" AND DEFINED ENV{ANDROID_SDK_ROOT})
+        set(sdk "$ENV{ANDROID_SDK_ROOT}")
+    endif()
+    if(NOT sdk STREQUAL "")
+        _shimmy_apk_newest(ndk "${sdk}/ndk/*")
+        if(ndk)
+            list(APPEND roots "${ndk}")
+        endif()
+    endif()
+    foreach(root IN LISTS roots)
+        file(GLOB found "${root}/toolchains/llvm/prebuilt/*/bin/llvm-strip${exe}")
+        if(found)
+            list(GET found 0 tool)
+            set(${out} "${tool}" PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+    find_program(SHIMMY_APK_LLVM_STRIP NAMES llvm-strip llvm-strip-20 llvm-strip-19 llvm-strip-18 llvm-strip-17)
+    if(SHIMMY_APK_LLVM_STRIP)
+        set(${out} "${SHIMMY_APK_LLVM_STRIP}" PARENT_SCOPE)
+    else()
+        set(${out} "" PARENT_SCOPE)
+    endif()
+endfunction()
+
+# Copies an ELF library into outdir stripped, and answers the path the APK should take. Other files
+# answer their own path.
+function(_shimmy_apk_strip_lib prefix src outdir out)
+    _shimmy_apk_is_elf(is_elf "${src}")
+    if(NOT is_elf)
+        set(${out} "${src}" PARENT_SCOPE)
+        return()
+    endif()
+    if("${${prefix}_STRIP}" STREQUAL "")
+        if(${prefix}_ALLOW_UNSTRIPPED)
+            set(${out} "${src}" PARENT_SCOPE)
+            return()
+        endif()
+        message(FATAL_ERROR "shimmy_android_apk: no llvm-strip found for ${src}. Pass STRIP_TOOL, set"
+            " ANDROID_NDK_HOME, or pass ALLOW_UNSTRIPPED to ship the library with its symbols.")
+    endif()
+    get_filename_component(name "${src}" NAME)
+    file(MAKE_DIRECTORY "${outdir}")
+    _shimmy_apk_run("${CMAKE_COMMAND}" -E copy "${src}" "${outdir}/${name}")
+    _shimmy_apk_run("${${prefix}_STRIP}" --strip-unneeded "${outdir}/${name}")
+    file(SIZE "${src}" before)
+    file(SIZE "${outdir}/${name}" after)
+    message(STATUS "Stripped ${name}: ${before} -> ${after} bytes")
+    set(${out} "${outdir}/${name}" PARENT_SCOPE)
+endfunction()
+
 function(shimmy_android_apk)
-    set(options MULTI_MEDIA CAPTURE_STDERR_LOG TEST_KEY)
-    set(one WORK_DIR OUTPUT VERSION_NAME VERSION_CODE GAME_ID TITLE PACKAGE_ID ACCENT_RGB MEDIA_LABEL
+    set(options MULTI_MEDIA CAPTURE_STDERR_LOG TEST_KEY ALLOW_UNSTRIPPED COMPRESS_NATIVE_LIBS)
+    set(one STRIP_TOOL WORK_DIR OUTPUT VERSION_NAME VERSION_CODE GAME_ID TITLE PACKAGE_ID ACCENT_RGB MEDIA_LABEL
         LOGO_PNG ICON_PNG ISSUE_URL SUPPORT_URL EXTRACTOR_LIBRARY GAME_ACTIVITY GAME_NATIVE_LIBRARY
         SDL_JAVA_DIR DATA_DIR DATA_MARKER_FILE GAME_FEATURES_XML KEYSTORE KEYSTORE_PASSWORD_ENV
         KEYSTORE_PASSWORD_FILE KEY_ALIAS KEY_PASSWORD_ENV KEY_PASSWORD_FILE
@@ -215,6 +315,17 @@ function(shimmy_android_apk)
     endif()
 
     _shimmy_apk_tools(A)
+    _shimmy_apk_find_strip(A A_STRIP)
+    if(A_COMPRESS_NATIVE_LIBS)
+        set(SHIMMY_EXTRACT_NATIVE_LIBS "true")
+        set(lib_mode --native-libs deflated)
+    else()
+        set(SHIMMY_EXTRACT_NATIVE_LIBS "false")
+        set(lib_mode --native-libs stored)
+    endif()
+    if(A_ALLOW_UNSTRIPPED)
+        list(APPEND lib_mode --allow-unstripped yes)
+    endif()
     set(shimmy "${SHIMMY_ANDROID_APK_DIR}")
     set(jsrc "${shimmy}/android/java/io/shimmy/installer")
     set(work "${A_WORK_DIR}")
@@ -317,6 +428,7 @@ function(shimmy_android_apk)
     set(abis "")
     foreach(lib IN LISTS A_EXTRACTOR_NATIVE_LIBS A_GAME_NATIVE_LIBS)
         _shimmy_apk_lib_split("${lib}" "${A_ABI}" lib_abi lib_path)
+        _shimmy_apk_strip_lib(A "${lib_path}" "${adir}/stripped/${lib_abi}" lib_path)
         get_filename_component(name "${lib_path}" NAME)
         list(APPEND args --lib "${lib_abi}=${lib_path}")
         list(APPEND entries --entry "lib/${lib_abi}/${name}")
@@ -329,8 +441,8 @@ function(shimmy_android_apk)
             list(APPEND entries --entry "lib/${abi}/lib${A_GAME_NATIVE_LIBRARY}.so")
         endif()
     endforeach()
-    _shimmy_apk_run(${pack} assemble ${args})
-    _shimmy_apk_run(${pack} verify --apk "${adir}/unsigned.apk" ${entries})
+    _shimmy_apk_run(${pack} assemble ${args} ${lib_mode})
+    _shimmy_apk_run(${pack} verify --apk "${adir}/unsigned.apk" ${entries} ${lib_mode})
 
     # apksigner signs with the caller's release keystore, or with a throwaway key for TEST_KEY.
     if(A_TEST_KEY)
@@ -371,7 +483,7 @@ function(shimmy_android_apk)
     _shimmy_apk_run(${apksigner} sign ${sign_args} --min-sdk-version ${A_MIN_SDK} --alignment-preserved true
         --out "${A_OUTPUT}" "${adir}/unsigned.apk")
     _shimmy_apk_run(${apksigner} verify --min-sdk-version ${A_MIN_SDK} "${A_OUTPUT}")
-    _shimmy_apk_run(${pack} verify --apk "${A_OUTPUT}" ${entries})
+    _shimmy_apk_run(${pack} verify --apk "${A_OUTPUT}" ${entries} ${lib_mode})
     file(REMOVE "${adir}/unsigned.apk")
 endfunction()
 

@@ -13,11 +13,22 @@ function(shimmy_add_run_bundle)
         message(FATAL_ERROR "shimmy_add_run_bundle requires TARGET, OUTPUT, INSTALLER, and GAME_BINARY")
     endif()
 
+    # A target name or a file path, whichever the caller gave. The payload inside the .run is gzip.
+    if(TARGET ${RUN_INSTALLER})
+        set(installer_arg "$<TARGET_FILE:${RUN_INSTALLER}>")
+    else()
+        set(installer_arg "${RUN_INSTALLER}")
+    endif()
+    if(TARGET ${RUN_GAME_BINARY})
+        set(game_arg "$<TARGET_FILE:${RUN_GAME_BINARY}>")
+    else()
+        set(game_arg "${RUN_GAME_BINARY}")
+    endif()
     set(cmd
         $<TARGET_FILE:shimmy_pack_run>
         --output "${RUN_OUTPUT}"
-        --installer $<IF:$<TARGET_EXISTS:${RUN_INSTALLER}>,$<TARGET_FILE:${RUN_INSTALLER}>,${RUN_INSTALLER}>
-        --game-bin $<IF:$<TARGET_EXISTS:${RUN_GAME_BINARY}>,$<TARGET_FILE:${RUN_GAME_BINARY}>,${RUN_GAME_BINARY}>
+        --installer "${installer_arg}"
+        --game-bin "${game_arg}"
     )
 
     if(RUN_GAME_ID)

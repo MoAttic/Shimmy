@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #define _POSIX_C_SOURCE 200809L
 
+#include "shimmy/payload.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <stdbool.h>
@@ -346,12 +348,24 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    uint32_t cksum = posix_cksum(tar.data, tar.size);
+    /* The tar travels as a deterministic gzip stream (mtime 0, OS 3), unpacked by tar -xzf. */
+    uint8_t *packed = NULL;
+    size_t packed_size = 0;
+    ShimmyPayloadStatus pst = shimmy_payload_compress(tar.data, tar.size, &packed, &packed_size);
+    size_t tar_size = tar.size;
+    free(tar.data);
+    tar.data = NULL;
+    if (pst != SHIMMY_PAYLOAD_OK) {
+        fprintf(stderr, "shimmy_pack_run: compression failed: %s\n", shimmy_payload_status_string(pst));
+        return 1;
+    }
+    uint32_t cksum = posix_cksum(packed, packed_size);
+    fprintf(stderr, "shimmy_pack_run: payload %zu bytes tar, %zu bytes gzip\n", tar_size, packed_size);
 
     FILE *out = fopen(output_path, "wb");
     if (!out) {
         fprintf(stderr, "shimmy_pack_run: cannot open output '%s': %s\n", output_path, strerror(errno));
-        free(tar.data);
+        shimmy_payload_free(packed);
         return 1;
     }
 
@@ -394,26 +408,26 @@ int main(int argc, char **argv)
             "    fi\n"
             "    verify_payload\n"
             "    mkdir -p \"$2\"\n"
-            "    tail -c \"$SHIMMY_PAYLOAD_BYTES\" \"$0\" | tar -xf - -C \"$2\"\n"
+            "    tail -c \"$SHIMMY_PAYLOAD_BYTES\" \"$0\" | tar -xzf - -C \"$2\"\n"
             "    exit 0\n"
             "fi\n"
             "\n"
             "verify_payload\n"
             "TMPDIR_RUN=\"$(mktemp -d)\"\n"
             "trap 'rm -rf \"$TMPDIR_RUN\"' EXIT INT TERM\n"
-            "tail -c \"$SHIMMY_PAYLOAD_BYTES\" \"$0\" | tar -xf - -C \"$TMPDIR_RUN\"\n"
+            "tail -c \"$SHIMMY_PAYLOAD_BYTES\" \"$0\" | tar -xzf - -C \"$TMPDIR_RUN\"\n"
             "export SHIMMY_BUNDLE_DIR=\"$TMPDIR_RUN\"\n"
             "export SHIMMY_GAME_BIN=\"$TMPDIR_RUN/game/$SHIMMY_GAME_BIN_NAME\"\n"
             "export SHIMMY_PAYLOAD_DIR=\"$TMPDIR_RUN/payload\"\n"
             "\"$TMPDIR_RUN/installer/$SHIMMY_INSTALLER_BIN\" \"$@\"\n"
             "exit $?\n"
             "__SHIMMY_PAYLOAD_BELOW__\n",
-            game_id, version, installer_name, game_bin_name, tar.size, cksum);
+            game_id, version, installer_name, game_bin_name, packed_size, cksum);
 
-    bool ok = (fwrite(tar.data, 1, tar.size, out) == tar.size);
+    bool ok = (fwrite(packed, 1, packed_size, out) == packed_size);
     if (fclose(out) != 0)
         ok = false;
-    free(tar.data);
+    shimmy_payload_free(packed);
 
     if (!ok) {
         fprintf(stderr, "shimmy_pack_run: write failed for '%s'\n", output_path);

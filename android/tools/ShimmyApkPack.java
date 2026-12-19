@@ -36,6 +36,14 @@ import java.util.zip.ZipInputStream;
  *
  * <p>assemble keeps every native library stored and 16 KiB aligned, every other stored entry 4 byte
  * aligned, and every asset stored. verify checks that alignment and the named entries.
+ *
+ * <p>Both commands take {@code --native-libs stored|deflated}. The default, stored, goes with
+ * android:extractNativeLibs="false": the system maps each library straight out of the APK, so it
+ * must be uncompressed and 16 KiB aligned. deflated goes with extractNativeLibs="true": the APK
+ * holds every library compressed at level 9 and the package manager extracts it at install, so the
+ * download shrinks and the installed size grows by the extracted copy. The 16 KiB rule for the
+ * ELF segments (p_align) holds in both modes. verify also refuses a library that still carries a
+ * symbol table unless {@code --allow-unstripped yes} is given.
  */
 public final class ShimmyApkPack {
     /** Page alignment of native libraries, for 16 KiB page devices. */
@@ -116,6 +124,24 @@ public final class ShimmyApkPack {
             return v;
         }
 
+        /** The value of a flag that may be absent, which answers the fallback. */
+        String optional(String flag, String fallback) throws UsageException {
+            List<String> v = all(flag);
+            if (v.size() > 1) {
+                throw new UsageException(flag + " is given more than once");
+            }
+            return v.isEmpty() ? fallback : v.get(0);
+        }
+
+        /** True when --native-libs deflated asks for compressed libraries. */
+        boolean deflatedLibs() throws UsageException {
+            String mode = optional("--native-libs", "stored");
+            if (!mode.equals("stored") && !mode.equals("deflated")) {
+                throw new UsageException("--native-libs takes stored or deflated, not " + mode);
+            }
+            return mode.equals("deflated");
+        }
+
         String required(String flag) throws UsageException {
             List<String> v = all(flag);
             if (v.size() > 1) {
@@ -189,6 +215,7 @@ public final class ShimmyApkPack {
     static String assemble(Options o) throws UsageException, IOException {
         File base = existingFile(o.required("--base"));
         File out = new File(o.required("--out"));
+        boolean deflatedLibs = o.deflatedLibs();
         Assembly apk = new Assembly();
         try (ZipInputStream zis = new ZipInputStream(new FileInputStream(base))) {
             ZipEntry ze;
@@ -198,7 +225,7 @@ public final class ShimmyApkPack {
                 }
                 String name = ze.getName();
                 boolean stored = ze.getMethod() == ZipEntry.STORED || name.equals("resources.arsc")
-                    || isNativeLib(name);
+                    || (isNativeLib(name) && !deflatedLibs);
                 apk.put(name, new Entry(readAll(zis), null, stored), "--base");
             }
         }
@@ -215,7 +242,7 @@ public final class ShimmyApkPack {
             if (!kv[0].matches("[a-z0-9_-]+") || !f.getName().matches("lib[A-Za-z0-9_.+-]+\\.so")) {
                 throw new UsageException("--lib takes abi=path/libname.so, not " + lib);
             }
-            apk.put("lib/" + kv[0] + "/" + f.getName(), new Entry(null, f, true), "--lib");
+            apk.put("lib/" + kv[0] + "/" + f.getName(), new Entry(null, f, !deflatedLibs), "--lib");
         }
         for (String asset : o.all("--asset")) {
             String[] kv = split("--asset", asset);
@@ -349,6 +376,8 @@ public final class ShimmyApkPack {
 
     static String verify(Options o) throws UsageException, IOException {
         File apk = existingFile(o.required("--apk"));
+        boolean deflatedLibs = o.deflatedLibs();
+        boolean allowUnstripped = o.optional("--allow-unstripped", "no").equals("yes");
         List<String> problems = new ArrayList<>();
         int count = 0;
         try (ZipFile zip = new ZipFile(apk)) {
@@ -366,11 +395,25 @@ public final class ShimmyApkPack {
                 ZipEntry e = entries.nextElement();
                 count++;
                 String name = e.getName();
-                if (isNativeLib(name) && e.getMethod() != ZipEntry.STORED) {
-                    problems.add(name + " is compressed; native libraries must be stored");
+                if (isNativeLib(name)) {
+                    if (deflatedLibs && e.getMethod() != ZipEntry.DEFLATED) {
+                        problems.add(name + " is stored; this APK compresses its native libraries");
+                    } else if (!deflatedLibs && e.getMethod() != ZipEntry.STORED) {
+                        problems.add(name + " is compressed; native libraries must be stored");
+                    }
+                    if (!allowUnstripped) {
+                        try (InputStream in = zip.getInputStream(e)) {
+                            if (hasSymbolTable(readAll(in))) {
+                                problems.add(name + " is not stripped; run llvm-strip --strip-unneeded on it");
+                            }
+                        }
+                    }
                 }
                 if (e.getMethod() == ZipEntry.STORED) {
                     int align = isNativeLib(name) ? ALIGN_LIB : ALIGN_STORED;
+                    if (deflatedLibs && isNativeLib(name)) {
+                        continue;
+                    }
                     Long at = offsets.get(name);
                     if (at == null || at % align != 0) {
                         problems.add(name + " is not " + align + " byte aligned");
@@ -490,5 +533,40 @@ public final class ShimmyApkPack {
 
     private static int rd32(byte[] b, int off) {
         return rd16(b, off) | (rd16(b, off + 2) << 16);
+    }
+
+    private static long rd64(byte[] b, int off) {
+        return (rd32(b, off) & 0xFFFFFFFFL) | ((rd32(b, off + 4) & 0xFFFFFFFFL) << 32);
+    }
+
+    /**
+     * True when a little endian ELF file holds a symbol table section (SHT_SYMTAB). llvm-strip
+     * --strip-unneeded removes it, so a hit means an unstripped library. Anything that is not an
+     * ELF file answers false.
+     */
+    public static boolean hasSymbolTable(byte[] b) {
+        if (b.length < 52 || b[0] != 0x7F || b[1] != 'E' || b[2] != 'L' || b[3] != 'F' || b[5] != 1) {
+            return false;
+        }
+        boolean is64 = b[4] == 2;
+        if (is64 && b.length < 64) {
+            return false;
+        }
+        long shoff = is64 ? rd64(b, 0x28) : (rd32(b, 0x20) & 0xFFFFFFFFL);
+        int shentsize = is64 ? rd16(b, 0x3A) : rd16(b, 0x2E);
+        int shnum = is64 ? rd16(b, 0x3C) : rd16(b, 0x30);
+        if (shoff <= 0 || shentsize < 8) {
+            return false;
+        }
+        for (int i = 0; i < shnum; i++) {
+            long at = shoff + (long) i * shentsize;
+            if (at + 8 > b.length) {
+                return false;
+            }
+            if (rd32(b, (int) at + 4) == 2) {
+                return true;
+            }
+        }
+        return false;
     }
 }

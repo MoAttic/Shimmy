@@ -7,6 +7,11 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
+# Every function and data item gets its own section and the linker drops what nothing calls, so a
+# game that links the Shimmy archive carries only the parts it runs.
+include(cmake/ShimmyLean.cmake)
+shimmy_lean_global()
+
 option(SHIMMY_BUILD_RUNTIME "Build shared SDL3 game services" OFF)
 if(EMSCRIPTEN)
     # A browser has no desktop windows to draw: the installer, uninstaller and crash dialogs
@@ -88,6 +93,9 @@ set(SHIMMY_SOURCES
     src/shimmy_uninstall.c
     src/shimmy_uninstall_ui.c
     src/shimmy_dialog.c
+    src/shimmy_inflate.c
+    src/shimmy_payload.c
+    src/shimmy_payload_pack.c
 )
 if(WIN32)
     list(APPEND SHIMMY_SOURCES src/shimmy_crash_win32.c)
@@ -236,8 +244,23 @@ else()
     target_compile_options(shimmy_release PRIVATE /W4 /D_CRT_SECURE_NO_WARNINGS)
 endif()
 
+# The payload packer runs on the build machine. A cross build compiles it with the host compiler
+# instead (cmake/ShimmyPayload.cmake), so the target does not get one.
+set(SHIMMY_PAYLOAD_SOURCES src/shimmy_payload.c src/shimmy_payload_pack.c src/shimmy_inflate.c)
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(shimmy_payload tools/shimmy_payload.c ${SHIMMY_PAYLOAD_SOURCES})
+    target_include_directories(shimmy_payload PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    if(NOT MSVC)
+        target_compile_options(shimmy_payload PRIVATE -Wall -Wextra -Werror)
+    else()
+        target_compile_options(shimmy_payload PRIVATE /W4 /D_CRT_SECURE_NO_WARNINGS)
+    endif()
+endif()
+include(cmake/ShimmyPayload.cmake)
+
 if(UNIX AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
-    add_executable(shimmy_pack_run tools/shimmy_pack_run.c)
+    add_executable(shimmy_pack_run tools/shimmy_pack_run.c ${SHIMMY_PAYLOAD_SOURCES})
+    target_include_directories(shimmy_pack_run PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_compile_options(shimmy_pack_run PRIVATE -Wall -Wextra -Werror)
     include(cmake/ShimmyRunBundle.cmake)
 endif()
@@ -307,6 +330,14 @@ if(BUILD_TESTING)
     shimmy_add_c_test(test_shimmy_exec_quote tests/test_shimmy_exec_quote.c)
     shimmy_add_c_test(test_shimmy_wizard tests/test_shimmy_wizard.c)
     shimmy_add_c_test(test_shimmy_png tests/test_shimmy_png.c)
+    shimmy_add_c_test(test_shimmy_payload tests/test_shimmy_payload.c)
+    if(TARGET shimmy_payload)
+        # The packer command line round trips a real file, and gzip itself accepts the stream.
+        add_test(NAME test_shimmy_payload_cli COMMAND ${CMAKE_COMMAND}
+            "-DTOOL=$<TARGET_FILE:shimmy_payload>" "-DSAMPLE=${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/test-scratch/payload-cli"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/shimmy_payload_cli_test.cmake")
+    endif()
 
     # Each engine test writes only under its own scratch folder in the build tree.
     set(SHIMMY_TEST_SCRATCH "${CMAKE_CURRENT_BINARY_DIR}/test-scratch")

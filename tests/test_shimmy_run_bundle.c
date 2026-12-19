@@ -80,6 +80,18 @@ int main(int argc, char **argv)
     write_file_str(game_bin, "#!/bin/sh\necho CLEAN_GAME_BIN\n", 0755);
     write_file_str(payload_file, "SHIMMY_PAYLOAD_CONTENT_42\n", 0644);
 
+    /* A compressible file the size of a small asset pack, so the gzip payload must beat the raw tar. */
+    char big_file[768];
+    snprintf(big_file, sizeof big_file, "%s/filler.txt", payload_sub);
+    FILE *bf = fopen(big_file, "wb");
+    check(bf != NULL, "open filler for writing");
+    for (int i = 0; i < 20000; ++i)
+        fprintf(bf, "line %d of the shimmy filler payload, repeated text compresses well\n", i % 700);
+    fclose(bf);
+    struct stat big_st;
+    check(stat(big_file, &big_st) == 0, "stat filler");
+    long raw_total = (long)big_st.st_size;
+
     char cmd[4096];
     int cn = snprintf(cmd, sizeof cmd,
                       "\"%s\" --output \"%s\" --installer \"%s\" --game-bin \"%s\" "
@@ -90,6 +102,32 @@ int main(int argc, char **argv)
 
     struct stat st;
     check(stat(run_file, &st) == 0 && (st.st_mode & 0111) != 0, ".run bundle is executable");
+    check(st.st_size < raw_total / 4, ".run bundle is far smaller than the raw payload it carries");
+
+    /* The payload is a deterministic gzip stream: mtime 0, XFL 2, OS 3, and gzip itself accepts it. */
+    char payload_cmd[4096];
+    snprintf(payload_cmd, sizeof payload_cmd,
+             "n=$(sed -n 's/^SHIMMY_PAYLOAD_BYTES=//p' \"%s\") && tail -c \"$n\" \"%s\" | gzip -t", run_file, run_file);
+    check(run_cmd(payload_cmd) == 0, "the embedded payload passes gzip -t");
+    snprintf(payload_cmd, sizeof payload_cmd,
+             "n=$(sed -n 's/^SHIMMY_PAYLOAD_BYTES=//p' \"%s\") && "
+             "[ \"$(tail -c \"$n\" \"%s\" | head -c 10 | od -An -tx1 | tr -d ' \\n')\" = 1f8b0800000000000203 ]",
+             run_file, run_file);
+    check(run_cmd(payload_cmd) == 0, "the gzip header holds mtime 0 and OS 3");
+    snprintf(payload_cmd, sizeof payload_cmd,
+             "n=$(sed -n 's/^SHIMMY_PAYLOAD_BYTES=//p' \"%s\") && "
+             "[ \"$(tail -c \"$n\" \"%s\" | gzip -dc | wc -c)\" -gt \"$((n * 4))\" ]",
+             run_file, run_file);
+    check(run_cmd(payload_cmd) == 0, "the inflated tar is much larger than the stored payload");
+
+    /* The same inputs pack to the same bytes. */
+    char run_again[700];
+    snprintf(run_again, sizeof run_again, "%s/again.run", tmp_root);
+    snprintf(cmd, sizeof cmd,
+             "\"%s\" --output \"%s\" --installer \"%s\" --game-bin \"%s\" "
+             "--payload \"%s\" --id demo --version 1.2.3 2>/dev/null && cmp -s \"%s\" \"%s\"",
+             packer, run_again, inst_bin, game_bin, payload_dir, run_file, run_again);
+    check(run_cmd(cmd) == 0, "packing twice yields identical bytes");
 
     /* Verify --check passes */
     snprintf(cmd, sizeof cmd, "\"%s\" --check >/dev/null", run_file);
@@ -124,6 +162,10 @@ int main(int argc, char **argv)
     check(read_file_str(extracted_payload, buf, sizeof buf) &&
           strcmp(buf, "SHIMMY_PAYLOAD_CONTENT_42\n") == 0,
           "extracted payload file matches byte-for-byte");
+    char extracted_big[768];
+    snprintf(extracted_big, sizeof extracted_big, "%s/payload/assets/filler.txt", extract_dir);
+    snprintf(cmd, sizeof cmd, "cmp -s \"%s\" \"%s\"", big_file, extracted_big);
+    check(run_cmd(cmd) == 0, "the large payload file round trips byte for byte");
     check(read_file_str(extracted_manifest, buf, sizeof buf) &&
           strstr(buf, "game_id=demo\n") != NULL &&
           strstr(buf, "version=1.2.3\n") != NULL &&

@@ -30,7 +30,7 @@
         @SHIMMY_ICON_ATTRIBUTE@
         android:allowBackup="false"
         android:hasFragileUserData="true"
-        android:extractNativeLibs="false"
+        android:extractNativeLibs="@SHIMMY_EXTRACT_NATIVE_LIBS@"
         android:hasCode="true"
         android:isGame="true">
 

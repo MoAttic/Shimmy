@@ -59,6 +59,7 @@ public final class ShimmyAndroidTests {
         testMediaSelection();
         testMultiFileExtractor();
         testApkPackTool();
+        testApkPackNativeLibModes();
         testSingleApkManifest();
         testNoInstallerOrDebugLeftovers();
         if (System.getProperty("shimmy.jni.fixture") != null) {
@@ -819,6 +820,72 @@ public final class ShimmyAndroidTests {
         }
     }
 
+    /** A minimal little endian ELF64 file with one section header, a symbol table or a string table. */
+    private static byte[] fakeElf(boolean withSymtab, int padding) {
+        byte[] b = new byte[128 + padding];
+        b[0] = 0x7F;
+        b[1] = 'E';
+        b[2] = 'L';
+        b[3] = 'F';
+        b[4] = 2;
+        b[5] = 1;
+        b[0x28] = 64;
+        b[0x3A] = 64;
+        b[0x3C] = 1;
+        b[64 + 4] = (byte) (withSymtab ? 2 : 3);
+        return b;
+    }
+
+    private static void testApkPackNativeLibModes() throws Exception {
+        File dir = Files.createTempDirectory("shimmy_libmode_").toFile();
+        try {
+            File base = new File(dir, "base.apk");
+            writeBaseApk(base);
+            File stripped = new File(dir, "libstripped.so");
+            Files.write(stripped.toPath(), fakeElf(false, 200000));
+            File fat = new File(dir, "libfat.so");
+            Files.write(fat.toPath(), fakeElf(true, 200000));
+            check(ShimmyApkPack.hasSymbolTable(Files.readAllBytes(fat.toPath())), "a symbol table is found");
+            check(!ShimmyApkPack.hasSymbolTable(Files.readAllBytes(stripped.toPath())), "a stripped library has none");
+            check(!ShimmyApkPack.hasSymbolTable(new byte[300]), "a file that is not ELF has none");
+
+            // Stored, the default: a stripped library passes and an unstripped one is named.
+            File storedApk = new File(dir, "stored.apk");
+            ShimmyApkPack.run(new String[] {"assemble", "--base", base.getPath(), "--out", storedApk.getPath(),
+                "--lib", "arm64-v8a=" + stripped.getPath()});
+            ShimmyApkPack.run(new String[] {"verify", "--apk", storedApk.getPath(), "--entry",
+                "lib/arm64-v8a/libstripped.so"});
+            File fatApk = new File(dir, "fat.apk");
+            ShimmyApkPack.run(new String[] {"assemble", "--base", base.getPath(), "--out", fatApk.getPath(),
+                "--lib", "arm64-v8a=" + fat.getPath()});
+            check(packFails(new String[] {"verify", "--apk", fatApk.getPath()}, "libfat.so is not stripped"),
+                  "an unstripped native library fails verify");
+            ShimmyApkPack.run(new String[] {"verify", "--apk", fatApk.getPath(), "--allow-unstripped", "yes"});
+
+            // Deflated: smaller, no alignment demanded, and verify must be told the mode.
+            File deflatedApk = new File(dir, "deflated.apk");
+            ShimmyApkPack.run(new String[] {"assemble", "--base", base.getPath(), "--out", deflatedApk.getPath(),
+                "--lib", "arm64-v8a=" + stripped.getPath(), "--native-libs", "deflated"});
+            ShimmyApkPack.run(new String[] {"verify", "--apk", deflatedApk.getPath(), "--native-libs", "deflated",
+                "--entry", "lib/arm64-v8a/libstripped.so"});
+            try (ZipFile zf = new ZipFile(deflatedApk)) {
+                ZipEntry e = zf.getEntry("lib/arm64-v8a/libstripped.so");
+                check(e.getMethod() == ZipEntry.DEFLATED && e.getSize() == 200128, "the library is deflated whole");
+                check(e.getCompressedSize() < 1000, "a library of zeros deflates to under 1 KB");
+            }
+            check(deflatedApk.length() < storedApk.length() / 10, "the deflated APK is a tenth of the stored one");
+            check(packFails(new String[] {"verify", "--apk", deflatedApk.getPath()}, "is compressed"),
+                  "a deflated library fails the stored verify");
+            check(packFails(new String[] {"verify", "--apk", storedApk.getPath(), "--native-libs", "deflated"},
+                      "is stored"),
+                  "a stored library fails the deflated verify");
+            check(packUsage(new String[] {"verify", "--apk", storedApk.getPath(), "--native-libs", "zip"}),
+                  "an unknown library mode is a usage error");
+        } finally {
+            deleteRecursive(dir);
+        }
+    }
+
     /** Names of every entry of a ZipFile, with one predicate. */
     private static final class EntryNames {
         private final List<String> names = new ArrayList<>();
@@ -921,8 +988,9 @@ public final class ShimmyAndroidTests {
         String body = xml.substring(xml.indexOf("<manifest"));
         check(body.contains("android:hasFragileUserData=\"true\""),
               "hasFragileUserData lets Android's uninstall offer Keep app data");
-        check(body.contains("android:allowBackup=\"false\"") && body.contains("android:extractNativeLibs=\"false\""),
-              "the application keeps backup off and libraries in the APK");
+        check(body.contains("android:allowBackup=\"false\"")
+                  && body.contains("android:extractNativeLibs=\"@SHIMMY_EXTRACT_NATIVE_LIBS@\""),
+              "the application keeps backup off and takes extractNativeLibs from the packaging mode");
         for (String banned : new String[] {"uses-permission", "REQUEST_INSTALL_PACKAGES", "REQUEST_DELETE_PACKAGES",
                                            "<provider", "<profileable", "android:debuggable", "android:testOnly",
                                            "<queries", "Uninstall"}) {
