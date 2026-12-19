@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Release naming, launcher globs, SHA-256, ClamAV receipts and the virus scan table. */
+/* Release naming, launcher globs, SHA-256, YARA-X and attestation receipts and the virus scan table. */
 #include "shimmy/release.h"
 
 #include <stdio.h>
@@ -290,48 +290,205 @@ static void hashing(void)
 #define H1 "1111111111111111111111111111111111111111111111111111111111111111"
 #define H2 "2222222222222222222222222222222222222222222222222222222222222222"
 
-static const char k_clean[] =
-    "/tmp/out/Game-1.0-Windows-x86_64-Installer.exe: OK\n"
-    "Game-1.0-Windows-x86_64-Portable.zip: OK\r\n"
-    "\n----------- SCAN SUMMARY -----------\n"
-    "Known viruses: 8700000\nEngine version: 1.4.1\nScanned files: 2\nInfected files: 0\n";
+#define EXE "Game-1.0-Windows-x86_64-Installer.exe"
+#define ZIP "Game-1.0-Windows-x86_64-Portable.zip"
+#define PROVIDER SHIMMY_ATTEST_PROVIDER "\n"
+#define LINE_EXE H1 "  " EXE "  verified\n"
+#define LINE_ZIP H2 "  " ZIP "  verified\n"
 
 static void receipts(void)
 {
-    ShimmyScanFile files[] = {{"Game-1.0-Windows-x86_64-Installer.exe", H1}, {"Game-1.0-Windows-x86_64-Portable.zip", H2}};
+    ShimmyScanFile files[] = {{EXE, H1}, {ZIP, H2}};
     size_t bad = 99;
-    check(shimmy_clamav_verify(k_clean, files, 2, &bad) == SHIMMY_SCAN_OK, "clean receipt");
+    const char *clean = PROVIDER LINE_EXE LINE_ZIP "Attestation: https://github.com/example/game/attestations/12345\n";
+    check(shimmy_attestation_verify(clean, files, 2, &bad) == SHIMMY_ATTEST_OK, "clean receipt");
+    check(same(SHIMMY_ATTEST_PROVIDER, "Provider: GitHub Artifact Attestations"), "provider header");
 
-    const char *infected =
-        "Game-1.0-Windows-x86_64-Installer.exe: Win.Test.EICAR_HDB-1 FOUND\n"
-        "Game-1.0-Windows-x86_64-Portable.zip: OK\nInfected files: 1\n";
-    check(shimmy_clamav_verify(infected, files, 2, &bad) == SHIMMY_SCAN_ERR_INFECTED, "infected receipt");
+    /* Carriage returns, a bundle line, blank lines and unrelated lines do not matter. */
+    const char *crlf = "Provider: GitHub Artifact Attestations\r\n\r\n" H1 "  " EXE "  verified\r\nsigned by a workflow\r\n"
+                       H2 "  " ZIP "  verified\r\nBundle: attestation.sigstore.json\r\n";
+    check(shimmy_attestation_verify(crlf, files, 2, &bad) == SHIMMY_ATTEST_OK, "crlf receipt with a bundle file");
+    check(shimmy_attestation_verify(PROVIDER LINE_ZIP LINE_EXE "attestation: id-7\n", files, 2, NULL) ==
+              SHIMMY_ATTEST_OK,
+          "file order and label case do not matter");
 
-    const char *no_summary = "Game-1.0-Windows-x86_64-Installer.exe: OK\nGame-1.0-Windows-x86_64-Portable.zip: OK\n";
-    check(shimmy_clamav_verify(no_summary, files, 2, &bad) == SHIMMY_SCAN_ERR_SUMMARY, "receipt with no summary");
-    const char *dirty_summary =
-        "Game-1.0-Windows-x86_64-Installer.exe: OK\nGame-1.0-Windows-x86_64-Portable.zip: OK\nInfected files: 10\n";
-    check(shimmy_clamav_verify(dirty_summary, files, 2, &bad) == SHIMMY_SCAN_ERR_SUMMARY, "ten is not zero");
+    /* The provider header comes first and reads exactly. */
+    check(shimmy_attestation_verify(LINE_EXE LINE_ZIP "Attestation: 1\n", files, 2, &bad) == SHIMMY_ATTEST_ERR_PROVIDER,
+          "no provider header");
+    check(shimmy_attestation_verify("Provider: Something Else\n" LINE_EXE LINE_ZIP "Attestation: 1\n", files, 2,
+                                    &bad) == SHIMMY_ATTEST_ERR_PROVIDER,
+          "another provider");
+    check(shimmy_attestation_verify("", files, 2, &bad) == SHIMMY_ATTEST_ERR_PROVIDER, "empty receipt");
+    check(shimmy_attestation_verify("\n\n", files, 2, &bad) == SHIMMY_ATTEST_ERR_PROVIDER, "blank receipt");
 
-    const char *partial = "Game-1.0-Windows-x86_64-Installer.exe: OK\nInfected files: 0\n";
-    check(shimmy_clamav_verify(partial, files, 2, &bad) == SHIMMY_SCAN_ERR_MISSING && bad == 1,
-          "a file with no OK line");
-    /* A file whose name only ends the same way is another file. */
-    const char *suffix = "x-Game-1.0-Windows-x86_64-Installer.exe: OK\nGame-1.0-Windows-x86_64-Portable.zip: OK\n"
-                         "Infected files: 0\n";
-    check(shimmy_clamav_verify(suffix, files, 2, &bad) == SHIMMY_SCAN_ERR_MISSING && bad == 0,
+    /* Error lines refuse the receipt, wherever they sit. */
+    check(shimmy_attestation_verify(PROVIDER LINE_EXE LINE_ZIP "Attestation: 1\nError: no attestations found\n", files, 2,
+                                    &bad) == SHIMMY_ATTEST_ERR_ERROR,
+          "error line");
+    check(shimmy_attestation_verify(PROVIDER "error: failed to verify\n" LINE_EXE LINE_ZIP "Attestation: 1\n", files, 2,
+                                    &bad) == SHIMMY_ATTEST_ERR_ERROR,
+          "error line in any case");
+
+    /* Every file needs its exact digest and the status verified. */
+    check(shimmy_attestation_verify(PROVIDER LINE_EXE "Attestation: 1\n", files, 2, &bad) == SHIMMY_ATTEST_ERR_MISSING &&
+              bad == 1,
+          "a file the receipt leaves out");
+    check(shimmy_attestation_verify(PROVIDER H2 "  " EXE "  verified\n" LINE_ZIP "Attestation: 1\n", files, 2, &bad) ==
+                  SHIMMY_ATTEST_ERR_DIGEST &&
+              bad == 0,
+          "another digest");
+    check(shimmy_attestation_verify(PROVIDER LINE_EXE LINE_ZIP H2 "  " ZIP "  verified\n" H1 "  " ZIP "  verified\n"
+                                    "Attestation: 1\n",
+                                    files, 2, &bad) == SHIMMY_ATTEST_ERR_DIGEST &&
+              bad == 1,
+          "a good line does not hide a wrong one");
+    check(shimmy_attestation_verify(PROVIDER H1 "  " EXE "  failed\n" LINE_ZIP "Attestation: 1\n", files, 2, &bad) ==
+                  SHIMMY_ATTEST_ERR_STATUS &&
+              bad == 0,
+          "a status that is not verified");
+    check(shimmy_attestation_verify(PROVIDER H1 "  " EXE "  Verified\n" LINE_ZIP "Attestation: 1\n", files, 2, &bad) ==
+              SHIMMY_ATTEST_ERR_STATUS,
+          "the status is lower case verified");
+    /* A name that only ends the same way is another file. */
+    check(shimmy_attestation_verify(PROVIDER H1 "  x-" EXE "  verified\n" LINE_ZIP "Attestation: 1\n", files, 2, &bad) ==
+                  SHIMMY_ATTEST_ERR_MISSING &&
+              bad == 0,
           "a longer name is not a match");
-    const char *backslash = "C:\\out\\Game-1.0-Windows-x86_64-Installer.exe: OK\nout/Game-1.0-Windows-x86_64-Portable.zip: OK\n"
-                            "Infected files: 0\n";
-    check(shimmy_clamav_verify(backslash, files, 2, NULL) == SHIMMY_SCAN_OK, "paths with either slash");
+    check(shimmy_attestation_verify(PROVIDER H1 "  dist/" EXE "  verified\n" LINE_ZIP "Attestation: 1\n", files, 2,
+                                    &bad) == SHIMMY_ATTEST_ERR_MISSING,
+          "a path is not a name");
+    check(shimmy_attestation_verify(PROVIDER H1 " " EXE "  verified\n" LINE_ZIP "Attestation: 1\n", files, 2, NULL) ==
+              SHIMMY_ATTEST_ERR_MISSING,
+          "one space between digest and name is not a file line");
+    check(shimmy_attestation_verify(PROVIDER H1 "  " EXE "\n" LINE_ZIP "Attestation: 1\n", files, 2, NULL) ==
+              SHIMMY_ATTEST_ERR_FORMAT,
+          "a file line with no status");
+    check(shimmy_attestation_verify(PROVIDER "ABCDEF1111111111111111111111111111111111111111111111111111111111  " EXE
+                                    "  verified\n" LINE_EXE LINE_ZIP "Attestation: 1\n",
+                                    files, 2, NULL) == SHIMMY_ATTEST_OK,
+          "an upper case digest line is not a file line and is left alone");
+
+    /* The bundle or id must be there and not empty. */
+    check(shimmy_attestation_verify(PROVIDER LINE_EXE LINE_ZIP, files, 2, &bad) == SHIMMY_ATTEST_ERR_BUNDLE,
+          "no bundle");
+    check(shimmy_attestation_verify(PROVIDER LINE_EXE LINE_ZIP "Attestation:\n", files, 2, &bad) ==
+              SHIMMY_ATTEST_ERR_BUNDLE,
+          "empty attestation");
+    check(shimmy_attestation_verify(PROVIDER LINE_EXE LINE_ZIP "Attestation:   \nBundle: \n", files, 2, &bad) ==
+              SHIMMY_ATTEST_ERR_BUNDLE,
+          "blank attestation and bundle");
 
     ShimmyScanFile bad_hash[] = {{"a.zip", "ABC"}};
-    check(shimmy_clamav_verify(k_clean, bad_hash, 1, &bad) == SHIMMY_SCAN_ERR_HASH && bad == 0, "bad hash");
-    check(shimmy_clamav_verify(NULL, files, 2, NULL) == SHIMMY_SCAN_ERR_ARGUMENT &&
-              shimmy_clamav_verify(k_clean, files, 0, NULL) == SHIMMY_SCAN_ERR_ARGUMENT &&
-              shimmy_clamav_verify(k_clean, NULL, 2, NULL) == SHIMMY_SCAN_ERR_ARGUMENT,
+    check(shimmy_attestation_verify(clean, bad_hash, 1, &bad) == SHIMMY_ATTEST_ERR_HASH && bad == 0, "bad hash");
+    ShimmyScanFile bad_name[] = {{EXE, H1}, {"a|b.zip", H2}};
+    check(shimmy_attestation_verify(clean, bad_name, 2, &bad) == SHIMMY_ATTEST_ERR_HASH && bad == 1, "bad name");
+    check(shimmy_attestation_verify(NULL, files, 2, NULL) == SHIMMY_ATTEST_ERR_ARGUMENT &&
+              shimmy_attestation_verify(clean, files, 0, NULL) == SHIMMY_ATTEST_ERR_ARGUMENT &&
+              shimmy_attestation_verify(clean, NULL, 2, NULL) == SHIMMY_ATTEST_ERR_ARGUMENT,
           "receipt arguments");
-    check(shimmy_scan_error_text(SHIMMY_SCAN_ERR_MISSING)[0] != '\0', "scan error text");
+
+    check(shimmy_attestation_error_text(SHIMMY_ATTEST_ERR_BUNDLE)[0] != '\0' &&
+              shimmy_attestation_error_text(SHIMMY_ATTEST_ERR_MISSING)[0] != '\0',
+          "attestation error text");
+    check(shimmy_scan_error_text(SHIMMY_SCAN_ERR_HASH)[0] != '\0', "scan error text");
+}
+
+#define SCANNER SHIMMY_YARAX_SCANNER "\n"
+#define YLINE_EXE H1 "  " EXE "  clean\n"
+#define YLINE_ZIP H2 "  " ZIP "  clean\n"
+#define YTAIL "Matches: 0\nErrors: 0\n"
+
+static void yarax_receipts(void)
+{
+    ShimmyScanFile files[] = {{EXE, H1}, {ZIP, H2}};
+    size_t bad = 99;
+    const char *clean = SCANNER "Ruleset: YARA-Forge core 20260101\n" YLINE_EXE YLINE_ZIP YTAIL;
+    check(shimmy_yarax_verify(clean, files, 2, &bad) == SHIMMY_YARAX_OK, "clean yarax receipt");
+    check(same(SHIMMY_YARAX_SCANNER, "Scanner: YARA-X"), "scanner header");
+    check(shimmy_yarax_verify(SCANNER YLINE_ZIP YLINE_EXE YTAIL, files, 2, NULL) == SHIMMY_YARAX_OK, "any file order");
+    check(shimmy_yarax_verify(SCANNER YLINE_EXE YLINE_ZIP "matches: 0\r\nERRORS:   0\r\n", files, 2, NULL) ==
+              SHIMMY_YARAX_OK,
+          "counts in any case with crlf");
+    check(shimmy_yarax_verify(SCANNER YLINE_EXE YLINE_ZIP YTAIL, files, 1, NULL) == SHIMMY_YARAX_ERR_EXTRA,
+          "a listed file outside the release");
+
+    check(shimmy_yarax_verify(YLINE_EXE YLINE_ZIP YTAIL, files, 2, NULL) == SHIMMY_YARAX_ERR_SCANNER, "no scanner header");
+    check(shimmy_yarax_verify("Scanner: Other\n" YLINE_EXE YLINE_ZIP YTAIL, files, 2, NULL) == SHIMMY_YARAX_ERR_SCANNER,
+          "another scanner");
+    check(shimmy_yarax_verify(PROVIDER YLINE_EXE YLINE_ZIP YTAIL, files, 2, NULL) == SHIMMY_YARAX_ERR_SCANNER,
+          "an attestation header is not a scanner header");
+    check(shimmy_yarax_verify("", files, 2, NULL) == SHIMMY_YARAX_ERR_SCANNER, "empty receipt");
+
+    check(shimmy_yarax_verify(SCANNER YLINE_EXE YLINE_ZIP YTAIL "Match: Win_Trojan " ZIP "\n", files, 2, NULL) ==
+              SHIMMY_YARAX_ERR_MATCH,
+          "a match line");
+    check(shimmy_yarax_verify(SCANNER YLINE_EXE YLINE_ZIP "Matches: 1\nErrors: 0\n", files, 2, NULL) ==
+              SHIMMY_YARAX_ERR_MATCH,
+          "a match count");
+    check(shimmy_yarax_verify(SCANNER YLINE_EXE YLINE_ZIP "Matches: 00\nErrors: 0\n", files, 2, NULL) ==
+              SHIMMY_YARAX_ERR_MATCH,
+          "a match count that is not exactly 0");
+    check(shimmy_yarax_verify(SCANNER YLINE_EXE YLINE_ZIP YTAIL "Error: cannot read file\n", files, 2, NULL) ==
+              SHIMMY_YARAX_ERR_ERROR,
+          "an error line");
+    check(shimmy_yarax_verify(SCANNER YLINE_EXE YLINE_ZIP "Matches: 0\nErrors: 2\n", files, 2, NULL) ==
+              SHIMMY_YARAX_ERR_ERROR,
+          "an error count");
+
+    check(shimmy_yarax_verify(SCANNER YLINE_EXE YTAIL, files, 2, &bad) == SHIMMY_YARAX_ERR_MISSING && bad == 1,
+          "a file the receipt lacks");
+    check(shimmy_yarax_verify(SCANNER H2 "  " EXE "  clean\n" YLINE_ZIP YTAIL, files, 2, &bad) == SHIMMY_YARAX_ERR_DIGEST &&
+              bad == 0,
+          "another digest");
+    check(shimmy_yarax_verify(SCANNER YLINE_EXE YLINE_ZIP H2 "  " ZIP "  clean\n" YTAIL, files, 2, &bad) ==
+              SHIMMY_YARAX_ERR_FORMAT && bad == 1,
+          "a file listed twice");
+    check(shimmy_yarax_verify(SCANNER H1 "  " EXE "  match\n" YLINE_ZIP YTAIL, files, 2, &bad) == SHIMMY_YARAX_ERR_STATUS &&
+              bad == 0,
+          "a file that is not clean");
+    check(shimmy_yarax_verify(SCANNER H1 "  " EXE "  Clean\n" YLINE_ZIP YTAIL, files, 2, NULL) == SHIMMY_YARAX_ERR_STATUS,
+          "status is exact");
+    check(shimmy_yarax_verify(SCANNER H1 "  " EXE "  verified\n" YLINE_ZIP YTAIL, files, 2, NULL) ==
+              SHIMMY_YARAX_ERR_STATUS,
+          "an attestation status is not clean");
+    check(shimmy_yarax_verify(SCANNER H1 "  x-" EXE "  clean\n" YLINE_ZIP YTAIL, files, 2, &bad) ==
+              SHIMMY_YARAX_ERR_MISSING && bad == 0,
+          "a prefixed name is not the file");
+    check(shimmy_yarax_verify(SCANNER H1 "  dist/" EXE "  clean\n" YLINE_ZIP YTAIL, files, 2, &bad) ==
+              SHIMMY_YARAX_ERR_MISSING && bad == 0,
+          "a path is not the file name");
+    check(shimmy_yarax_verify(SCANNER H1 " " EXE "  clean\n" YLINE_ZIP YTAIL, files, 2, NULL) == SHIMMY_YARAX_ERR_MISSING,
+          "a single space is not a file line");
+    check(shimmy_yarax_verify(SCANNER H1 "  " EXE "\n" YLINE_ZIP YTAIL, files, 2, NULL) == SHIMMY_YARAX_ERR_FORMAT,
+          "a file line with no status");
+
+    check(shimmy_yarax_verify(SCANNER YLINE_EXE YLINE_ZIP, files, 2, NULL) == SHIMMY_YARAX_ERR_SUMMARY, "no counts");
+    check(shimmy_yarax_verify(SCANNER YLINE_EXE YLINE_ZIP "Matches: 0\n", files, 2, NULL) == SHIMMY_YARAX_ERR_SUMMARY,
+          "no error count");
+    check(shimmy_yarax_verify(SCANNER YLINE_EXE YLINE_ZIP "Errors: 0\n", files, 2, NULL) == SHIMMY_YARAX_ERR_SUMMARY,
+          "no match count");
+    check(shimmy_yarax_verify(SCANNER YLINE_EXE YLINE_ZIP "Matches:\nErrors: 0\n", files, 2, NULL) ==
+              SHIMMY_YARAX_ERR_MATCH,
+          "empty counts");
+
+    ShimmyScanFile bad_hash[] = {{EXE, "ABC"}};
+    ShimmyScanFile bad_name[] = {{EXE, H1}, {"a|b.zip", H2}};
+    check(shimmy_yarax_verify(clean, bad_hash, 1, &bad) == SHIMMY_YARAX_ERR_HASH && bad == 0, "bad hash");
+    check(shimmy_yarax_verify(clean, bad_name, 2, &bad) == SHIMMY_YARAX_ERR_HASH && bad == 1, "bad name");
+    check(shimmy_yarax_verify(NULL, files, 2, NULL) == SHIMMY_YARAX_ERR_ARGUMENT &&
+              shimmy_yarax_verify(clean, files, 0, NULL) == SHIMMY_YARAX_ERR_ARGUMENT &&
+              shimmy_yarax_verify(clean, NULL, 2, NULL) == SHIMMY_YARAX_ERR_ARGUMENT,
+          "yarax arguments");
+
+    /* The two receipts never stand in for each other. */
+    check(shimmy_attestation_verify(clean, files, 2, NULL) == SHIMMY_ATTEST_ERR_PROVIDER, "a yarax receipt is no attestation");
+    check(shimmy_yarax_verify(SCANNER LINE_EXE LINE_ZIP YTAIL, files, 2, NULL) == SHIMMY_YARAX_ERR_STATUS,
+          "an attestation line is no clean line");
+
+    check(shimmy_yarax_error_text(SHIMMY_YARAX_ERR_MATCH)[0] != '\0' &&
+              shimmy_yarax_error_text(SHIMMY_YARAX_ERR_EXTRA)[0] != '\0' &&
+              shimmy_yarax_error_text(SHIMMY_YARAX_ERR_SUMMARY)[0] != '\0',
+          "yarax error text");
 }
 
 static size_t count_of(const char *text, const char *needle)
@@ -344,7 +501,7 @@ static size_t count_of(const char *text, const char *needle)
 
 static void table(void)
 {
-    const char *badge = "https://img.shields.io/badge/ClamAV-Clean-brightgreen";
+    const char *badge = "https://img.shields.io/badge/Attestation-Verified-brightgreen";
     ShimmyScanFile files[] = {{"Game-1.0-Windows-x86_64-Installer.exe", H1}, {"Game-1.0-Windows-x86_64-Portable.zip", H2}};
     ShimmyScanError error;
     size_t bad = 0;
@@ -354,8 +511,8 @@ static void table(void)
     check(text && shimmy_scan_table(files, 2, badge, text, need + 1, &error, &bad) == need, "table writes");
     const char *expect =
         "| File | Result | SHA-256 |\n| --- | --- | --- |\n"
-        "| `Game-1.0-Windows-x86_64-Installer.exe` | ![Clean](https://img.shields.io/badge/ClamAV-Clean-brightgreen) | `" H1 "` |\n"
-        "| `Game-1.0-Windows-x86_64-Portable.zip` | ![Clean](https://img.shields.io/badge/ClamAV-Clean-brightgreen) | `" H2 "` |\n";
+        "| `Game-1.0-Windows-x86_64-Installer.exe` | ![Clean](https://img.shields.io/badge/Attestation-Verified-brightgreen) | `" H1 "` |\n"
+        "| `Game-1.0-Windows-x86_64-Portable.zip` | ![Clean](https://img.shields.io/badge/Attestation-Verified-brightgreen) | `" H2 "` |\n";
     check(same(text, expect), "table text");
 
     /* Nothing in the table is clickable. */
@@ -414,6 +571,7 @@ int main(void)
     globs();
     hashing();
     receipts();
+    yarax_receipts();
     table();
     printf("release: %d checks passed\n", g_checks);
     return 0;

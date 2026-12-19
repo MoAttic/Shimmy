@@ -5,8 +5,10 @@
  *   shimmy_release check NAME...                            validate file names, exit 1 on the first refusal
  *   shimmy_release glob PLATFORM KIND EXT                   print the launcher glob for one kind of file
  *   shimmy_release sums FILE...                             print SHA256SUMS lines
- *   shimmy_release table RECEIPT BADGE_URL FILE...          verify a ClamAV receipt, print the scan table
+ *   shimmy_release verify KIND RECEIPT FILE...              verify a receipt, exit 1 on a refusal
+ *   shimmy_release table KIND RECEIPT BADGE_URL FILE...     verify a receipt, print the scan table
  *
+ * KIND is yarax for a YARA-X scan receipt or attestation for a GitHub Artifact Attestations receipt.
  * PLATFORM is windows, linux or android. KIND is installer or portable. EXT is exe, zip, run, tar.gz, AppImage or
  * apk. The scan table holds file names as plain code, a Clean badge image with no link, and SHA-256 hashes. */
 
@@ -22,7 +24,8 @@ static int usage(void)
           "       shimmy_release check NAME...\n"
           "       shimmy_release glob PLATFORM KIND EXT\n"
           "       shimmy_release sums FILE...\n"
-          "       shimmy_release table RECEIPT BADGE_URL FILE...\n",
+          "       shimmy_release verify KIND RECEIPT FILE...\n"
+          "       shimmy_release table KIND RECEIPT BADGE_URL FILE...\n",
           stderr);
     return 2;
 }
@@ -227,35 +230,84 @@ static int cmd_sums(int count, char **paths)
     return status;
 }
 
-static int cmd_table(char **argv, int count)
+/* Reads the receipt and the files, and checks the receipt. kind is yarax or attestation. On success the files and
+ * hashes are returned for the caller to free, on a refusal they are freed and false is returned. */
+static bool verify_receipt(const char *kind, const char *receipt_path, int count, char **paths,
+                           ShimmyScanFile **files_out, char **hashes_out)
 {
-    char *receipt = read_text(argv[0]);
+    bool yarax = strcmp(kind, "yarax") == 0;
+    if (!yarax && strcmp(kind, "attestation") != 0) {
+        fprintf(stderr, "receipt kind is yarax or attestation\n");
+        return false;
+    }
+    char *receipt = read_text(receipt_path);
     ShimmyScanFile *files = (ShimmyScanFile *)calloc((size_t)count, sizeof *files);
     char *hashes = (char *)calloc((size_t)count, 65u);
-    int status = 1;
+    bool ok = false;
     if (!receipt) {
-        fprintf(stderr, "cannot read %s\n", argv[0]);
-    } else if (files && hashes && hash_all(count, argv + 2, files, hashes)) {
+        fprintf(stderr, "cannot read %s\n", receipt_path);
+    } else if (files && hashes && hash_all(count, paths, files, hashes)) {
         size_t bad = 0;
-        ShimmyScanError error = shimmy_clamav_verify(receipt, files, (size_t)count, &bad);
-        if (error != SHIMMY_SCAN_OK) {
-            fprintf(stderr, "receipt refused: %s\n", shimmy_scan_error_text(error));
-            if (error == SHIMMY_SCAN_ERR_MISSING)
-                fprintf(stderr, "file: %s\n", files[bad].name);
+        bool name_it;
+        if (yarax) {
+            ShimmyYaraxError error = shimmy_yarax_verify(receipt, files, (size_t)count, &bad);
+            ok = error == SHIMMY_YARAX_OK;
+            name_it = error == SHIMMY_YARAX_ERR_HASH || error == SHIMMY_YARAX_ERR_DIGEST ||
+                      error == SHIMMY_YARAX_ERR_STATUS || error == SHIMMY_YARAX_ERR_MISSING;
+            if (!ok)
+                fprintf(stderr, "receipt refused: %s\n", shimmy_yarax_error_text(error));
         } else {
-            size_t need = shimmy_scan_table(files, (size_t)count, argv[1], NULL, 0, &error, &bad);
-            char *text = measured(need);
-            if (!text) {
-                fprintf(stderr, "table refused: %s\n", shimmy_scan_error_text(error));
-            } else {
-                shimmy_scan_table(files, (size_t)count, argv[1], text, need + 1, &error, &bad);
-                fputs(text, stdout);
-                free(text);
-                status = 0;
-            }
+            ShimmyAttestError error = shimmy_attestation_verify(receipt, files, (size_t)count, &bad);
+            ok = error == SHIMMY_ATTEST_OK;
+            name_it = error == SHIMMY_ATTEST_ERR_HASH || error == SHIMMY_ATTEST_ERR_DIGEST ||
+                      error == SHIMMY_ATTEST_ERR_STATUS || error == SHIMMY_ATTEST_ERR_MISSING;
+            if (!ok)
+                fprintf(stderr, "receipt refused: %s\n", shimmy_attestation_error_text(error));
         }
+        if (!ok && name_it)
+            fprintf(stderr, "file: %s\n", files[bad].name);
     }
     free(receipt);
+    if (!ok) {
+        free(files);
+        free(hashes);
+        return false;
+    }
+    *files_out = files;
+    *hashes_out = hashes;
+    return true;
+}
+
+static int cmd_verify(char **argv, int count)
+{
+    ShimmyScanFile *files = NULL;
+    char *hashes = NULL;
+    if (!verify_receipt(argv[0], argv[1], count, argv + 2, &files, &hashes))
+        return 1;
+    free(files);
+    free(hashes);
+    return 0;
+}
+
+static int cmd_table(char **argv, int count)
+{
+    ShimmyScanFile *files = NULL;
+    char *hashes = NULL;
+    if (!verify_receipt(argv[0], argv[1], count, argv + 3, &files, &hashes))
+        return 1;
+    int status = 1;
+    ShimmyScanError error = SHIMMY_SCAN_OK;
+    size_t bad = 0;
+    size_t need = shimmy_scan_table(files, (size_t)count, argv[2], NULL, 0, &error, &bad);
+    char *text = measured(need);
+    if (!text) {
+        fprintf(stderr, "table refused: %s\n", shimmy_scan_error_text(error));
+    } else {
+        shimmy_scan_table(files, (size_t)count, argv[2], text, need + 1, &error, &bad);
+        fputs(text, stdout);
+        free(text);
+        status = 0;
+    }
     free(files);
     free(hashes);
     return status;
@@ -274,7 +326,9 @@ int main(int argc, char **argv)
         return cmd_glob(argv + 2);
     if (strcmp(command, "sums") == 0 && argc >= 3)
         return cmd_sums(argc - 2, argv + 2);
-    if (strcmp(command, "table") == 0 && argc >= 5)
-        return cmd_table(argv + 2, argc - 4);
+    if (strcmp(command, "verify") == 0 && argc >= 5)
+        return cmd_verify(argv + 2, argc - 4);
+    if (strcmp(command, "table") == 0 && argc >= 6)
+        return cmd_table(argv + 2, argc - 5);
     return usage();
 }

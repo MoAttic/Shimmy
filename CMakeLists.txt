@@ -266,6 +266,43 @@ if(BUILD_TESTING)
                                               Game-1.2.3-Android-universal.apk)
     add_test(NAME shimmy_release_check_refuses COMMAND shimmy_release check Game-1.2.3-Windows-x86_64.exe)
     set_tests_properties(shimmy_release_check_refuses PROPERTIES WILL_FAIL TRUE)
+    # Both receipts verify and print the same scan table. A good receipt prints it, a refused receipt does not.
+    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" shimmy_license_sha256)
+    set(shimmy_smoke_dir "${CMAKE_CURRENT_BINARY_DIR}/release-smoke")
+    set(shimmy_smoke_badge https://img.shields.io/badge/Clean-brightgreen)
+    set(shimmy_smoke_table
+        "^\\| File \\| Result \\| SHA-256 \\|\n\\| --- \\| --- \\| --- \\|\n\\| `LICENSE` \\| !\\[Clean\\]\\(${shimmy_smoke_badge}\\) \\| `${shimmy_license_sha256}` \\|\n$")
+    set(shimmy_smoke_attest "Provider: GitHub Artifact Attestations\n${shimmy_license_sha256}  LICENSE  ")
+    set(shimmy_smoke_yarax "Scanner: YARA-X\n${shimmy_license_sha256}  LICENSE  ")
+    file(WRITE "${shimmy_smoke_dir}/attest-good.txt" "${shimmy_smoke_attest}verified\nAttestation: smoke\n")
+    file(WRITE "${shimmy_smoke_dir}/attest-failed.txt" "${shimmy_smoke_attest}failed\nAttestation: smoke\n")
+    file(WRITE "${shimmy_smoke_dir}/attest-nobundle.txt" "${shimmy_smoke_attest}verified\n")
+    file(WRITE "${shimmy_smoke_dir}/yarax-good.txt" "${shimmy_smoke_yarax}clean\nMatches: 0\nErrors: 0\n")
+    file(WRITE "${shimmy_smoke_dir}/yarax-match.txt" "${shimmy_smoke_yarax}match\nMatches: 1\nErrors: 0\n")
+    file(WRITE "${shimmy_smoke_dir}/yarax-error.txt" "${shimmy_smoke_yarax}clean\nMatches: 0\nErrors: 1\n")
+    foreach(shimmy_smoke attest-good:attestation yarax-good:yarax)
+        string(REPLACE ":" ";" shimmy_smoke_parts "${shimmy_smoke}")
+        list(GET shimmy_smoke_parts 0 shimmy_smoke_name)
+        list(GET shimmy_smoke_parts 1 shimmy_smoke_kind)
+        add_test(NAME shimmy_release_table_${shimmy_smoke_kind} COMMAND shimmy_release table ${shimmy_smoke_kind}
+                 "${shimmy_smoke_dir}/${shimmy_smoke_name}.txt" ${shimmy_smoke_badge}
+                 "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+        set_tests_properties(shimmy_release_table_${shimmy_smoke_kind} PROPERTIES
+            PASS_REGULAR_EXPRESSION "${shimmy_smoke_table}")
+        add_test(NAME shimmy_release_verify_${shimmy_smoke_kind} COMMAND shimmy_release verify ${shimmy_smoke_kind}
+                 "${shimmy_smoke_dir}/${shimmy_smoke_name}.txt" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+    endforeach()
+    foreach(shimmy_smoke attest-failed:attestation attest-nobundle:attestation yarax-match:yarax yarax-error:yarax
+                         attest-good:yarax yarax-good:attestation attest-good:other)
+        string(REPLACE ":" ";" shimmy_smoke_parts "${shimmy_smoke}")
+        list(GET shimmy_smoke_parts 0 shimmy_smoke_name)
+        list(GET shimmy_smoke_parts 1 shimmy_smoke_kind)
+        add_test(NAME shimmy_release_refuses_${shimmy_smoke_name}_as_${shimmy_smoke_kind}
+                 COMMAND shimmy_release table ${shimmy_smoke_kind} "${shimmy_smoke_dir}/${shimmy_smoke_name}.txt"
+                 ${shimmy_smoke_badge} "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+        set_tests_properties(shimmy_release_refuses_${shimmy_smoke_name}_as_${shimmy_smoke_kind} PROPERTIES
+            WILL_FAIL TRUE)
+    endforeach()
     shimmy_add_c_test(test_shimmy_desktop tests/test_shimmy_desktop.c)
     shimmy_add_c_test(test_shimmy_exec_quote tests/test_shimmy_exec_quote.c)
     shimmy_add_c_test(test_shimmy_wizard tests/test_shimmy_wizard.c)

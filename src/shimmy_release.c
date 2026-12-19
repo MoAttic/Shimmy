@@ -545,69 +545,266 @@ size_t shimmy_release_checksum_line(const char *hex, const char *file_name, char
     return out_done(&o);
 }
 
-/* ---- ClamAV receipt -------------------------------------------------------------------------------------- */
+/* ---- attestation receipt --------------------------------------------------------------------------------- */
 
-static bool ends_with_name(const char *path, size_t path_len, const char *name)
+static bool has_prefix_ci(const char *line, size_t len, const char *prefix)
 {
-    size_t n = strlen(name);
-    if (path_len < n || memcmp(path + path_len - n, name, n) != 0)
+    size_t n = strlen(prefix);
+    if (len < n)
         return false;
-    return path_len == n || path[path_len - n - 1] == '/' || path[path_len - n - 1] == '\\';
+    for (size_t i = 0; i < n; ++i)
+        if (tolower((unsigned char)line[i]) != tolower((unsigned char)prefix[i]))
+            return false;
+    return true;
 }
 
-ShimmyScanError shimmy_clamav_verify(const char *receipt, const ShimmyScanFile *files, size_t count,
-                                     size_t *bad_index)
+/* A line of text with no trailing white space. */
+static bool next_line(const char **cursor, const char **line, size_t *len)
 {
+    if (!**cursor)
+        return false;
+    const char *nl = strchr(*cursor, '\n');
+    size_t n = nl ? (size_t)(nl - *cursor) : strlen(*cursor);
+    *line = *cursor;
+    *cursor = nl ? nl + 1 : *cursor + n;
+    while (n > 0 && isspace((unsigned char)(*line)[n - 1]))
+        --n;
+    *len = n;
+    return true;
+}
+
+/* Whether a line holds a non empty value after a label such as Attestation: */
+static bool has_value(const char *line, size_t len, const char *label)
+{
+    if (!has_prefix_ci(line, len, label))
+        return false;
+    for (size_t i = strlen(label); i < len; ++i)
+        if (!isspace((unsigned char)line[i]))
+            return true;
+    return false;
+}
+
+/* Whether a line holds exactly the value 0 after a label such as Matches: */
+static bool value_is_zero(const char *line, size_t len, const char *label)
+{
+    size_t i = strlen(label);
+    while (i < len && isspace((unsigned char)line[i]))
+        ++i;
+    return len - i == 1 && line[i] == '0';
+}
+
+typedef enum {
+    RC_OK = 0,
+    RC_ARGUMENT,
+    RC_HASH,
+    RC_HEADER,
+    RC_ERROR,
+    RC_MATCH,
+    RC_FORMAT,
+    RC_DIGEST,
+    RC_STATUS,
+    RC_MISSING,
+    RC_EXTRA,
+    RC_TRAILER
+} ReceiptResult;
+
+/* One checker for both receipts. A YARA-X receipt (yarax true) must also close with Matches: 0 and Errors: 0 and
+ * list no file outside the release. An attestation receipt must hold a non empty Attestation: or Bundle: line. */
+static ReceiptResult receipt_verify(const char *receipt, const ShimmyScanFile *files, size_t count,
+                                    size_t *bad_index, bool yarax)
+{
+    const char *header = yarax ? SHIMMY_YARAX_SCANNER : SHIMMY_ATTEST_PROVIDER;
+    const char *ok_status = yarax ? "clean" : "verified";
     if (!receipt || !files || count == 0)
-        return SHIMMY_SCAN_ERR_ARGUMENT;
+        return RC_ARGUMENT;
     for (size_t i = 0; i < count; ++i)
         if (!name_ok(files[i].name) || !shimmy_sha256_hex_ok(files[i].sha256)) {
             if (bad_index)
                 *bad_index = i;
-            return SHIMMY_SCAN_ERR_HASH;
+            return RC_HASH;
         }
-    bool *seen = (bool *)calloc(count, sizeof *seen);
-    if (!seen)
-        return SHIMMY_SCAN_ERR_ARGUMENT;
-    bool infected = false, summary = false, summary_clean = false;
-    const char *line = receipt;
-    while (*line) {
-        const char *nl = strchr(line, '\n');
-        size_t len = nl ? (size_t)(nl - line) : strlen(line);
-        const char *next = nl ? nl + 1 : line + len;
-        while (len > 0 && isspace((unsigned char)line[len - 1]))
-            --len;
-        if (len >= 6 && memcmp(line + len - 6, " FOUND", 6) == 0) {
-            infected = true;
-        } else if (len >= 4 && memcmp(line + len - 4, ": OK", 4) == 0) {
-            for (size_t i = 0; i < count; ++i)
-                if (ends_with_name(line, len - 4, files[i].name))
-                    seen[i] = true;
-        } else if (len >= 15 && memcmp(line, "Infected files:", 15) == 0) {
-            const char *num = line + 15;
-            while (num < line + len && *num == ' ')
-                ++num;
-            summary = true;
-            summary_clean = (line + len - num == 1 && *num == '0');
-        }
-        line = next;
-    }
-    ShimmyScanError result = SHIMMY_SCAN_OK;
-    if (infected) {
-        result = SHIMMY_SCAN_ERR_INFECTED;
-    } else if (!summary || !summary_clean) {
-        result = SHIMMY_SCAN_ERR_SUMMARY;
-    } else {
-        for (size_t i = 0; i < count; ++i)
-            if (!seen[i]) {
-                if (bad_index)
-                    *bad_index = i;
-                result = SHIMMY_SCAN_ERR_MISSING;
+    /* Per file: 1 listed clean, 2 listed with another digest, 4 listed with another status, 8 listed twice. */
+    unsigned char *state = (unsigned char *)calloc(count, 1);
+    if (!state)
+        return RC_ARGUMENT;
+
+    const size_t header_len = strlen(header), status_want = strlen(ok_status);
+    ReceiptResult result = RC_OK;
+    bool first = true, error_line = false, match_line = false, malformed = false, extra = false;
+    bool bundle = false, matches_zero = false, errors_zero = false;
+    const char *cursor = receipt, *line;
+    size_t len;
+    while (next_line(&cursor, &line, &len)) {
+        if (len == 0)
+            continue;
+        if (first) {
+            first = false;
+            if (len != header_len || memcmp(line, header, header_len) != 0) {
+                result = RC_HEADER;
                 break;
             }
+            continue;
+        }
+        if (has_prefix_ci(line, len, "error:")) {
+            error_line = true;
+        } else if (yarax && has_prefix_ci(line, len, "errors:")) {
+            if (value_is_zero(line, len, "errors:"))
+                errors_zero = true;
+            else
+                error_line = true;
+        } else if (yarax && has_prefix_ci(line, len, "match:")) {
+            match_line = true;
+        } else if (yarax && has_prefix_ci(line, len, "matches:")) {
+            if (value_is_zero(line, len, "matches:"))
+                matches_zero = true;
+            else
+                match_line = true;
+        } else if (!yarax && (has_value(line, len, "Attestation:") || has_value(line, len, "Bundle:"))) {
+            bundle = true;
+        } else if (len > 66 && line[64] == ' ' && line[65] == ' ') {
+            char hex[65];
+            memcpy(hex, line, 64);
+            hex[64] = '\0';
+            if (!shimmy_sha256_hex_ok(hex))
+                continue; /* not a file line */
+            /* The name runs to the last two spaces, the status follows them. */
+            size_t split = len;
+            while (split > 66 && !(line[split - 1] == ' ' && line[split - 2] == ' '))
+                --split;
+            if (split <= 68) {
+                malformed = true;
+                continue;
+            }
+            const char *name = line + 66;
+            size_t name_len = split - 2 - 66;
+            const char *status = line + split;
+            size_t status_len = len - split;
+            bool listed = false;
+            for (size_t i = 0; i < count; ++i) {
+                if (strlen(files[i].name) != name_len || memcmp(files[i].name, name, name_len) != 0)
+                    continue;
+                listed = true;
+                if (state[i] & 1)
+                    state[i] |= 8;
+                if (strcmp(files[i].sha256, hex) != 0)
+                    state[i] |= 2;
+                else if (status_len != status_want || memcmp(status, ok_status, status_want) != 0)
+                    state[i] |= 4;
+                else
+                    state[i] |= 1;
+            }
+            if (!listed)
+                extra = true;
+        }
     }
-    free(seen);
+    if (result == RC_OK) {
+        if (first)
+            result = RC_HEADER;
+        else if (error_line)
+            result = RC_ERROR;
+        else if (match_line)
+            result = RC_MATCH;
+        else if (malformed)
+            result = RC_FORMAT;
+    }
+    for (size_t i = 0; result == RC_OK && i < count; ++i) {
+        ReceiptResult bad = RC_OK;
+        if (state[i] & 2)
+            bad = RC_DIGEST;
+        else if (state[i] & 4)
+            bad = RC_STATUS;
+        else if (!(state[i] & 1))
+            bad = RC_MISSING;
+        else if (yarax && (state[i] & 8))
+            bad = RC_FORMAT;
+        if (bad != RC_OK) {
+            result = bad;
+            if (bad_index)
+                *bad_index = i;
+        }
+    }
+    if (result == RC_OK && yarax && extra)
+        result = RC_EXTRA;
+    if (result == RC_OK && (yarax ? !(matches_zero && errors_zero) : !bundle))
+        result = RC_TRAILER;
+    free(state);
     return result;
+}
+
+ShimmyYaraxError shimmy_yarax_verify(const char *receipt, const ShimmyScanFile *files, size_t count,
+                                     size_t *bad_index)
+{
+    switch (receipt_verify(receipt, files, count, bad_index, true)) {
+    case RC_OK: return SHIMMY_YARAX_OK;
+    case RC_HASH: return SHIMMY_YARAX_ERR_HASH;
+    case RC_HEADER: return SHIMMY_YARAX_ERR_SCANNER;
+    case RC_ERROR: return SHIMMY_YARAX_ERR_ERROR;
+    case RC_MATCH: return SHIMMY_YARAX_ERR_MATCH;
+    case RC_FORMAT: return SHIMMY_YARAX_ERR_FORMAT;
+    case RC_DIGEST: return SHIMMY_YARAX_ERR_DIGEST;
+    case RC_STATUS: return SHIMMY_YARAX_ERR_STATUS;
+    case RC_MISSING: return SHIMMY_YARAX_ERR_MISSING;
+    case RC_EXTRA: return SHIMMY_YARAX_ERR_EXTRA;
+    case RC_TRAILER: return SHIMMY_YARAX_ERR_SUMMARY;
+    case RC_ARGUMENT: break;
+    }
+    return SHIMMY_YARAX_ERR_ARGUMENT;
+}
+
+ShimmyAttestError shimmy_attestation_verify(const char *receipt, const ShimmyScanFile *files, size_t count,
+                                            size_t *bad_index)
+{
+    switch (receipt_verify(receipt, files, count, bad_index, false)) {
+    case RC_OK: return SHIMMY_ATTEST_OK;
+    case RC_HASH: return SHIMMY_ATTEST_ERR_HASH;
+    case RC_HEADER: return SHIMMY_ATTEST_ERR_PROVIDER;
+    case RC_ERROR: return SHIMMY_ATTEST_ERR_ERROR;
+    case RC_FORMAT: return SHIMMY_ATTEST_ERR_FORMAT;
+    case RC_DIGEST: return SHIMMY_ATTEST_ERR_DIGEST;
+    case RC_STATUS: return SHIMMY_ATTEST_ERR_STATUS;
+    case RC_MISSING: return SHIMMY_ATTEST_ERR_MISSING;
+    case RC_TRAILER: return SHIMMY_ATTEST_ERR_BUNDLE;
+    case RC_MATCH:
+    case RC_EXTRA:
+    case RC_ARGUMENT: break;
+    }
+    return SHIMMY_ATTEST_ERR_ARGUMENT;
+}
+
+const char *shimmy_yarax_error_text(ShimmyYaraxError error)
+{
+    switch (error) {
+    case SHIMMY_YARAX_OK: return "ok";
+    case SHIMMY_YARAX_ERR_ARGUMENT: return "missing input";
+    case SHIMMY_YARAX_ERR_HASH: return "a file has a bad name or SHA-256";
+    case SHIMMY_YARAX_ERR_SCANNER: return "the receipt does not open with the scanner header";
+    case SHIMMY_YARAX_ERR_ERROR: return "the scan reported an error";
+    case SHIMMY_YARAX_ERR_MATCH: return "a rule matched";
+    case SHIMMY_YARAX_ERR_FORMAT: return "a file line is not digest, name and status, or a file is listed twice";
+    case SHIMMY_YARAX_ERR_DIGEST: return "a file is listed with another digest";
+    case SHIMMY_YARAX_ERR_STATUS: return "a file is not clean";
+    case SHIMMY_YARAX_ERR_MISSING: return "a file is not in the receipt";
+    case SHIMMY_YARAX_ERR_EXTRA: return "the receipt lists a file that is not in the release";
+    case SHIMMY_YARAX_ERR_SUMMARY: return "the receipt lacks Matches: 0 or Errors: 0";
+    }
+    return "unknown error";
+}
+
+const char *shimmy_attestation_error_text(ShimmyAttestError error)
+{
+    switch (error) {
+    case SHIMMY_ATTEST_OK: return "ok";
+    case SHIMMY_ATTEST_ERR_ARGUMENT: return "missing input";
+    case SHIMMY_ATTEST_ERR_HASH: return "a file has a bad name or SHA-256";
+    case SHIMMY_ATTEST_ERR_PROVIDER: return "the receipt does not open with the provider header";
+    case SHIMMY_ATTEST_ERR_ERROR: return "the receipt holds an error line";
+    case SHIMMY_ATTEST_ERR_FORMAT: return "a file line is not digest, name and status";
+    case SHIMMY_ATTEST_ERR_DIGEST: return "a file is listed with another digest";
+    case SHIMMY_ATTEST_ERR_STATUS: return "a file is not verified";
+    case SHIMMY_ATTEST_ERR_MISSING: return "a file is not in the receipt";
+    case SHIMMY_ATTEST_ERR_BUNDLE: return "the receipt has no attestation bundle or id";
+    }
+    return "unknown error";
 }
 
 const char *shimmy_scan_error_text(ShimmyScanError error)
@@ -615,9 +812,6 @@ const char *shimmy_scan_error_text(ShimmyScanError error)
     switch (error) {
     case SHIMMY_SCAN_OK: return "ok";
     case SHIMMY_SCAN_ERR_ARGUMENT: return "missing or refused input";
-    case SHIMMY_SCAN_ERR_MISSING: return "a file has no OK line in the receipt";
-    case SHIMMY_SCAN_ERR_INFECTED: return "the receipt reports an infected file";
-    case SHIMMY_SCAN_ERR_SUMMARY: return "the receipt has no clean Infected files summary";
     case SHIMMY_SCAN_ERR_HASH: return "a file has a bad name or SHA-256";
     }
     return "unknown error";

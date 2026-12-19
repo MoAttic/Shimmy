@@ -129,19 +129,71 @@ typedef struct {
 } ShimmyScanFile;
 
 typedef enum {
+    SHIMMY_YARAX_OK = 0,
+    SHIMMY_YARAX_ERR_ARGUMENT,
+    SHIMMY_YARAX_ERR_HASH,       /* a file with a bad name or a digest that is not 64 lowercase hex digits, index set */
+    SHIMMY_YARAX_ERR_SCANNER,    /* the first line is not the scanner header */
+    SHIMMY_YARAX_ERR_ERROR,      /* the receipt holds an error line or an Errors count that is not 0 */
+    SHIMMY_YARAX_ERR_MATCH,      /* the receipt holds a match line or a Matches count that is not 0 */
+    SHIMMY_YARAX_ERR_FORMAT,     /* a file line that is not digest, name and status */
+    SHIMMY_YARAX_ERR_DIGEST,     /* a file listed with another digest, the index is set */
+    SHIMMY_YARAX_ERR_STATUS,     /* a file whose status is not clean, the index is set */
+    SHIMMY_YARAX_ERR_MISSING,    /* a file the receipt does not list, the index is set */
+    SHIMMY_YARAX_ERR_EXTRA,      /* the receipt lists a file that is not in the release */
+    SHIMMY_YARAX_ERR_SUMMARY     /* no Matches: 0 line or no Errors: 0 line */
+} ShimmyYaraxError;
+
+/* The scanner header a YARA-X receipt opens with. */
+#define SHIMMY_YARAX_SCANNER "Scanner: YARA-X"
+
+/* Checks a plain text YARA-X scan receipt against the files of a release. The receipt reads:
+ *
+ *   Scanner: YARA-X
+ *   <64 lowercase hex digits>  <file name>  clean         one line for each release file
+ *   Matches: 0
+ *   Errors: 0
+ *
+ * Every file needs exactly one clean line with its digest, and the receipt lists no file outside the release.
+ * No line may start with Match: or Error:, and the Matches and Errors counts must be 0. Other lines, such as a
+ * Ruleset: line, are ignored. bad_index may be NULL. */
+ShimmyYaraxError shimmy_yarax_verify(const char *receipt, const ShimmyScanFile *files, size_t count,
+                                     size_t *bad_index);
+const char *shimmy_yarax_error_text(ShimmyYaraxError error);
+
+typedef enum {
+    SHIMMY_ATTEST_OK = 0,
+    SHIMMY_ATTEST_ERR_ARGUMENT,
+    SHIMMY_ATTEST_ERR_HASH,      /* a file with a bad name or a digest that is not 64 lowercase hex digits, index set */
+    SHIMMY_ATTEST_ERR_PROVIDER,  /* the first line is not the provider header */
+    SHIMMY_ATTEST_ERR_ERROR,     /* the receipt holds an error line */
+    SHIMMY_ATTEST_ERR_FORMAT,    /* a file line that is not digest, name and status */
+    SHIMMY_ATTEST_ERR_DIGEST,    /* a file listed with another digest, the index is set */
+    SHIMMY_ATTEST_ERR_STATUS,    /* a file whose status is not verified, the index is set */
+    SHIMMY_ATTEST_ERR_MISSING,   /* a file the receipt does not list, the index is set */
+    SHIMMY_ATTEST_ERR_BUNDLE     /* no attestation bundle or id, or an empty one */
+} ShimmyAttestError;
+
+/* The provider header a receipt opens with. */
+#define SHIMMY_ATTEST_PROVIDER "Provider: GitHub Artifact Attestations"
+
+/* Checks a plain text attestation receipt against the files of a release. The receipt reads:
+ *
+ *   Provider: GitHub Artifact Attestations
+ *   <64 lowercase hex digits>  <file name>  verified      one line for each release file
+ *   Attestation: <bundle path or id>                      or Bundle: <bundle path or id>
+ *
+ * Every file needs a line with its exact digest and the status verified. No line may start with Error:, and the
+ * bundle or id must not be empty. Other lines are ignored. bad_index may be NULL. */
+ShimmyAttestError shimmy_attestation_verify(const char *receipt, const ShimmyScanFile *files, size_t count,
+                                            size_t *bad_index);
+const char *shimmy_attestation_error_text(ShimmyAttestError error);
+
+typedef enum {
     SHIMMY_SCAN_OK = 0,
     SHIMMY_SCAN_ERR_ARGUMENT,
-    SHIMMY_SCAN_ERR_MISSING,     /* a file the receipt does not list as OK, the index is set */
-    SHIMMY_SCAN_ERR_INFECTED,    /* the receipt lists a FOUND line */
-    SHIMMY_SCAN_ERR_SUMMARY,     /* no Infected files line, or one that is not 0 */
-    SHIMMY_SCAN_ERR_HASH         /* a hash that is not 64 lowercase hex digits, the index is set */
+    SHIMMY_SCAN_ERR_HASH         /* a name or a hash that is refused, the index is set */
 } ShimmyScanError;
 
-/* Checks a ClamAV receipt, the text clamscan prints, against the files of a release. Each file needs a line
- * name: OK, where name is the file name or a path that ends in it. No line may end in FOUND, and the summary must
- * say Infected files: 0. bad_index may be NULL. */
-ShimmyScanError shimmy_clamav_verify(const char *receipt, const ShimmyScanFile *files, size_t count,
-                                     size_t *bad_index);
 const char *shimmy_scan_error_text(ShimmyScanError error);
 
 /* The Markdown virus scan table. Each row holds the file name in backticks, a Clean badge image, and the SHA-256 in
