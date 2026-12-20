@@ -33,7 +33,10 @@ if(SHIMMY_BUILD_RUNTIME)
     add_library(shimmy_runtime STATIC
         runtime/src/video.c runtime/src/audio.c runtime/src/input.c
         runtime/src/clock.c runtime/src/files.c runtime/src/config.c
-        runtime/src/cpu_budget.c)
+        runtime/src/cpu_budget.c runtime/src/ui_layout.c)
+    if(UNIX)
+        target_link_libraries(shimmy_runtime PUBLIC m)
+    endif()
     target_include_directories(shimmy_runtime PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>)
@@ -392,6 +395,18 @@ if(BUILD_TESTING)
         target_compile_options(test_shimmy_runtime_cpu PRIVATE /W4 /D_CRT_SECURE_NO_WARNINGS)
     endif()
     add_test(NAME test_shimmy_runtime_cpu COMMAND test_shimmy_runtime_cpu)
+    # The layout math is pure C11, so its test compiles the source directly with no SDL.
+    add_executable(test_shimmy_ui_layout tests/test_shimmy_ui_layout.c runtime/src/ui_layout.c)
+    target_include_directories(test_shimmy_ui_layout PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    if(UNIX)
+        target_link_libraries(test_shimmy_ui_layout PRIVATE m)
+    endif()
+    if(NOT MSVC)
+        target_compile_options(test_shimmy_ui_layout PRIVATE -Wall -Wextra -Werror)
+    else()
+        target_compile_options(test_shimmy_ui_layout PRIVATE /W4 /D_CRT_SECURE_NO_WARNINGS)
+    endif()
+    add_test(NAME test_shimmy_ui_layout COMMAND test_shimmy_ui_layout)
     shimmy_add_c_test(test_shimmy_paths tests/test_shimmy_paths.c "${SHIMMY_TEST_SCRATCH}/paths")
     shimmy_add_c_test(test_shimmy_crash tests/test_shimmy_crash.c "${SHIMMY_TEST_SCRATCH}/crash")
     shimmy_add_c_test(test_shimmy_uninstall tests/test_shimmy_uninstall.c "${SHIMMY_TEST_SCRATCH}/uninstall")
