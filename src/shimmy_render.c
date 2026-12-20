@@ -591,8 +591,12 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
 
     /* 5-step progress rail on sidebar */
     int rail_y = 176;
+    int rail_n = 0;
     for (int i = 0; i < (int)SHIMMY_STEP_COUNT; ++i) {
         ShimmyWizardStep s = (ShimmyWizardStep)i;
+        /* An in place first run has no options page, so the rail leaves it out. */
+        if (state->in_place && s == SHIMMY_STEP_OPTIONS)
+            continue;
         bool active = (s == state->step);
         bool done = (i < (int)state->step) || (state->step == SHIMMY_STEP_COMPLETE && state->install_succeeded);
 
@@ -605,8 +609,8 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
         uint32_t dot_bg = active ? accent : (done ? 0x16A34Au : 0x262E40u);
         shimmy_draw_rounded_rect(rgba_out, width, height, dot, 12, 0xFF000000u | dot_bg);
 
-        char num[4];
-        snprintf(num, sizeof num, "%d", i + 1);
+        char num[16];
+        snprintf(num, sizeof num, "%d", ++rail_n);
         uint32_t num_fg = active ? contrast_text_for_rgb(accent) : (done ? 0xFFFFFFu : 0x94A3B8u);
         shimmy_draw_text(ctx, rgba_out, width, height, dot.x + 8, dot.y + 5, 13, num_fg, num, 14);
 
@@ -663,6 +667,12 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
                                                  : "Select original game media to continue.";
         shimmy_draw_text(ctx, rgba_out, width, height, status_box.x + 14, status_box.y + 20, 14, s_fg,
                          msg, status_box.w - 28);
+        if (state->in_place) {
+            char where[SHIMMY_PATH_MAX + 32];
+            snprintf(where, sizeof where, "Extracts into: %s", state->install_dir);
+            shimmy_draw_text(ctx, rgba_out, width, height, cx, status_box.y + status_box.h + 16, 13, 0x475569u,
+                             where, cw);
+        }
     } else if (state->step == SHIMMY_STEP_OPTIONS) {
         shimmy_draw_text(ctx, rgba_out, width, height, cx, body_y, 14, 0x1E293Bu, "Install folder", cw);
 

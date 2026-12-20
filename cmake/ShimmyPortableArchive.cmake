@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: MIT
+# Packages the canonical Portable archive for a game, named like shimmy_release names it:
+#
+#   Windows  <Product>-<Version>-Windows-x86_64-Portable.zip
+#   Linux    <Product>-<Version>-Linux-x86_64-Portable.tar.gz
+#
+# The archive holds four files at its top level: the clean game binary, portable.txt, README.txt
+# and LICENSE. portable.txt beside the binary makes the game extract and save in that folder.
+#
+# Two ways in, one file:
+#   include() it, then call shimmy_add_portable_archive(...) from a build.
+#   cmake -DPRODUCT=... -P cmake/ShimmyPortableArchive.cmake builds one archive right now.
+#
+# Inputs: PRODUCT, VERSION, PLATFORM (windows or linux), BINARY (file path), LICENSE (file path),
+# OUTPUT_DIR, and optional README (file path, a default text is written when absent), TITLE
+# (display name for the default README, defaults to PRODUCT), ARCH (x86_64 only), NAME_CASE
+# (canonical, the default, or lower for names such as Game-1.2.3-linux-x86_64-portable.tar.gz) and TARGET.
+#
+# shimmy_add_portable_archive(TARGET t PRODUCT p VERSION v PLATFORM windows|linux
+#                             BINARY file LICENSE file OUTPUT_DIR dir [README file] [TITLE text]
+#                             [NAME_CASE canonical|lower] [DEPENDS target...])
+# sets <TARGET>_OUTPUT in the caller's scope to the archive path.
+
+include_guard(GLOBAL)
+cmake_policy(SET CMP0054 NEW)
+
+set(SHIMMY_PORTABLE_MARKER_TEXT
+"This file selects Portable mode.
+Every save, setting and crash report stays in the user folder beside the game.
+Delete this file to use the Standard per-user folders instead.
+")
+
+# Answers the archive file name in out_var. name_case is canonical (Windows-x86_64-Portable) or
+# lower (windows-x86_64-portable, the spelling a game may already use for its installers).
+function(shimmy_portable_archive_name out_var product version platform name_case)
+    string(TOLOWER "${platform}" platform_l)
+    if(platform_l STREQUAL "windows")
+        set(tail "Windows-x86_64-Portable.zip")
+    elseif(platform_l STREQUAL "linux")
+        set(tail "Linux-x86_64-Portable.tar.gz")
+    else()
+        message(FATAL_ERROR "ShimmyPortableArchive: PLATFORM must be windows or linux, not '${platform}'")
+    endif()
+    if("${name_case}" STREQUAL "lower")
+        string(TOLOWER "${tail}" tail)
+    elseif(NOT "${name_case}" STREQUAL "" AND NOT "${name_case}" STREQUAL "canonical")
+        message(FATAL_ERROR "ShimmyPortableArchive: NAME_CASE must be canonical or lower, not '${name_case}'")
+    endif()
+    set(${out_var} "${product}-${version}-${tail}" PARENT_SCOPE)
+endfunction()
+
+# Builds the archive now. Used by the script entry and by the custom command.
+function(shimmy_portable_archive_build)
+    foreach(var PRODUCT VERSION PLATFORM BINARY LICENSE OUTPUT_DIR)
+        if(NOT ${var})
+            message(FATAL_ERROR "ShimmyPortableArchive: ${var} is required")
+        endif()
+    endforeach()
+    foreach(var BINARY LICENSE)
+        if(NOT EXISTS "${${var}}")
+            message(FATAL_ERROR "ShimmyPortableArchive: ${var} file not found: ${${var}}")
+        endif()
+    endforeach()
+    if(NOT VERSION MATCHES "^[0-9]")
+        message(FATAL_ERROR "ShimmyPortableArchive: VERSION must start with a digit, not '${VERSION}'")
+    endif()
+    if(DEFINED ARCH AND NOT "${ARCH}" STREQUAL "" AND NOT "${ARCH}" STREQUAL "x86_64")
+        message(FATAL_ERROR "ShimmyPortableArchive: only x86_64 is packaged, not '${ARCH}'")
+    endif()
+
+    shimmy_portable_archive_name(archive_name "${PRODUCT}" "${VERSION}" "${PLATFORM}" "${NAME_CASE}")
+    string(TOLOWER "${PLATFORM}" platform_l)
+    if(TITLE)
+        set(title "${TITLE}")
+    else()
+        set(title "${PRODUCT}")
+    endif()
+
+    set(stage "${OUTPUT_DIR}/.portable-stage-${PRODUCT}")
+    file(REMOVE_RECURSE "${stage}")
+    file(MAKE_DIRECTORY "${stage}")
+    get_filename_component(binary_name "${BINARY}" NAME)
+    file(COPY "${BINARY}" DESTINATION "${stage}")
+    file(COPY "${LICENSE}" DESTINATION "${stage}")
+    get_filename_component(license_name "${LICENSE}" NAME)
+    if(NOT license_name STREQUAL "LICENSE")
+        file(RENAME "${stage}/${license_name}" "${stage}/LICENSE")
+    endif()
+    file(WRITE "${stage}/portable.txt" "${SHIMMY_PORTABLE_MARKER_TEXT}")
+    if(README AND EXISTS "${README}")
+        file(COPY_FILE "${README}" "${stage}/README.txt")
+    else()
+        file(WRITE "${stage}/README.txt"
+"${title} ${VERSION} Portable
+
+Run ${binary_name}. portable.txt sits beside it, so the game keeps everything in this folder.
+On the first run the game looks here for your own game media and extracts it beside the binary.
+Saves and settings stay in the user folder. Delete portable.txt to use the per-user folders instead.
+Keep your saves when you update: unpack the new archive over this folder.
+")
+    endif()
+
+    set(archive "${OUTPUT_DIR}/${archive_name}")
+    file(REMOVE "${archive}")
+    if(platform_l STREQUAL "windows")
+        set(format zip)
+        set(flags cf)
+    else()
+        set(format gnutar)
+        set(flags czf)
+    endif()
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E tar ${flags} "${archive}" --format=${format} "--mtime=2020-01-01 00:00:00 UTC"
+                "${binary_name}" portable.txt README.txt LICENSE
+        WORKING_DIRECTORY "${stage}"
+        RESULT_VARIABLE rc
+        ERROR_VARIABLE err
+    )
+    file(REMOVE_RECURSE "${stage}")
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "ShimmyPortableArchive: packing ${archive_name} failed: ${err}")
+    endif()
+    message(STATUS "Packed ${archive}")
+endfunction()
+
+function(shimmy_add_portable_archive)
+    cmake_parse_arguments(PA "" "TARGET;PRODUCT;VERSION;PLATFORM;BINARY;LICENSE;OUTPUT_DIR;README;TITLE;NAME_CASE" "DEPENDS" ${ARGN})
+    foreach(var TARGET PRODUCT VERSION PLATFORM BINARY LICENSE OUTPUT_DIR)
+        if(NOT PA_${var})
+            message(FATAL_ERROR "shimmy_add_portable_archive requires ${var}")
+        endif()
+    endforeach()
+    shimmy_portable_archive_name(archive_name "${PA_PRODUCT}" "${PA_VERSION}" "${PA_PLATFORM}" "${PA_NAME_CASE}")
+    set(output "${PA_OUTPUT_DIR}/${archive_name}")
+    if(TARGET ${PA_BINARY})
+        set(binary_arg "$<TARGET_FILE:${PA_BINARY}>")
+        set(binary_dep ${PA_BINARY})
+    else()
+        set(binary_arg "${PA_BINARY}")
+        set(binary_dep "${PA_BINARY}")
+    endif()
+    set(script_args
+        "-DPRODUCT=${PA_PRODUCT}" "-DVERSION=${PA_VERSION}" "-DPLATFORM=${PA_PLATFORM}"
+        "-DBINARY=${binary_arg}" "-DLICENSE=${PA_LICENSE}" "-DOUTPUT_DIR=${PA_OUTPUT_DIR}")
+    set(file_deps "${PA_LICENSE}")
+    if(PA_README)
+        list(APPEND script_args "-DREADME=${PA_README}")
+        list(APPEND file_deps "${PA_README}")
+    endif()
+    if(PA_TITLE)
+        list(APPEND script_args "-DTITLE=${PA_TITLE}")
+    endif()
+    if(PA_NAME_CASE)
+        list(APPEND script_args "-DNAME_CASE=${PA_NAME_CASE}")
+    endif()
+    add_custom_command(
+        OUTPUT "${output}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${PA_OUTPUT_DIR}"
+        COMMAND "${CMAKE_COMMAND}" ${script_args} -P "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
+        DEPENDS ${binary_dep} ${file_deps} ${PA_DEPENDS} "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
+        COMMENT "Packing Portable archive: ${archive_name}"
+        VERBATIM
+    )
+    add_custom_target(${PA_TARGET} ALL DEPENDS "${output}")
+    set(${PA_TARGET}_OUTPUT "${output}" PARENT_SCOPE)
+endfunction()
+
+if(CMAKE_SCRIPT_MODE_FILE AND CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
+    shimmy_portable_archive_build()
+endif()

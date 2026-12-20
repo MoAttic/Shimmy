@@ -367,6 +367,27 @@ int main(void)
     check(memcmp(px_pos, px_neu, 3) != 0 && memcmp(px_neu, px_warn, 3) != 0,
           "all three version badge tones are visually distinct");
 
+    /* In place first run: the sidebar rail leaves out Install Options, so Complete moves up a slot. */
+    {
+        ShimmyGameDescriptor in_place_desc = desc;
+        in_place_desc.first_run_dir = ".";
+        ShimmyWizardState ist;
+        shimmy_wizard_init(&ist, &in_place_desc);
+        check(ist.in_place, "first_run_dir makes the wizard state in place");
+        ShimmyRenderLayout nl, il;
+        uint8_t normal_slot4[4], in_slot3[4], in_slot4[4];
+        st.step = SHIMMY_STEP_COMPLETE;
+        ist.step = SHIMMY_STEP_COMPLETE;
+        check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &nl), "render the normal Complete step");
+        get_pixel(rgba, w, 18, 176 + 46 * 4 + 12, normal_slot4);
+        check(shimmy_render_wizard(ctx, &ist, NULL, rgba, w, h, &il), "render the in place Complete step");
+        get_pixel(rgba, w, 18, 176 + 46 * 3 + 12, in_slot3);
+        get_pixel(rgba, w, 18, 176 + 46 * 4 + 12, in_slot4);
+        check(memcmp(normal_slot4, in_slot3, 3) == 0, "in place Complete takes the fourth rail slot");
+        check(memcmp(normal_slot4, in_slot4, 3) != 0, "the fifth rail slot is empty in place");
+        shimmy_wizard_destroy(&ist);
+    }
+
     shimmy_wizard_destroy(&st);
     shimmy_render_destroy(ctx);
     free(rgba);

@@ -56,6 +56,9 @@ typedef struct {
 
     char install_dir[SHIMMY_PATH_MAX];
     bool portable_mode;
+    /* In place first run: desc->first_run_dir is the target. The install folder and shortcut
+     * options are skipped, Parsing leads straight to the extract and shortcuts are never made. */
+    bool in_place;
     bool create_desktop_shortcut;
     bool create_menu_shortcut;
     bool launch_on_finish;

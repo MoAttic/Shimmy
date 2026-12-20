@@ -155,6 +155,11 @@ struct ShimmyGameDescriptor {
     /* Optional. Extracts the whole set in one call and wins over extract_media when set. A
      * single-media descriptor gets a one-path set. NULL falls back to extract_media per item. */
     ShimmyExtractMediaSetFn extract_media_set;
+
+    /* Optional. When set, the wizard runs in place: it skips the install folder and the shortcut
+     * options, extracts straight into this folder and launches in process. shimmy_firstrun_ensure
+     * sets it on its private copy of the descriptor. A game leaves it NULL. */
+    const char *first_run_dir;
 };
 
 typedef struct {

@@ -90,6 +90,7 @@ set(SHIMMY_SOURCES
     src/shimmy_png.c
     src/shimmy_fs.c
     src/shimmy_paths.c
+    src/shimmy_firstrun.c
     src/shimmy_crash.c
     src/shimmy_crash_record.c
     src/shimmy_crash_ui.c
@@ -268,6 +269,9 @@ if(UNIX AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
     include(cmake/ShimmyRunBundle.cmake)
 endif()
 
+# shimmy_add_portable_archive packs the canonical Windows zip or Linux tar.gz Portable archive.
+include(cmake/ShimmyPortableArchive.cmake)
+
 include(CTest)
 if(BUILD_TESTING)
     function(shimmy_add_c_test test_name source_file)
@@ -408,6 +412,12 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME test_shimmy_ui_layout COMMAND test_shimmy_ui_layout)
     shimmy_add_c_test(test_shimmy_paths tests/test_shimmy_paths.c "${SHIMMY_TEST_SCRATCH}/paths")
+    shimmy_add_c_test(test_shimmy_firstrun tests/test_shimmy_firstrun.c "${SHIMMY_TEST_SCRATCH}/firstrun")
+    if(UNIX)
+        shimmy_add_c_test(test_shimmy_portable_archive tests/test_shimmy_portable_archive.c
+            "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyPortableArchive.cmake"
+            "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${SHIMMY_TEST_SCRATCH}/portable-archive")
+    endif()
     shimmy_add_c_test(test_shimmy_crash tests/test_shimmy_crash.c "${SHIMMY_TEST_SCRATCH}/crash")
     shimmy_add_c_test(test_shimmy_uninstall tests/test_shimmy_uninstall.c "${SHIMMY_TEST_SCRATCH}/uninstall")
     shimmy_add_c_test(test_shimmy_dialog tests/test_shimmy_dialog.c "${SHIMMY_TEST_SCRATCH}/dialog")

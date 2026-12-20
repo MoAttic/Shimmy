@@ -33,8 +33,17 @@ void shimmy_wizard_init(ShimmyWizardState *state, const ShimmyGameDescriptor *de
     state->create_menu_shortcut = true;
     state->launch_on_finish = true;
 
-    if (desc && desc->id)
+    if (desc && desc->first_run_dir && desc->first_run_dir[0]) {
+        /* In place first run: the target is fixed, shortcuts are never made and the portable marker
+         * follows the folder, not a checkbox. */
+        state->in_place = true;
+        state->create_desktop_shortcut = false;
+        state->create_menu_shortcut = false;
+        snprintf(state->install_dir, sizeof state->install_dir, "%s", desc->first_run_dir);
+        state->portable_mode = shimmy_paths_detect_mode(state->install_dir) == SHIMMY_INSTALL_PORTABLE;
+    } else if (desc && desc->id) {
         shimmy_desktop_default_install_dir(desc->id, state->install_dir, sizeof state->install_dir);
+    }
 
     shimmy_wizard_refresh_version(state);
 }
@@ -69,7 +78,9 @@ bool shimmy_wizard_success_text(const ShimmyWizardState *state, char *out, size_
     out[0] = '\0';
     if (!state || state->step != SHIMMY_STEP_COMPLETE || !state->install_succeeded)
         return false;
-    snprintf(out, out_cap, "%s has been successfully installed.", shimmy_display_title(state->desc));
+    snprintf(out, out_cap, state->in_place ? "%s has been extracted and is ready to play."
+                                           : "%s has been successfully installed.",
+             shimmy_display_title(state->desc));
     return true;
 }
 
@@ -339,7 +350,7 @@ void shimmy_wizard_media_row_text(const ShimmyMediaItem *item, char *out, size_t
 
 void shimmy_wizard_set_destination(ShimmyWizardState *state, const char *install_dir)
 {
-    if (!state)
+    if (!state || state->in_place)
         return;
     if (install_dir && install_dir[0])
         snprintf(state->install_dir, sizeof state->install_dir, "%s", install_dir);
@@ -559,6 +570,8 @@ const char *shimmy_wizard_next_label(const ShimmyWizardState *state)
     if (!state)
         return "Next";
     switch (state->step) {
+    case SHIMMY_STEP_PARSING:
+        return state->in_place ? "Extract" : "Next";
     case SHIMMY_STEP_OPTIONS:
         return "Install";
     case SHIMMY_STEP_COMPLETE:
@@ -604,6 +617,9 @@ bool shimmy_wizard_go_next(ShimmyWizardState *state)
         return false;
     if (state->step < SHIMMY_STEP_COMPLETE) {
         state->step = (ShimmyWizardStep)((int)state->step + 1);
+        /* An in place first run has no options page: Parsing leads straight to the extract. */
+        if (state->in_place && state->step == SHIMMY_STEP_OPTIONS)
+            state->step = SHIMMY_STEP_INSTALL;
         if (state->step == SHIMMY_STEP_PARSING)
             shimmy_wizard_parse_reset(state);
         if (state->step == SHIMMY_STEP_OPTIONS)
@@ -799,7 +815,7 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
     shimmy_desktop_uninstall(stage_dir, NULL, 0, true, NULL, 0);
 
     report_progress(&bridge, 82, "Installing standalone game binary...");
-    if (desc->install_binary) {
+    if (desc->install_binary && !state->in_place) {
         if (!desc->install_binary(desc, state->install_dir, effective_edition,
                                   err, sizeof err, desc->userdata)) {
             snprintf(state->error_message, sizeof state->error_message,
@@ -810,9 +826,15 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
         }
     }
 
-    shimmy_desktop_clean_binary_path(desc, state->install_dir,
-                                     state->installed_binary_path,
-                                     sizeof state->installed_binary_path);
+    if (state->in_place) {
+        /* The running binary is already in place. */
+        if (!shimmy_paths_binary_path(state->installed_binary_path, sizeof state->installed_binary_path))
+            shimmy_desktop_clean_binary_path(desc, state->install_dir, state->installed_binary_path,
+                                             sizeof state->installed_binary_path);
+    } else {
+        shimmy_desktop_clean_binary_path(desc, state->install_dir, state->installed_binary_path,
+                                         sizeof state->installed_binary_path);
+    }
 
     /* Save the embedded game_icon_png as <id>.png for the uninstaller
      * sidebar and the Linux .desktop. A Windows .lnk needs an .ico (Explorer shows a blank page
@@ -822,11 +844,12 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
 #else
     const bool icon_as_ico = false;
 #endif
-    shimmy_desktop_save_install_icons(state->install_dir, desc->id,
-                                      desc->game_icon_png, desc->game_icon_png_size,
-                                      icon_as_ico,
-                                      state->installed_icon_path, sizeof state->installed_icon_path,
-                                      NULL, 0);
+    if (!state->in_place)
+        shimmy_desktop_save_install_icons(state->install_dir, desc->id,
+                                          desc->game_icon_png, desc->game_icon_png_size,
+                                          icon_as_ico,
+                                          state->installed_icon_path, sizeof state->installed_icon_path,
+                                          NULL, 0);
 
     report_progress(&bridge, 90, "Writing version marker...");
     if (desc->version && desc->version[0]) {

@@ -811,7 +811,8 @@ int shimmy_linux_session_run(const ShimmyGameDescriptor *desc,
     fcntl(s->pipefd[1], F_SETFD, FD_CLOEXEC);
 
     char title[256];
-    snprintf(title, sizeof title, "%s Setup", shimmy_display_title(desc));
+    snprintf(title, sizeof title, "%s %s", shimmy_display_title(desc),
+             (desc->first_run_dir && desc->first_run_dir[0]) ? "First Run Setup" : "Setup");
     char app_id[160];
     snprintf(app_id, sizeof app_id, "%s-setup", (desc->id && desc->id[0]) ? desc->id : "game");
     /* Events can arrive while the backend opens, so the wizard state is ready first. */

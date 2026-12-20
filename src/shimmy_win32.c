@@ -535,6 +535,15 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
         int st_y = multi ? MEDIA_LIST_Y + MEDIA_LIST_H + 14 : BODY_Y + 84;
         RECT str = {cx, st_y, cx + cw, st_y + 40};
         DrawTextW(hdc, wst, -1, &str, DT_LEFT | DT_WORDBREAK);
+        if (w->state.in_place) {
+            char where[SHIMMY_PATH_MAX + 32];
+            wchar_t wwhere[SHIMMY_PATH_MAX + 32];
+            snprintf(where, sizeof where, "Extracts into: %s", w->state.install_dir);
+            utf8_to_wide_buf(where, wwhere, (int)(sizeof wwhere / sizeof wwhere[0]));
+            SetTextColor(hdc, RGB(0x47, 0x55, 0x69));
+            RECT wr2 = {cx, st_y + 56, cx + cw, st_y + 96};
+            DrawTextW(hdc, wwhere, -1, &wr2, DT_LEFT | DT_WORDBREAK);
+        }
     } else if (w->state.step == SHIMMY_STEP_OPTIONS) {
         SetTextColor(hdc, RGB(0x1E, 0x29, 0x3B));
         RECT lr = {cx, BODY_Y - 2, cx + cw, BODY_Y + 20};
@@ -830,7 +839,8 @@ int shimmy_run_gui(const ShimmyGameDescriptor *desc)
 
     wchar_t wtitle[160];
     char title_utf8[160];
-    snprintf(title_utf8, sizeof title_utf8, "%s Setup", shimmy_display_title(desc));
+    snprintf(title_utf8, sizeof title_utf8, "%s %s", shimmy_display_title(desc),
+             (desc->first_run_dir && desc->first_run_dir[0]) ? "First Run Setup" : "Setup");
     utf8_to_wide_buf(title_utf8, wtitle, 160);
 
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
