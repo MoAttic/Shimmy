@@ -6,6 +6,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The game data folder in app private storage. Pure JVM.
@@ -21,6 +26,12 @@ public final class ShimmyGameData {
     public static final String READY_STAMP = ".shimmy-ready";
     /** Suffix of the folder the setup extracts into before the commit. */
     public static final String PARTIAL_SUFFIX = ".partial";
+    /** Suffix of the old data folder while a commit swaps the new one in. */
+    public static final String PREVIOUS_SUFFIX = ".previous";
+    /** The install manifest, shared with the desktop installer and the Portable Archive. */
+    public static final String MANIFEST_FILE = "install-manifest.json";
+    /** Sacred player data: saves, memory cards, settings and mods. A commit never touches it. */
+    public static final String USER_DIR = "user";
     /** Prefix of the media copies the setup keeps in cacheDir while it runs. */
     public static final String MEDIA_COPY_PREFIX = "setup_media_";
 
@@ -44,7 +55,12 @@ public final class ShimmyGameData {
             return false;
         }
         String marker = config.getDataMarkerFile();
-        return marker == null || new File(dir, marker).isFile();
+        if (marker != null && !new File(dir, marker).isFile()) {
+            return false;
+        }
+        // A manifest from an older pack layout sends the player back to setup, which keeps user/.
+        int schema = installedPackSchema(dir);
+        return schema < 0 || schema == config.getPackSchemaVersion();
     }
 
     /** Empties and creates the partial folder, and returns it for the extractor. */
@@ -71,9 +87,109 @@ public final class ShimmyGameData {
         }
         Files.write(new File(partial, READY_STAMP).toPath(),
             (version == null ? "" : version).getBytes(StandardCharsets.UTF_8));
+        writeManifest(partial, config, version);
+
+        // The old folder steps aside first, so a failed swap puts it back and user/ is never lost.
         File dir = dir(filesDir, config);
-        deleteRecursive(dir);
-        Files.move(partial.toPath(), dir.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        File previous = new File(filesDir, config.getDataDir() + PREVIOUS_SUFFIX);
+        deleteRecursive(previous);
+        boolean hadOld = dir.exists();
+        if (hadOld) {
+            Files.move(dir.toPath(), previous.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        }
+        try {
+            Files.move(partial.toPath(), dir.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            if (hadOld) {
+                Files.move(previous.toPath(), dir.toPath(), StandardCopyOption.ATOMIC_MOVE);
+            }
+            throw e;
+        }
+        File oldUser = new File(previous, USER_DIR);
+        if (oldUser.isDirectory()) {
+            File newUser = new File(dir, USER_DIR);
+            deleteRecursive(newUser);
+            Files.move(oldUser.toPath(), newUser.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        }
+        deleteRecursive(previous);
+    }
+
+    /**
+     * Writes install-manifest.json into folder, the same file the desktop installer writes. The
+     * extracted files form one pack, the default edition. user/ and the manifest itself are not
+     * pack files.
+     */
+    static void writeManifest(File folder, ShimmyGameConfig config, String version) throws IOException {
+        List<String> owned = new ArrayList<>();
+        collect(folder, "", owned);
+        Collections.sort(owned);
+        StringBuilder b = new StringBuilder();
+        b.append("{\n  \"manifest_format\": 1,\n  \"game_id\": ").append(quote(config.getGameId()));
+        b.append(",\n  \"version\": ").append(quote(version == null ? "" : version));
+        b.append(",\n  \"portable\": false,\n  \"binary\": [\n    ").append(quote(READY_STAMP));
+        b.append("\n  ],\n  \"packs\": [\n    {\n      \"edition_key\": \"default\",\n");
+        b.append("      \"media_sha256\": \"\",\n      \"pack_schema_version\": ")
+            .append(config.getPackSchemaVersion()).append(",\n      \"owned_files\": [");
+        for (int i = 0; i < owned.size(); i++) {
+            b.append(i == 0 ? "\n        " : ",\n        ").append(quote(owned.get(i)));
+        }
+        b.append(owned.isEmpty() ? "]" : "\n      ]").append("\n    }\n  ]\n}\n");
+        File tmp = new File(folder, MANIFEST_FILE + ".tmp");
+        Files.write(tmp.toPath(), b.toString().getBytes(StandardCharsets.UTF_8));
+        Files.move(tmp.toPath(), new File(folder, MANIFEST_FILE).toPath(), StandardCopyOption.ATOMIC_MOVE,
+            StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    private static void collect(File dir, String rel, List<String> out) {
+        File[] kids = dir.listFiles();
+        if (kids == null) {
+            return;
+        }
+        for (File k : kids) {
+            String name = rel.isEmpty() ? k.getName() : rel + "/" + k.getName();
+            if (rel.isEmpty() && (k.getName().equals(USER_DIR) || k.getName().equals(READY_STAMP)
+                    || k.getName().startsWith(MANIFEST_FILE))) {
+                continue;
+            }
+            if (k.isDirectory() && !Files.isSymbolicLink(k.toPath())) {
+                collect(k, name, out);
+            } else {
+                out.add(name);
+            }
+        }
+    }
+
+    private static String quote(String s) {
+        StringBuilder b = new StringBuilder("\"");
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"' || c == '\\') {
+                b.append('\\').append(c);
+            } else if (c < 0x20) {
+                b.append(String.format("\\u%04x", (int) c));
+            } else {
+                b.append(c);
+            }
+        }
+        return b.append('"').toString();
+    }
+
+    /**
+     * The pack_schema_version the data folder's manifest records, or -1 when there is no manifest
+     * or it names no pack.
+     */
+    public static int installedPackSchema(File dir) {
+        File f = new File(dir, MANIFEST_FILE);
+        if (!f.isFile()) {
+            return -1;
+        }
+        try {
+            String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            Matcher m = Pattern.compile("\"pack_schema_version\"\\s*:\\s*(\\d+)").matcher(text);
+            return m.find() ? Integer.parseInt(m.group(1)) : -1;
+        } catch (IOException | NumberFormatException e) {
+            return -1;
+        }
     }
 
     /** Removes the partial folder of a setup that failed or was closed. */

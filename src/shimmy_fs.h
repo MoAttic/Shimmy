@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #if defined(_WIN32)
 #define SHIMMY_SEP '\\'
@@ -45,6 +46,9 @@ long shimmy_fs_read_tail(const char *path, char *out, size_t tail_cap);
 
 /* Writes len bytes to path, replacing it. */
 bool shimmy_fs_write(const char *path, const void *data, size_t len, char *err, size_t err_cap);
+
+/* Opens a file for binary reading with a UTF-8 path. NULL when it cannot open. */
+FILE *shimmy_fs_open_read(const char *path);
 
 /* Moves src to dst on one volume. */
 bool shimmy_fs_rename(const char *src, const char *dst);

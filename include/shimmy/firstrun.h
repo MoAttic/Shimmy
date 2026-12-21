@@ -18,8 +18,12 @@
  *     desc->media_filter and passes desc->validate_media. A portable root is the executable folder,
  *     so a disc dropped beside the binary is found. A standard install never scans the binary folder.
  *  4. The in place first run wizard when a display exists.
- * Extraction stages beside the target, keeps desc->preserved_user_paths and swaps the finished
- * folder in, so a failed run never damages an earlier install. */
+ * Extraction stages beside the target and swaps the finished folder in as packs/<edition_key>, so a
+ * failed run never damages an earlier install and a replaced pack leaves no old file behind.
+ * install-manifest.json (see shimmy/manifest.h) records the pack. A pack at the build's
+ * pack_schema_version that opts->ready accepts boots straight in with no wizard. A schema bump or
+ * a missing pack extracts again or opens the wizard. user/ is never touched. A root with no
+ * manifest is judged by opts->ready alone. */
 
 #include "shimmy/paths.h"
 #include "shimmy/shimmy.h"

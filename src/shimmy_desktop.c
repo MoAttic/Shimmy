@@ -4,6 +4,7 @@
 #endif
 
 #include "shimmy/desktop.h"
+#include "shimmy/manifest.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -585,6 +586,30 @@ bool shimmy_desktop_install_staged(const char *stage_dir,
         return false;
     }
     return copy_staged_recursive(stage_dir, target_dir, "", preserved_paths, preserved_count, err, err_cap);
+}
+
+bool shimmy_desktop_install_staged_pack(const char *stage_dir,
+                                        const char *target_root,
+                                        const char *edition_key,
+                                        const char *media_sha256,
+                                        uint32_t pack_schema_version,
+                                        char *err,
+                                        size_t err_cap)
+{
+    if (!stage_dir || !stage_dir[0] || !target_root || !target_root[0]) {
+        set_err(err, err_cap, "invalid stage or target directory");
+        return false;
+    }
+    ShimmyManifest m;
+    shimmy_manifest_init(&m);
+    char cause[256] = {0};
+    if (shimmy_manifest_load(target_root, &m, cause, sizeof cause) == SHIMMY_MANIFEST_INVALID)
+        shimmy_manifest_init(&m); /* A corrupt record is rebuilt. The pack folder swap leaves no zombies. */
+    const char *key = (edition_key && edition_key[0]) ? edition_key : SHIMMY_DEFAULT_PACK_KEY;
+    bool ok = shimmy_manifest_install_pack(target_root, &m, stage_dir, key, media_sha256,
+                                           pack_schema_version ? pack_schema_version : 1, err, err_cap);
+    shimmy_manifest_free(&m);
+    return ok;
 }
 
 static bool uninstall_recursive(const char *root_dir,

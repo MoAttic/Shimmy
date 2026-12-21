@@ -482,10 +482,10 @@ static void test_multi_media_install(const char *tmp_root)
     check(st.install_succeeded && mctx.extract_calls == 2, "extract_media ran once per item");
     check(mctx.last_progress == 100, "fallback progress reached 100%");
     char path[700];
-    join2(path, sizeof path, dir, "us/assets.pak");
-    check(file_exists(path), "us item staged into its edition folder");
-    join2(path, sizeof path, dir, "eu/assets.pak");
-    check(file_exists(path), "eu item staged into its edition folder");
+    join2(path, sizeof path, dir, "packs/us/assets.pak");
+    check(file_exists(path), "us item staged into its pack folder");
+    join2(path, sizeof path, dir, "packs/eu/assets.pak");
+    check(file_exists(path), "eu item staged into its pack folder");
     char ver[64];
     check(shimmy_read_version_file(dir, NULL, ver, sizeof ver) && strcmp(ver, "3.1.0") == 0,
           "multi-media install writes the root version.txt");
@@ -505,8 +505,8 @@ static void test_multi_media_install(const char *tmp_root)
     check(strcmp(g_set.paths[0], "/tmp/disc_pal.iso") == 0 && strcmp(g_set.paths[1], "/tmp/disc_us.iso") == 0,
           "set paths keep the add order");
     check(mctx.extract_calls == before, "extract_media did not run beside the set");
-    join2(path, sizeof path, dir, "set.pak");
-    check(file_exists(path), "set output installed at the root");
+    join2(path, sizeof path, dir, "packs/default/set.pak");
+    check(file_exists(path), "set output installed as the default pack");
     shimmy_wizard_destroy(&st);
 
     /* A single-media descriptor with only extract_media_set gets a one-path set. */
@@ -520,8 +520,8 @@ static void test_multi_media_install(const char *tmp_root)
     check(shimmy_wizard_execute_install(&st, on_prog, &mctx), "single set install succeeds");
     check(g_set.calls == 1 && g_set.last_count == 1 && strcmp(g_set.paths[0], "/tmp/disc_us.iso") == 0,
           "single media gets a one-path set");
-    join2(path, sizeof path, dir, "us/set.pak");
-    check(file_exists(path), "single media keeps its edition folder");
+    join2(path, sizeof path, dir, "packs/us/set.pak");
+    check(file_exists(path), "single media keeps its edition pack");
     shimmy_wizard_destroy(&st);
 }
 
@@ -850,9 +850,9 @@ int main(void)
 
     /* Pre-populate an older US edition install with user save data */
     char err[256];
-    check(shimmy_write_version_file(tmp_root, "us", "1.5.0", err, sizeof err), "seed older us version");
+    check(shimmy_write_version_file(tmp_root, NULL, "1.5.0", err, sizeof err), "seed older version");
     char save_dir[640];
-    snprintf(save_dir, sizeof save_dir, "%s/us/saves", tmp_root);
+    snprintf(save_dir, sizeof save_dir, "%s/user/saves", tmp_root);
     check(shimmy_desktop_mkdir_p(save_dir, err, sizeof err), "mkdir seeded saves");
     char save_file[700];
     snprintf(save_file, sizeof save_file, "%s/slot0.sav", save_dir);
@@ -910,7 +910,7 @@ int main(void)
 
     /* Verify version.txt updated and save file preserved */
     char updated_ver[64];
-    check(shimmy_read_version_file(tmp_root, "us", updated_ver, sizeof updated_ver), "read updated version.txt");
+    check(shimmy_read_version_file(tmp_root, NULL, updated_ver, sizeof updated_ver), "read updated version.txt");
     check(strcmp(updated_ver, "2.0.0") == 0, "version.txt updated to 2.0.0");
 
     char save_buf[64] = {0};

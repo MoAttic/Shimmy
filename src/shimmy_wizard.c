@@ -90,15 +90,17 @@ void shimmy_wizard_refresh_version(ShimmyWizardState *state)
         return;
     state->installed_version[0] = '\0';
     if (state->install_dir[0]) {
+        /* version.txt is bucket (a): one file at the install root for every edition. */
         shimmy_detect_installed_version(state->desc,
                                         state->install_dir,
-                                        state->edition_key[0] ? state->edition_key : NULL,
+                                        NULL,
                                         state->installed_version,
                                         sizeof state->installed_version);
     }
     state->version_summary = shimmy_compare_versions(
         state->installed_version[0] ? state->installed_version : NULL,
         state->desc->version);
+    shimmy_wizard_refresh_installed(state);
 }
 
 bool shimmy_wizard_set_media(ShimmyWizardState *state, const char *media_path)
@@ -587,11 +589,11 @@ bool shimmy_wizard_can_go_next(const ShimmyWizardState *state)
         return false;
     switch (state->step) {
     case SHIMMY_STEP_WELCOME:
-        return state->media_valid;
+        return state->media_valid || state->code_only;
     case SHIMMY_STEP_PARSING:
         return state->parse_complete;
     case SHIMMY_STEP_OPTIONS:
-        return state->media_valid && state->install_dir[0] != '\0';
+        return (state->media_valid || state->code_only) && state->install_dir[0] != '\0';
     case SHIMMY_STEP_INSTALL:
         return false;
     case SHIMMY_STEP_COMPLETE:
@@ -620,295 +622,14 @@ bool shimmy_wizard_go_next(ShimmyWizardState *state)
         /* An in place first run has no options page: Parsing leads straight to the extract. */
         if (state->in_place && state->step == SHIMMY_STEP_OPTIONS)
             state->step = SHIMMY_STEP_INSTALL;
+        /* A code only update has no media to parse, so it skips Parsing. */
+        if (state->step == SHIMMY_STEP_PARSING && state->code_only)
+            state->step = state->in_place ? SHIMMY_STEP_INSTALL : SHIMMY_STEP_OPTIONS;
         if (state->step == SHIMMY_STEP_PARSING)
             shimmy_wizard_parse_reset(state);
         if (state->step == SHIMMY_STEP_OPTIONS)
             shimmy_wizard_refresh_version(state);
     }
-    return true;
-}
-
-typedef struct {
-    ShimmyWizardState *state;
-    ShimmyProgressFn cb;
-    void *userdata;
-    int extract_base; /* Overall percent where the current extractor's 0 lands. */
-    int extract_span; /* Overall percent the current extractor's 0..100 covers. */
-} WizardProgressBridge;
-
-static void report_progress(WizardProgressBridge *bridge, int percent, const char *stage)
-{
-    if (percent < 0)
-        percent = 0;
-    if (percent > 100)
-        percent = 100;
-    bridge->state->progress_percent = percent;
-    snprintf(bridge->state->progress_stage, sizeof bridge->state->progress_stage,
-             "%s", stage ? stage : "");
-    if (bridge->cb)
-        bridge->cb(percent, bridge->state->progress_stage, bridge->userdata);
-}
-
-static void extract_progress_forward(int percent, const char *stage, void *userdata)
-{
-    WizardProgressBridge *bridge = (WizardProgressBridge *)userdata;
-    if (!bridge)
-        return;
-    /* Map extractor 0..100 into its share of overall 10..70. */
-    if (percent < 0)
-        percent = 0;
-    if (percent > 100)
-        percent = 100;
-    int mapped = bridge->extract_base + (percent * bridge->extract_span) / 100;
-    report_progress(bridge, mapped, stage && stage[0] ? stage : "Extracting game assets...");
-}
-
-/* Extracts the selected media into stage_dir. extract_media_set takes the whole set in one call.
- * Otherwise a multi-media list calls extract_media once per item, staging an edition item of an
- * edition table into stage_dir/<edition_key>, and a single selection calls it once as before. */
-static bool extract_assets(ShimmyWizardState *state,
-                           const char *stage_dir,
-                           const char *effective_edition,
-                           WizardProgressBridge *bridge,
-                           char *err,
-                           size_t err_cap)
-{
-    const ShimmyGameDescriptor *desc = state->desc;
-    const char *paths[SHIMMY_MAX_MEDIA_ITEMS];
-    size_t count = 0;
-    if (desc->multi_media) {
-        for (; count < state->media_count && count < SHIMMY_MAX_MEDIA_ITEMS; ++count)
-            paths[count] = state->media_items[count].path;
-    } else {
-        paths[count++] = state->media_path;
-    }
-
-    if (desc->extract_media_set)
-        return desc->extract_media_set(paths, count, stage_dir, extract_progress_forward, bridge,
-                                       err, err_cap, desc->userdata);
-
-    if (!desc->multi_media)
-        return desc->extract_media(state->media_path, stage_dir, effective_edition,
-                                   extract_progress_forward, bridge, err, err_cap, desc->userdata);
-
-    bool has_editions = desc->editions && desc->edition_count > 0;
-    for (size_t i = 0; i < count; ++i) {
-        const ShimmyMediaItem *item = &state->media_items[i];
-        const char *edition = (has_editions && item->edition_key[0]) ? item->edition_key : NULL;
-        char item_stage[SHIMMY_PATH_MAX];
-        int n = edition ? snprintf(item_stage, sizeof item_stage, "%s/%s", stage_dir, edition)
-                        : snprintf(item_stage, sizeof item_stage, "%s", stage_dir);
-        if (n <= 0 || (size_t)n >= sizeof item_stage) {
-            snprintf(err, err_cap, "staging path too long for %s", item->path);
-            return false;
-        }
-        if (edition && !shimmy_desktop_mkdir_p(item_stage, err, err_cap))
-            return false;
-        bridge->extract_base = 10 + (int)((i * 60) / count);
-        bridge->extract_span = (int)(((i + 1) * 60) / count) - (int)((i * 60) / count);
-        if (!desc->extract_media(item->path, item_stage, edition, extract_progress_forward, bridge,
-                                 err, err_cap, desc->userdata))
-            return false;
-    }
-    return true;
-}
-
-bool shimmy_wizard_execute_install(ShimmyWizardState *state,
-                                   ShimmyProgressFn on_progress,
-                                   void *progress_userdata)
-{
-    if (!state || !state->desc)
-        return false;
-
-    const ShimmyGameDescriptor *desc = state->desc;
-    state->step = SHIMMY_STEP_INSTALL;
-    state->install_running = true;
-    state->install_succeeded = false;
-    state->error_message[0] = '\0';
-    state->progress_percent = 0;
-    state->progress_stage[0] = '\0';
-
-    WizardProgressBridge bridge = {state, on_progress, progress_userdata, 10, 60};
-
-    if (!state->media_valid || !state->install_dir[0]) {
-        snprintf(state->error_message, sizeof state->error_message,
-                 "Valid media and destination folder are required.");
-        state->install_running = false;
-        state->step = SHIMMY_STEP_COMPLETE;
-        return false;
-    }
-
-    char err[256] = {0};
-    report_progress(&bridge, 5, "Preparing install directory...");
-    if (!shimmy_desktop_mkdir_p(state->install_dir, err, sizeof err)) {
-        snprintf(state->error_message, sizeof state->error_message,
-                 "Failed to create install folder: %s", err);
-        state->install_running = false;
-        state->step = SHIMMY_STEP_COMPLETE;
-        return false;
-    }
-
-    /* Build unique staging folder inside install_dir so moves/copies stay on the same filesystem. */
-    char stage_dir[SHIMMY_PATH_MAX];
-#if defined(_WIN32)
-    unsigned long pid = (unsigned long)GetCurrentProcessId();
-#else
-    unsigned long pid = (unsigned long)getpid();
-#endif
-    int sn = snprintf(stage_dir, sizeof stage_dir, "%s/.shimmy-stage-%lu", state->install_dir, pid);
-    if (sn <= 0 || (size_t)sn >= sizeof stage_dir ||
-        !shimmy_desktop_mkdir_p(stage_dir, err, sizeof err)) {
-        snprintf(state->error_message, sizeof state->error_message,
-                 "Failed to create staging folder: %s", err[0] ? err : "path too long");
-        state->install_running = false;
-        state->step = SHIMMY_STEP_COMPLETE;
-        return false;
-    }
-
-    /* A multi-media install is single-root, so only a single-media install has an edition. */
-    const char *effective_edition =
-        (!desc->multi_media && desc->editions && desc->edition_count > 0 && state->edition_key[0])
-            ? state->edition_key
-            : NULL;
-
-    char asset_target[SHIMMY_PATH_MAX];
-    if (effective_edition) {
-        int an = snprintf(asset_target, sizeof asset_target, "%s/%s", state->install_dir, effective_edition);
-        if (an <= 0 || (size_t)an >= sizeof asset_target) {
-            shimmy_desktop_uninstall(stage_dir, NULL, 0, true, NULL, 0);
-            snprintf(state->error_message, sizeof state->error_message, "Edition destination path too long.");
-            state->install_running = false;
-            state->step = SHIMMY_STEP_COMPLETE;
-            return false;
-        }
-    } else {
-        snprintf(asset_target, sizeof asset_target, "%s", state->install_dir);
-    }
-
-    if (desc->extract_media_set || desc->extract_media) {
-        report_progress(&bridge, 10, "Extracting game assets...");
-        if (!extract_assets(state, stage_dir, effective_edition, &bridge, err, sizeof err)) {
-            shimmy_desktop_uninstall(stage_dir, NULL, 0, true, NULL, 0);
-            snprintf(state->error_message, sizeof state->error_message,
-                     "Asset extraction failed: %s", err[0] ? err : "unknown error");
-            state->install_running = false;
-            state->step = SHIMMY_STEP_COMPLETE;
-            return false;
-        }
-    }
-
-    report_progress(&bridge, 75, "Applying files while preserving user data...");
-    if (!shimmy_desktop_install_staged(stage_dir,
-                                       asset_target,
-                                       desc->preserved_user_paths,
-                                       desc->preserved_user_path_count,
-                                       err,
-                                       sizeof err)) {
-        shimmy_desktop_uninstall(stage_dir, NULL, 0, true, NULL, 0);
-        snprintf(state->error_message, sizeof state->error_message,
-                 "Failed to copy extracted files: %s", err[0] ? err : "unknown error");
-        state->install_running = false;
-        state->step = SHIMMY_STEP_COMPLETE;
-        return false;
-    }
-
-    shimmy_desktop_uninstall(stage_dir, NULL, 0, true, NULL, 0);
-
-    report_progress(&bridge, 82, "Installing standalone game binary...");
-    if (desc->install_binary && !state->in_place) {
-        if (!desc->install_binary(desc, state->install_dir, effective_edition,
-                                  err, sizeof err, desc->userdata)) {
-            snprintf(state->error_message, sizeof state->error_message,
-                     "Failed to install game binary: %s", err[0] ? err : "unknown error");
-            state->install_running = false;
-            state->step = SHIMMY_STEP_COMPLETE;
-            return false;
-        }
-    }
-
-    if (state->in_place) {
-        /* The running binary is already in place. */
-        if (!shimmy_paths_binary_path(state->installed_binary_path, sizeof state->installed_binary_path))
-            shimmy_desktop_clean_binary_path(desc, state->install_dir, state->installed_binary_path,
-                                             sizeof state->installed_binary_path);
-    } else {
-        shimmy_desktop_clean_binary_path(desc, state->install_dir, state->installed_binary_path,
-                                         sizeof state->installed_binary_path);
-    }
-
-    /* Save the embedded game_icon_png as <id>.png for the uninstaller
-     * sidebar and the Linux .desktop. A Windows .lnk needs an .ico (Explorer shows a blank page
-     * for a PNG), so Windows writes <id>.ico beside it and the shortcut points at the .ico. */
-#if defined(_WIN32)
-    const bool icon_as_ico = true;
-#else
-    const bool icon_as_ico = false;
-#endif
-    if (!state->in_place)
-        shimmy_desktop_save_install_icons(state->install_dir, desc->id,
-                                          desc->game_icon_png, desc->game_icon_png_size,
-                                          icon_as_ico,
-                                          state->installed_icon_path, sizeof state->installed_icon_path,
-                                          NULL, 0);
-
-    report_progress(&bridge, 90, "Writing version marker...");
-    if (desc->version && desc->version[0]) {
-        if (!shimmy_write_version_file(state->install_dir, effective_edition, desc->version,
-                                       err, sizeof err)) {
-            snprintf(state->error_message, sizeof state->error_message,
-                     "Failed to write version.txt: %s", err[0] ? err : "unknown error");
-            state->install_running = false;
-            state->step = SHIMMY_STEP_COMPLETE;
-            return false;
-        }
-    }
-
-    if (state->portable_mode) {
-        report_progress(&bridge, 95, "Writing portable marker...");
-        if (!shimmy_paths_write_portable_marker(state->install_dir, err, sizeof err)) {
-            snprintf(state->error_message, sizeof state->error_message,
-                     "Failed to write portable.txt: %s", err[0] ? err : "unknown error");
-            state->install_running = false;
-            state->step = SHIMMY_STEP_COMPLETE;
-            return false;
-        }
-    } else if (state->create_desktop_shortcut || state->create_menu_shortcut) {
-        report_progress(&bridge, 95, "Registering shortcuts...");
-        bool shortcuts_ok = true;
-        if (desc->register_shortcuts) {
-            shortcuts_ok = desc->register_shortcuts(desc,
-                                                    state->install_dir,
-                                                    state->installed_binary_path,
-                                                    state->installed_icon_path,
-                                                    state->create_desktop_shortcut,
-                                                    state->create_menu_shortcut,
-                                                    err,
-                                                    sizeof err,
-                                                    desc->userdata);
-        } else {
-            shortcuts_ok = shimmy_desktop_register_shortcuts(desc,
-                                                             state->install_dir,
-                                                             state->installed_binary_path,
-                                                             state->installed_icon_path,
-                                                             state->create_desktop_shortcut,
-                                                             state->create_menu_shortcut,
-                                                             err,
-                                                             sizeof err);
-        }
-        if (!shortcuts_ok) {
-            snprintf(state->error_message, sizeof state->error_message,
-                     "Failed to register shortcuts: %s", err[0] ? err : "unknown error");
-            state->install_running = false;
-            state->step = SHIMMY_STEP_COMPLETE;
-            return false;
-        }
-    }
-
-    report_progress(&bridge, 100, "Installation complete.");
-    state->install_running = false;
-    state->install_succeeded = true;
-    shimmy_wizard_refresh_version(state);
-    state->step = SHIMMY_STEP_COMPLETE;
     return true;
 }
 

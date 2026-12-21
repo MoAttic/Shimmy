@@ -193,15 +193,17 @@ static bool fake_ready(const char *root, char *ready_dir, size_t cap, void *user
     bool editions = userdata != NULL;
     char probe[1100];
     if (!editions) {
-        path_in(probe, sizeof probe, root, "boot.txt");
+        path_in(probe, sizeof probe, root, "packs/default/boot.txt");
         if (!exists(probe))
             return false;
-        snprintf(ready_dir, cap, "%s", root);
+        snprintf(ready_dir, cap, "%s/packs/default", root);
         return true;
     }
     for (size_t i = 0; i < 2; ++i) {
         char dir[1024];
-        path_in(dir, sizeof dir, root, k_editions[i].key);
+        char rel[128];
+        snprintf(rel, sizeof rel, "packs/%s", k_editions[i].key);
+        path_in(dir, sizeof dir, root, rel);
         path_in(probe, sizeof probe, dir, "boot.txt");
         if (exists(probe)) {
             snprintf(ready_dir, cap, "%s", dir);
@@ -263,11 +265,11 @@ static void test_portable_marker_targets_exe_dir(void)
     check(shimmy_firstrun_ensure(&d, &o, &r) == SHIMMY_FIRSTRUN_EXTRACTED, "portable drop in extracts");
     check(strcmp(r.root, bin) == 0, "portable root is the executable folder");
     check(r.paths.mode == SHIMMY_INSTALL_PORTABLE, "portable mode detected");
-    path_in(probe, sizeof probe, bin, "us/boot.txt");
+    path_in(probe, sizeof probe, bin, "packs/us/boot.txt");
     check(has_text(probe, "boot us"), "assets land beside the binary");
     path_in(probe, sizeof probe, home, ".local");
     check(!exists(probe), "nothing is written to the XDG data folder");
-    path_in(probe, sizeof probe, bin, "us/version.txt");
+    path_in(probe, sizeof probe, bin, "version.txt");
     check(has_text(probe, "2.0.0\n"), "version.txt written");
     check(strcmp(r.ready_dir, probe) != 0 && strstr(r.ready_dir, "/us") != NULL, "ready dir is the edition folder");
     check(r.launch, "extraction asks the game to boot");
@@ -296,7 +298,7 @@ static void test_standard_targets_data_root(void)
     reset_counters();
     check(shimmy_firstrun_ensure(&d, &o, &r) == SHIMMY_FIRSTRUN_EXTRACTED, "standard data root drop in extracts");
     check(strcmp(r.root, root) == 0, "standard root is the XDG data folder");
-    path_in(probe, sizeof probe, root, "eu/boot.txt");
+    path_in(probe, sizeof probe, root, "packs/eu/boot.txt");
     check(has_text(probe, "boot eu"), "assets land in the data root");
     path_in(probe, sizeof probe, bin, "eu");
     check(!exists(probe), "nothing lands beside the binary without portable.txt");
@@ -344,7 +346,7 @@ static void test_ready_assets_skip_discovery(void)
     mkdirs(bin);
     path_in(probe, sizeof probe, bin, "portable.txt");
     put(probe, "x");
-    path_in(probe, sizeof probe, bin, "us/boot.txt");
+    path_in(probe, sizeof probe, bin, "packs/us/boot.txt");
     put(probe, "boot us");
     path_in(probe, sizeof probe, bin, "other.iso");
     put(probe, "DISC:eu");
@@ -392,7 +394,7 @@ static void test_scan_order_filter_and_validation(void)
     check(shimmy_firstrun_ensure(&d, &o, &r) == SHIMMY_FIRSTRUN_EXTRACTED, "scan finds a valid disc");
     check(strstr(r.source, "c.ISO") != NULL, "first valid file in name order wins");
     check(g_validate_calls == 2, "the wrong extension is never validated");
-    path_in(probe, sizeof probe, bin, "us/boot.txt");
+    path_in(probe, sizeof probe, bin, "packs/us/boot.txt");
     check(exists(probe), "the scanned disc extracted into its edition");
 }
 
@@ -424,8 +426,8 @@ static void test_scan_extra_dirs_and_none(void)
     o.extra_scan_dirs = dirs;
     o.extra_scan_dir_count = 1;
     check(shimmy_firstrun_ensure(&d, &o, &r) == SHIMMY_FIRSTRUN_EXTRACTED, "extra scan folder is searched");
-    path_in(probe, sizeof probe, bin, "boot.txt");
-    check(has_text(probe, "boot none"), "a game without editions extracts into the root");
+    path_in(probe, sizeof probe, bin, "packs/default/boot.txt");
+    check(has_text(probe, "boot none"), "a game without editions extracts into the default pack");
 }
 
 static void test_explicit_and_env_media(void)
@@ -462,17 +464,17 @@ static void test_explicit_and_env_media(void)
 
     o.media_path = good;
     check(shimmy_firstrun_ensure(&d, &o, &r) == SHIMMY_FIRSTRUN_EXTRACTED, "explicit media extracts");
-    path_in(probe, sizeof probe, bin, "us/boot.txt");
+    path_in(probe, sizeof probe, bin, "packs/us/boot.txt");
     check(exists(probe), "explicit media beats the drop in");
     wipe(probe);
 
-    path_in(probe, sizeof probe, bin, "us");
+    path_in(probe, sizeof probe, bin, "packs/us");
     wipe(probe);
     o.media_path = NULL;
     o.media_env = "SHIMMY_TEST_FIRSTRUN_DISC";
     setenv("SHIMMY_TEST_FIRSTRUN_DISC", env_disc, 1);
     check(shimmy_firstrun_ensure(&d, &o, &r) == SHIMMY_FIRSTRUN_EXTRACTED, "env media extracts");
-    path_in(probe, sizeof probe, bin, "eu/boot.txt");
+    path_in(probe, sizeof probe, bin, "packs/eu/boot.txt");
     check(exists(probe), "the environment variable names the media");
     unsetenv("SHIMMY_TEST_FIRSTRUN_DISC");
 
@@ -492,15 +494,21 @@ static void test_explicit_and_env_media(void)
 static void seed_old_install(const char *edition_dir)
 {
     char p[1100];
-    path_in(p, sizeof p, edition_dir, "saves/slot1.sav");
+    /* edition_dir is <root>/packs/<key>. The sacred user/ folder sits beside packs/. */
+    char root[1100];
+    snprintf(root, sizeof root, "%s", edition_dir);
+    char *packs = strstr(root, "/packs/");
+    check(packs != NULL, "the seeded edition folder lives under packs/");
+    *packs = '\0';
+    path_in(p, sizeof p, root, "user/saves/slot1.sav");
     put(p, "keepme");
-    path_in(p, sizeof p, edition_dir, "settings.cfg");
+    path_in(p, sizeof p, root, "user/settings.cfg");
     put(p, "volume=7");
     path_in(p, sizeof p, edition_dir, "old.dat");
     put(p, "stale");
     path_in(p, sizeof p, edition_dir, "boot.txt");
     put(p, "boot old");
-    path_in(p, sizeof p, edition_dir, "version.txt");
+    path_in(p, sizeof p, root, "version.txt");
     put(p, "1.0.0\n");
 }
 
@@ -524,7 +532,7 @@ static void test_atomic_extract_preserves_saves(void)
     put(p, "x");
     path_in(p, sizeof p, bin, "game.bin");
     put(p, "binary");
-    path_in(edition_dir, sizeof edition_dir, bin, "us");
+    path_in(edition_dir, sizeof edition_dir, bin, "packs/us");
     seed_old_install(edition_dir);
     path_in(disc, sizeof disc, base, "new.iso");
     put(disc, "DISC:us");
@@ -546,7 +554,7 @@ static void test_atomic_extract_preserves_saves(void)
     check(strstr(r.err, "disk full") != NULL, "the extractor cause is reported");
     path_in(p, sizeof p, edition_dir, "old.dat");
     check(has_text(p, "stale"), "the old install is untouched after a failure");
-    path_in(p, sizeof p, edition_dir, "saves/slot1.sav");
+    path_in(p, sizeof p, bin, "user/saves/slot1.sav");
     check(has_text(p, "keepme"), "saves survive a failure");
     expect_no_leftovers(bin);
 
@@ -559,11 +567,11 @@ static void test_atomic_extract_preserves_saves(void)
     check(has_text(p, "fresh"), "new files arrive");
     path_in(p, sizeof p, edition_dir, "old.dat");
     check(!exists(p), "stale files of the old install are gone");
-    path_in(p, sizeof p, edition_dir, "saves/slot1.sav");
+    path_in(p, sizeof p, bin, "user/saves/slot1.sav");
     check(has_text(p, "keepme"), "saves are preserved across the swap");
-    path_in(p, sizeof p, edition_dir, "settings.cfg");
+    path_in(p, sizeof p, bin, "user/settings.cfg");
     check(has_text(p, "volume=7"), "settings are preserved across the swap");
-    path_in(p, sizeof p, edition_dir, "version.txt");
+    path_in(p, sizeof p, bin, "version.txt");
     check(has_text(p, "2.0.0\n"), "version.txt shows the new version");
     path_in(p, sizeof p, bin, "game.bin");
     check(has_text(p, "binary"), "the binary beside the assets is never touched");
@@ -599,7 +607,7 @@ static void test_extract_without_editions_keeps_saves(void)
     check(has_text(p, "keepme"), "flat extract keeps saves");
     path_in(p, sizeof p, bin, "game.bin");
     check(has_text(p, "binary"), "flat extract keeps the binary");
-    path_in(p, sizeof p, bin, "assets/new.dat");
+    path_in(p, sizeof p, bin, "packs/default/assets/new.dat");
     check(exists(p), "flat extract adds the assets");
     expect_no_leftovers(bin);
 
@@ -625,7 +633,7 @@ static int fake_gui(const ShimmyGameDescriptor *d)
     g_seen_hooks_cleared = d->launch_game != NULL;
     if (g_gui_extracts) {
         char p[1100];
-        path_in(p, sizeof p, d->first_run_dir, "us/boot.txt");
+        path_in(p, sizeof p, d->first_run_dir, "packs/us/boot.txt");
         put(p, "boot us");
         if (g_gui_launches) {
             char err[64];
@@ -677,7 +685,7 @@ static void test_wizard_route(void)
 
     /* The player extracts and clears Launch. */
     char us[1100];
-    path_in(us, sizeof us, bin, "us");
+    path_in(us, sizeof us, bin, "packs/us");
     wipe(us);
     g_gui_launches = false;
     check(shimmy_firstrun_ensure(&d, &o, &r) == SHIMMY_FIRSTRUN_WIZARD, "wizard without launch still answers WIZARD");
@@ -718,7 +726,7 @@ static void test_in_place_wizard_mode(void)
     put(p, "x");
     path_in(disc, sizeof disc, base, "disc.iso");
     put(disc, "DISC:eu");
-    path_in(p, sizeof p, bin, "eu/saves/slot1.sav");
+    path_in(p, sizeof p, bin, "user/saves/slot1.sav");
     put(p, "keepme");
 
     ShimmyGameDescriptor d;
@@ -748,11 +756,11 @@ static void test_in_place_wizard_mode(void)
     check(shimmy_wizard_execute_install(&st, NULL, NULL), "the in place install succeeds");
     check(g_install_binary_calls == 0, "no binary is copied");
     check(g_shortcut_calls == 0, "no shortcut is registered");
-    path_in(p, sizeof p, bin, "eu/boot.txt");
+    path_in(p, sizeof p, bin, "packs/eu/boot.txt");
     check(has_text(p, "boot eu"), "assets extract directly into the portable folder");
-    path_in(p, sizeof p, bin, "eu/saves/slot1.sav");
+    path_in(p, sizeof p, bin, "user/saves/slot1.sav");
     check(has_text(p, "keepme"), "saves are preserved by the wizard install");
-    path_in(p, sizeof p, bin, "eu/version.txt");
+    path_in(p, sizeof p, bin, "version.txt");
     check(has_text(p, "2.0.0\n"), "version.txt is written");
     path_in(p, sizeof p, bin, "portable.txt");
     check(exists(p), "portable.txt stays");

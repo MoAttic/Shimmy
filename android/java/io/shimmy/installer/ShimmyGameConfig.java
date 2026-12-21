@@ -20,7 +20,7 @@ import java.util.Properties;
  *
  * <p>Keys: gameId, title, extractorLibrary, accentRgb, issueUrl, supportUrl, mediaLabel,
  * mediaExtensions (comma separated), multiMedia, logoAsset, dataDir (default {@link #DEFAULT_DATA_DIR}),
- * dataMarkerFile, captureStderrLog (default false) and targetActivityClass (default
+ * dataMarkerFile, packSchemaVersion (default 1), captureStderrLog (default false) and targetActivityClass (default
  * {@link #DEFAULT_TARGET_ACTIVITY}).
  */
 public final class ShimmyGameConfig {
@@ -61,6 +61,7 @@ public final class ShimmyGameConfig {
     private final String logoAsset;
     private final String dataDir;
     private final String dataMarkerFile;
+    private final int packSchemaVersion;
     private final boolean captureStderrLog;
     private final String targetActivityClass;
 
@@ -86,6 +87,7 @@ public final class ShimmyGameConfig {
         this.logoAsset = trimmed(p, "logoAsset");
         this.dataDir = relativePath(p, "dataDir", DEFAULT_DATA_DIR);
         this.dataMarkerFile = relativePath(p, "dataMarkerFile", null);
+        this.packSchemaVersion = parsePackSchema(p.getProperty("packSchemaVersion"));
         this.captureStderrLog = parseBoolean(p.getProperty("captureStderrLog"), false, "captureStderrLog");
         String target = trimmed(p, "targetActivityClass");
         if (target == null) {
@@ -187,6 +189,29 @@ public final class ShimmyGameConfig {
     /** File inside the data folder that must exist for the game to start, or null. */
     public String getDataMarkerFile() {
         return dataMarkerFile;
+    }
+
+    /**
+     * Layout version of the extracted data folder. A release that changes that layout raises it, and
+     * the setup then replaces the old data and keeps user/. A release that only changes code keeps it.
+     */
+    public int getPackSchemaVersion() {
+        return packSchemaVersion;
+    }
+
+    static int parsePackSchema(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            return 1;
+        }
+        try {
+            int v = Integer.parseInt(text.trim());
+            if (v >= 1) {
+                return v;
+            }
+        } catch (NumberFormatException ignored) {
+            // falls through to the message below
+        }
+        throw new IllegalArgumentException("packSchemaVersion must be a positive whole number, not " + text.trim());
     }
 
     /** True when the game Activity copies native stderr to runtime.log and previous.log. */

@@ -345,6 +345,46 @@ public final class ShimmyAndroidTests {
         check(failsIo(() -> ShimmyGameData.commit(files, mw, "1"), "setup folder is missing"),
               "commit without begin is refused");
         deleteRecursive(files);
+
+        // The install manifest, a pack schema bump and the sacred user/ folder.
+        File files2 = freshDir("files-manifest");
+        File data2 = ShimmyGameData.dir(files2, df);
+        File first = ShimmyGameData.begin(files2, df);
+        Files.write(new File(first, "disc.bin").toPath(), new byte[] {1});
+        Files.write(new File(first, "stale.bin").toPath(), new byte[] {1});
+        ShimmyGameData.commit(files2, df, "1.0.0");
+        String manifest = read(new File(data2, ShimmyGameData.MANIFEST_FILE));
+        check(manifest.contains("\"pack_schema_version\": 1") && manifest.contains("\"disc.bin\"")
+                  && manifest.contains("\"stale.bin\""),
+              "commit writes install-manifest.json with the pack and the files it owns");
+        check(ShimmyGameData.installedPackSchema(data2) == 1, "the installed schema reads back");
+        Files.createDirectories(new File(data2, "user/saves").toPath());
+        Files.write(new File(data2, "user/saves/slot0.sav").toPath(), new byte[] {9});
+
+        ShimmyGameConfig codeOnly = config(DUTYFREE_PROPS + "\n");
+        check(ShimmyGameData.isReady(files2, codeOnly), "the same pack schema boots straight in");
+
+        ShimmyGameConfig bumped = config(DUTYFREE_PROPS + "\npackSchemaVersion=2\n");
+        check(bumped.getPackSchemaVersion() == 2 && df.getPackSchemaVersion() == 1, "the schema is a config key");
+        check(!ShimmyGameData.isReady(files2, bumped), "a pack schema bump sends the player back to setup");
+        File redo = ShimmyGameData.begin(files2, bumped);
+        Files.write(new File(redo, "disc.bin").toPath(), new byte[] {2});
+        ShimmyGameData.commit(files2, bumped, "2.0.0");
+        check(ShimmyGameData.isReady(files2, bumped) && ShimmyGameData.installedPackSchema(data2) == 2,
+              "the new layout is installed");
+        check(!new File(data2, "stale.bin").exists() && !new File(files2, "edition.previous").exists(),
+              "the old pack files are gone with no zombie and no leftover folder");
+        check(new File(data2, "user/saves/slot0.sav").isFile(), "user/ survives a schema bump");
+        check(!read(new File(data2, ShimmyGameData.MANIFEST_FILE)).contains("slot0.sav"),
+              "user/ is not a pack file");
+        boolean refused = false;
+        try {
+            config(DUTYFREE_PROPS + "\npackSchemaVersion=0\n");
+        } catch (IllegalArgumentException expected) {
+            refused = expected.getMessage().contains("packSchemaVersion");
+        }
+        check(refused, "a zero pack schema is refused");
+        deleteRecursive(files2);
     }
 
     private static void testMediaCopies() throws IOException {

@@ -54,6 +54,19 @@ bool shimmy_desktop_install_staged(const char *stage_dir,
                                    char *err,
                                    size_t err_cap);
 
+/* Installs stage_dir as pack edition_key under target_root/packs/<edition_key> and records it in
+ * target_root/install-manifest.json (edition key, media_sha256, pack_schema_version and the files it
+ * owns). The finished folder swaps in beside the old one, so a replaced pack leaves zero zombie
+ * files and a failure keeps the earlier pack. Nothing outside packs/<edition_key> and the manifest
+ * changes: user/ is never touched. A NULL or empty edition_key uses the default pack. */
+bool shimmy_desktop_install_staged_pack(const char *stage_dir,
+                                        const char *target_root,
+                                        const char *edition_key,
+                                        const char *media_sha256,
+                                        uint32_t pack_schema_version,
+                                        char *err,
+                                        size_t err_cap);
+
 /* Removes installed files under install_dir. Preserved user paths remain untouched
  * unless remove_user_data is explicitly true. */
 bool shimmy_desktop_uninstall(const char *install_dir,

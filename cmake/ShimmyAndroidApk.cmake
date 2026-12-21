@@ -21,7 +21,7 @@
 #     GAME_ACTIVITY NATIVE|SDL  GAME_NATIVE_LIBS [<abi>=]<libgame.so> ...
 #     [GAME_NATIVE_LIBRARY dutyfree2000]        # required for NATIVE, the android.app.lib_name
 #     [SDL_JAVA_DIR <SDL3>/android-project/app/src/main/java]   # required for SDL
-#     [DATA_DIR game] [DATA_MARKER_FILE disc.bin] [CAPTURE_STDERR_LOG]
+#     [DATA_DIR game] [DATA_MARKER_FILE disc.bin] [PACK_SCHEMA_VERSION 1] [CAPTURE_STDERR_LOG]
 #     [GAME_ASSET_DIRS <prefix>=<dir> ...] [GAME_ASSETS <name>=<file> ...]
 #     [GAME_FEATURES_XML "<uses-feature .../>"]
 #     (KEYSTORE <file> (KEYSTORE_PASSWORD_ENV <VAR> | KEYSTORE_PASSWORD_FILE <file>)
@@ -273,7 +273,7 @@ function(shimmy_android_apk)
     set(options MULTI_MEDIA CAPTURE_STDERR_LOG TEST_KEY ALLOW_UNSTRIPPED COMPRESS_NATIVE_LIBS)
     set(one STRIP_TOOL WORK_DIR OUTPUT VERSION_NAME VERSION_CODE GAME_ID TITLE PACKAGE_ID ACCENT_RGB MEDIA_LABEL
         LOGO_PNG ICON_PNG ISSUE_URL SUPPORT_URL EXTRACTOR_LIBRARY GAME_ACTIVITY GAME_NATIVE_LIBRARY
-        SDL_JAVA_DIR DATA_DIR DATA_MARKER_FILE GAME_FEATURES_XML KEYSTORE KEYSTORE_PASSWORD_ENV
+        SDL_JAVA_DIR DATA_DIR DATA_MARKER_FILE PACK_SCHEMA_VERSION GAME_FEATURES_XML KEYSTORE KEYSTORE_PASSWORD_ENV
         KEYSTORE_PASSWORD_FILE KEY_ALIAS KEY_PASSWORD_ENV KEY_PASSWORD_FILE
         ABI MIN_SDK TARGET_SDK ANDROID_SDK BUILD_TOOLS ANDROID_JAR)
     set(multi MEDIA_EXTENSIONS EXTRACTOR_NATIVE_LIBS GAME_NATIVE_LIBS GAME_ASSET_DIRS GAME_ASSETS)
@@ -359,6 +359,7 @@ function(shimmy_android_apk)
         accentRgb "${A_ACCENT_RGB}" issueUrl "${A_ISSUE_URL}" supportUrl "${A_SUPPORT_URL}"
         mediaLabel "${A_MEDIA_LABEL}" mediaExtensions "${extensions}" multiMedia "${multi_media}"
         logoAsset "${logo_asset}" dataDir "${A_DATA_DIR}" dataMarkerFile "${A_DATA_MARKER_FILE}"
+        packSchemaVersion "${A_PACK_SCHEMA_VERSION}"
         captureStderrLog "${capture}" targetActivityClass "${game_activity}")
 
     # Manifest and resources.

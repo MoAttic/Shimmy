@@ -160,6 +160,11 @@ struct ShimmyGameDescriptor {
      * options, extracts straight into this folder and launches in process. shimmy_firstrun_ensure
      * sets it on its private copy of the descriptor. A game leaves it NULL. */
     const char *first_run_dir;
+
+    /* Layout version of what extract_media writes into packs/<edition_key>/. Raise it when a
+     * release changes that layout, so an older pack is replaced instead of booted. A release that
+     * only changes code keeps it. 0 means 1. */
+    uint32_t pack_schema_version;
 };
 
 typedef struct {
@@ -179,6 +184,9 @@ bool shimmy_detect_installed_version(const ShimmyGameDescriptor *desc,
                                      const char *edition_key,
                                      char *out_version,
                                      size_t out_cap);
+
+/* Answers desc->pack_schema_version, or 1 when it is 0 or desc is NULL. */
+uint32_t shimmy_pack_schema_version(const ShimmyGameDescriptor *desc);
 
 /* Looks up a configured edition by key. Returns NULL if not found or single-root. */
 const ShimmyEdition *shimmy_find_edition(const ShimmyGameDescriptor *desc, const char *key);

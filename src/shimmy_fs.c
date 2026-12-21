@@ -230,6 +230,15 @@ static FILE *open_file(const char *path, const char *mode)
 
 #endif
 
+FILE *shimmy_fs_open_read(const char *path)
+{
+#if defined(_WIN32)
+    return path ? open_file(path, L"rb") : NULL;
+#else
+    return path ? open_file(path, "rb") : NULL;
+#endif
+}
+
 typedef struct {
     const char *dir;
     char *err;

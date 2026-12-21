@@ -2,6 +2,7 @@
 #ifndef SHIMMY_WIZARD_H
 #define SHIMMY_WIZARD_H
 
+#include "shimmy/manifest.h"
 #include "shimmy/shimmy.h"
 
 #include <stdbool.h>
@@ -43,6 +44,24 @@ typedef struct {
     size_t rom;
     char text[SHIMMY_PARSE_LINE_MAX];
 } ShimmyParseLogEntry;
+
+/* What the editions list offers for one edition: Add when it is not installed, else Remove. */
+typedef enum {
+    SHIMMY_EDITION_ADD = 0,
+    SHIMMY_EDITION_REMOVE = 1
+} ShimmyEditionAction;
+
+/* One row of the installed editions list. */
+typedef struct {
+    char key[SHIMMY_EDITION_KEY_MAX];
+    char label[SHIMMY_EDITION_LABEL_MAX];
+    bool installed;
+    bool compatible;        /* Installed at the current pack_schema_version. */
+    bool supplied;          /* Media for it is in the list now. */
+    bool remove_requested;  /* The install removes it. Only an installed edition can be marked. */
+    ShimmyEditionAction action;
+    char media_sha256[SHIMMY_SHA256_HEX_LEN + 1];
+} ShimmyInstalledEdition;
 
 typedef struct {
     const ShimmyGameDescriptor *desc;
@@ -88,6 +107,19 @@ typedef struct {
     int parse_phases[SHIMMY_MAX_MEDIA_ITEMS];
     bool parse_complete;
     int parse_log_scroll;
+
+    /* Install manifest view, rebuilt by shimmy_wizard_refresh_installed from
+     * <install_dir>/install-manifest.json and the media list. */
+    bool manifest_found;
+    bool manifest_invalid;               /* The file exists but cannot be read. */
+    ShimmyInstalledEdition editions[SHIMMY_MAX_MEDIA_ITEMS];
+    size_t edition_count;
+    ShimmyLifecycle lifecycle;           /* The transition the next install makes. */
+    ShimmyLifecycle applied_lifecycle;   /* The transition the last install made. */
+    bool code_only;                      /* Same pack_schema_version and no media: no ROM needed. */
+    bool clean_reinstall;                /* Replace every pack. Saves in user/ are still kept. */
+    char notice[768];                    /* Warnings before an install: an older edition cannot run. */
+    char save_notice[640];               /* After an install: where saves live, and a Portable switch. */
 } ShimmyWizardState;
 
 void shimmy_wizard_init(ShimmyWizardState *state, const ShimmyGameDescriptor *desc);
@@ -118,6 +150,25 @@ bool shimmy_wizard_choose_media(ShimmyWizardState *state, const char *media_path
 void shimmy_wizard_media_row_text(const ShimmyMediaItem *item, char *out, size_t out_cap);
 void shimmy_wizard_set_destination(ShimmyWizardState *state, const char *install_dir);
 void shimmy_wizard_refresh_version(ShimmyWizardState *state);
+
+/* Reads the install manifest of install_dir and rebuilds the editions list, the lifecycle, code_only
+ * and notice. shimmy_wizard_refresh_version calls it, so every media or folder change keeps them
+ * current. Removal marks and clean_reinstall are kept. */
+void shimmy_wizard_refresh_installed(ShimmyWizardState *state);
+
+/* Marks an installed edition for removal by the next install, or clears the mark. Answers false for
+ * an edition that is not installed. */
+bool shimmy_wizard_set_edition_removal(ShimmyWizardState *state, const char *key, bool remove);
+
+/* Clean Reinstall: the next install replaces every pack and keeps only user/. */
+void shimmy_wizard_set_clean_reinstall(ShimmyWizardState *state, bool clean);
+
+/* Answers true when the install may run with no media: every installed pack matches the game's
+ * pack_schema_version. */
+bool shimmy_wizard_code_only_available(const ShimmyWizardState *state);
+
+/* Answers the row for key, or NULL. */
+const ShimmyInstalledEdition *shimmy_wizard_find_edition(const ShimmyWizardState *state, const char *key);
 
 /* The ROMs Parsing covers: the multi-media list, else the one chosen media. */
 size_t shimmy_wizard_rom_count(const ShimmyWizardState *state);

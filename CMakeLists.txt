@@ -87,6 +87,8 @@ set(SHIMMY_SOURCES
     src/shimmy_release.c
     src/shimmy_desktop.c
     src/shimmy_wizard.c
+    src/shimmy_wizard_install.c
+    src/shimmy_manifest.c
     src/shimmy_png.c
     src/shimmy_fs.c
     src/shimmy_paths.c
@@ -415,6 +417,7 @@ if(BUILD_TESTING)
     if(UNIX)
         # These two tests drive POSIX folders, environment and shell tools, so they run on Unix only.
         shimmy_add_c_test(test_shimmy_firstrun tests/test_shimmy_firstrun.c "${SHIMMY_TEST_SCRATCH}/firstrun")
+        shimmy_add_c_test(test_shimmy_manifest tests/test_shimmy_manifest.c "${SHIMMY_TEST_SCRATCH}/manifest")
         shimmy_add_c_test(test_shimmy_portable_archive tests/test_shimmy_portable_archive.c
             "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyPortableArchive.cmake"
             "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${SHIMMY_TEST_SCRATCH}/portable-archive")
