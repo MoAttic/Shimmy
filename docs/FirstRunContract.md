@@ -36,7 +36,7 @@ The search runs when `opts->ready` answers false.
 
 - `ready` is required. It answers true when the root holds usable assets and writes the boot folder.
 - The game decides what usable means.
-- `gui_runner` MAY be NULL. The default is `shimmy_run_gui`.
+- `gui_runner` MAY be `NULL`. The default is `shimmy_run_gui`.
 - `display` MAY force the display check to yes or no.
 
 ## Extraction

@@ -1,6 +1,6 @@
 # Install manifest
 
-Every install keeps one `install-manifest.json` at its root. The Installer folder, the Portable
+Every install MUST keep one `install-manifest.json` at its root. The Installer folder, the Portable
 Archive folder and the Android app data folder share the same contract. The module is
 `include/shimmy/manifest.h` and `src/shimmy_manifest.c`.
 

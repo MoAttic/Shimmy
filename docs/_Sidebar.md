@@ -5,4 +5,4 @@
 * [InstallManifest](InstallManifest)
 * [InstallersAndPortable](InstallersAndPortable)
 * [LeanBuilds](LeanBuilds)
-* [DocumentationMeta](DocumentationMeta)
+* [Meta](Meta)
