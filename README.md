@@ -68,6 +68,10 @@ build, run `ctest`, then serve the bundle with `serve.py`.
 A port adds a bundle with `shimmy_add_web_bundle` from `cmake/ShimmyWebBundle.cmake`.
 Threads and OPFS need cross-origin isolation, so serve the bundle with `serve.py`.
 
+## Documentation
+
+Guides live in [docs](docs/Home.md): [first run](docs/FirstRunContract.md), [install manifest](docs/InstallManifest.md), [installers and portable](docs/InstallersAndPortable.md) and [lean builds](docs/LeanBuilds.md).
+
 ## License
 
 [MIT](LICENSE)

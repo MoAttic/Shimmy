@@ -1,0 +1,51 @@
+name: Wiki Sync
+
+# Mirrors the tracked docs/ folder to the GitHub Wiki. No other repository is
+# checked out. The GitHub Wiki must hold a first page before a push can land.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - ".github/workflows/wiki-sync.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki-sync
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Mirror docs/ to the GitHub Wiki
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          wiki_url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
+          wiki="${RUNNER_TEMP}/wiki"
+          rm -rf "$wiki"
+          if ! git clone --depth 1 "$wiki_url" "$wiki"; then
+            echo "::notice::The GitHub Wiki has no first page yet. Create one page in the Wiki tab of ${GITHUB_REPOSITORY}, then run this workflow again."
+            exit 0
+          fi
+          find "$wiki" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -R "${GITHUB_WORKSPACE}/docs/." "$wiki/"
+          cd "$wiki"
+          git config user.name "mo"
+          git config user.email "me@itsmo.me"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki already matches docs/."
+            exit 0
+          fi
+          git commit -m "docs(wiki): mirror wiki from main (${GITHUB_SHA::12})"
+          git push origin HEAD
