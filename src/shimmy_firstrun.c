@@ -447,7 +447,8 @@ ShimmyFirstRunStatus shimmy_firstrun_ensure(const ShimmyGameDescriptor *desc, co
         return result->status;
     }
 
-    snprintf(result->err, sizeof result->err, "first run: no valid game media found in %.400s", result->root);
+    if (snprintf(result->err, sizeof result->err, "first run: no valid game media found in %.400s", result->root) < 0)
+        result->err[0] = '\0';
     result->status = SHIMMY_FIRSTRUN_NO_MEDIA;
     return result->status;
 }

@@ -124,8 +124,8 @@ static void edition_row(ShimmyWizardState *s, const char *key, const char *label
     }
     ShimmyInstalledEdition *e = &s->editions[s->edition_count++];
     memset(e, 0, sizeof *e);
-    snprintf(e->key, sizeof e->key, "%s", key);
-    snprintf(e->label, sizeof e->label, "%s", label && label[0] ? label : key);
+    snprintf(e->key, sizeof e->key, "%.*s", (int)sizeof e->key - 1, key);
+    snprintf(e->label, sizeof e->label, "%.*s", (int)sizeof e->label - 1, label && label[0] ? label : key);
 }
 
 static void append_text(char *dst, size_t cap, const char *fmt, const char *a)
@@ -297,7 +297,9 @@ static bool fail_install(ShimmyWizardState *state, const char *stage_dir, const 
 {
     if (stage_dir && stage_dir[0])
         remove_stage(stage_dir);
-    snprintf(state->error_message, sizeof state->error_message, "%s: %.300s", what, cause && cause[0] ? cause : "unknown error");
+    if (snprintf(state->error_message, sizeof state->error_message, "%.150s: %.300s", what,
+                 cause && cause[0] ? cause : "unknown error") < 0)
+        state->error_message[0] = '\0';
     state->install_running = false;
     state->step = SHIMMY_STEP_COMPLETE;
     return false;
@@ -546,24 +548,28 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
             shimmy_manifest_free(&m);
             return fail_install(state, NULL, "Failed to write portable.txt", err);
         }
-        if (!state->in_place)
+        if (!state->in_place &&
             snprintf(state->save_notice, sizeof state->save_notice,
                      was_portable ? "Portable mode stays on. Saves are kept in %.500s/user."
                                   : "Portable mode is on. Saves are kept in %.500s/user.",
-                     state->install_dir);
+                     state->install_dir) < 0)
+            state->save_notice[0] = '\0';
     } else {
         if (!state->in_place) {
             char marker[SHIMMY_PATH_MAX];
             if (shimmy_fs_join(marker, sizeof marker, state->install_dir, SHIMMY_PORTABLE_MARKER))
                 shimmy_fs_remove_file(marker);
+            int notice_n;
             if (was_portable)
-                snprintf(state->save_notice, sizeof state->save_notice,
-                         "Portable mode is off. Saves now go to %.250s. Saves from portable play stay in "
-                         "%.250s/user and are not moved.",
-                         std_user[0] ? std_user : "the per user data folder", state->install_dir);
+                notice_n = snprintf(state->save_notice, sizeof state->save_notice,
+                                    "Portable mode is off. Saves now go to %.250s. Saves from portable play stay in "
+                                    "%.250s/user and are not moved.",
+                                    std_user[0] ? std_user : "the per user data folder", state->install_dir);
             else
-                snprintf(state->save_notice, sizeof state->save_notice, "Saves are kept in %.500s.",
-                         std_user[0] ? std_user : "the per user data folder");
+                notice_n = snprintf(state->save_notice, sizeof state->save_notice, "Saves are kept in %.500s.",
+                                    std_user[0] ? std_user : "the per user data folder");
+            if (notice_n < 0)
+                state->save_notice[0] = '\0';
         }
         if (state->create_desktop_shortcut || state->create_menu_shortcut) {
             report_progress(&bridge, 95, "Registering shortcuts...");

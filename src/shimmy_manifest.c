@@ -22,8 +22,14 @@ static void set_err(char *err, size_t cap, const char *what, const char *detail)
     if (!err || !cap)
         return;
     char clipped[200];
-    snprintf(clipped, sizeof clipped, "%s", detail ? detail : "");
-    snprintf(err, cap, "%s%s%s", what, clipped[0] ? ": " : "", clipped);
+    size_t dn = detail ? strlen(detail) : 0;
+    if (dn >= sizeof clipped)
+        dn = sizeof clipped - 1;
+    if (dn)
+        memcpy(clipped, detail, dn);
+    clipped[dn] = '\0';
+    if (snprintf(err, cap, "%s%s%s", what, clipped[0] ? ": " : "", clipped) < 0)
+        err[0] = '\0';
 }
 
 /* ---- string lists ----------------------------------------------------------------------- */
