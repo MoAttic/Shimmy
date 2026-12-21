@@ -27,7 +27,8 @@ static char g_scratch[512];
 
 static void path_in(char *out, size_t cap, const char *a, const char *b)
 {
-    snprintf(out, cap, "%s/%s", a, b);
+    int n = snprintf(out, cap, "%s/%s", a, b);
+    check(n > 0 && (size_t)n < cap, "test path fits its buffer");
 }
 
 static void mkdirs(const char *path)

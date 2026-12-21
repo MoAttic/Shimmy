@@ -24,8 +24,17 @@
 
 static void set_err(char *err, size_t cap, const char *fmt, const char *a)
 {
-    if (err && cap)
-        snprintf(err, cap, fmt, a ? a : "");
+    if (!err || !cap)
+        return;
+    /* A long path is clipped so the message always fits the caller's buffer. */
+    char clipped[256];
+    size_t n = a ? strlen(a) : 0;
+    if (n >= sizeof clipped)
+        n = sizeof clipped - 1;
+    if (n)
+        memcpy(clipped, a, n);
+    clipped[n] = '\0';
+    snprintf(err, cap, fmt, clipped);
 }
 
 static bool has_text(const char *s)

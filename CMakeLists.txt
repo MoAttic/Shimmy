@@ -412,8 +412,9 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME test_shimmy_ui_layout COMMAND test_shimmy_ui_layout)
     shimmy_add_c_test(test_shimmy_paths tests/test_shimmy_paths.c "${SHIMMY_TEST_SCRATCH}/paths")
-    shimmy_add_c_test(test_shimmy_firstrun tests/test_shimmy_firstrun.c "${SHIMMY_TEST_SCRATCH}/firstrun")
     if(UNIX)
+        # These two tests drive POSIX folders, environment and shell tools, so they run on Unix only.
+        shimmy_add_c_test(test_shimmy_firstrun tests/test_shimmy_firstrun.c "${SHIMMY_TEST_SCRATCH}/firstrun")
         shimmy_add_c_test(test_shimmy_portable_archive tests/test_shimmy_portable_archive.c
             "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyPortableArchive.cmake"
             "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${SHIMMY_TEST_SCRATCH}/portable-archive")
