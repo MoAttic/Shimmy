@@ -311,6 +311,142 @@ static bool group_stage_path(const char *stage_dir, const char *key, char *out, 
     return n > 0 && (size_t)n < cap;
 }
 
+/* Copies src to dst atomically via dst.tmp and rename. */
+static bool copy_rom_to_inbox(const char *src, const char *dst, char *err, size_t err_cap)
+{
+    char tmp[SHIMMY_PATH_MAX];
+    int n = snprintf(tmp, sizeof tmp, "%s.tmp", dst);
+    if (n <= 0 || (size_t)n >= sizeof tmp) {
+        snprintf(err, err_cap, "ROM destination path too long");
+        return false;
+    }
+    FILE *in = fopen(src, "rb");
+    if (!in) {
+        snprintf(err, err_cap, "cannot open %.180s", src);
+        return false;
+    }
+    FILE *out = fopen(tmp, "wb");
+    if (!out) {
+        fclose(in);
+        snprintf(err, err_cap, "cannot create %.180s", tmp);
+        return false;
+    }
+    uint8_t buf[65536];
+    bool ok = true;
+    for (;;) {
+        size_t got = fread(buf, 1, sizeof buf, in);
+        if (got > 0 && fwrite(buf, 1, got, out) != got) {
+            ok = false;
+            break;
+        }
+        if (got < sizeof buf) {
+            if (ferror(in))
+                ok = false;
+            break;
+        }
+    }
+    fclose(in);
+    if (fclose(out) != 0)
+        ok = false;
+    if (!ok) {
+        shimmy_fs_remove_file(tmp);
+        snprintf(err, err_cap, "failed copying %.180s to ROM inbox", src);
+        return false;
+    }
+#if defined(_WIN32)
+    shimmy_fs_remove_file(dst);
+#endif
+    if (rename(tmp, dst) != 0) {
+        shimmy_fs_remove_file(tmp);
+        snprintf(err, err_cap, "failed moving %.180s into place", dst);
+        return false;
+    }
+    return true;
+}
+
+static const char *path_leaf_name(const char *path)
+{
+    const char *name = path ? path : "";
+    for (const char *p = name; *p; ++p) {
+        if (*p == '/' || *p == '\\')
+            name = p + 1;
+    }
+    return name;
+}
+
+/* Prepares the unified <USER_DIR> tree and copies selected ROMs into <USER_DIR>/roms/
+ * with zero heavy asset extraction in the installer. */
+static bool install_thin_roms_inbox(const ShimmyWizardState *state,
+                                    const MediaGroup *groups,
+                                    size_t group_count,
+                                    WizardProgressBridge *bridge,
+                                    char *err,
+                                    size_t err_cap)
+{
+    const ShimmyGameDescriptor *desc = state->desc;
+    ShimmyPathEnv env;
+    shimmy_paths_env_current(&env);
+
+    char user_dir[SHIMMY_PATH_MAX] = {0};
+    if (env.launcher_data && env.launcher_data[0]) {
+        snprintf(user_dir, sizeof user_dir, "%s", env.launcher_data);
+        shimmy_fs_strip_seps(user_dir);
+    } else if (state->portable_mode) {
+        if (!shimmy_fs_join(user_dir, sizeof user_dir, state->install_dir, SHIMMY_PORTABLE_USER_DIR)) {
+            snprintf(err, err_cap, "portable user folder path is too long");
+            return false;
+        }
+    } else {
+        if (!desc->id || !shimmy_desktop_user_data_dir(desc->id, user_dir, sizeof user_dir)) {
+            snprintf(err, err_cap, "cannot resolve standard user data folder");
+            return false;
+        }
+    }
+
+    static const char *const subdirs[] = {
+        "roms", "games", "overrides", "mods", "config", "saves", "cache", "logs", "crashes"
+    };
+    if (!shimmy_desktop_mkdir_p(user_dir, err, err_cap))
+        return false;
+    for (size_t i = 0; i < sizeof subdirs / sizeof subdirs[0]; ++i) {
+        char sub[SHIMMY_PATH_MAX];
+        if (!shimmy_fs_join(sub, sizeof sub, user_dir, subdirs[i]) ||
+            !shimmy_desktop_mkdir_p(sub, err, err_cap))
+            return false;
+    }
+
+    char roms_dir[SHIMMY_PATH_MAX];
+    if (!shimmy_fs_join(roms_dir, sizeof roms_dir, user_dir, "roms")) {
+        snprintf(err, err_cap, "roms inbox path is too long");
+        return false;
+    }
+
+    size_t total = 0;
+    for (size_t g = 0; g < group_count; ++g)
+        total += groups[g].path_count;
+    size_t copied = 0;
+    for (size_t g = 0; g < group_count; ++g) {
+        for (size_t i = 0; i < groups[g].path_count; ++i) {
+            const char *src = groups[g].paths[i];
+            const char *leaf = path_leaf_name(src);
+            if (!leaf[0])
+                leaf = "game.z64";
+            char dst[SHIMMY_PATH_MAX];
+            if (!shimmy_fs_join(dst, sizeof dst, roms_dir, leaf)) {
+                snprintf(err, err_cap, "ROM destination path is too long");
+                return false;
+            }
+            int pct = total ? 15 + (int)((copied * 55) / total) : 50;
+            report_progress(bridge, pct, "Copying ROM to user inbox...");
+            if (!copy_rom_to_inbox(src, dst, err, err_cap))
+                return false;
+            ++copied;
+        }
+    }
+    report_progress(bridge, 75, "ROMs queued for first launch...");
+    return true;
+}
+
 /* Extracts every group into stage_dir/<key>. */
 static bool extract_groups(ShimmyWizardState *state, const char *stage_dir, MediaGroup *groups, size_t group_count,
                            WizardProgressBridge *bridge, char *err, size_t err_cap)
@@ -460,8 +596,13 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
         return fail_install(state, NULL, "Failed to create staging folder", err);
     }
 
-    const bool can_extract = desc->extract_media_set || desc->extract_media;
-    if (can_extract && group_count > 0) {
+    const bool can_extract = !desc->roms_inbox && (desc->extract_media_set || desc->extract_media);
+    if (desc->roms_inbox) {
+        if (!install_thin_roms_inbox(state, groups, group_count, &bridge, err, sizeof err)) {
+            shimmy_manifest_free(&m);
+            return fail_install(state, stage_dir, "ROM inbox setup failed", err);
+        }
+    } else if (can_extract && group_count > 0) {
         report_progress(&bridge, 10, "Extracting game assets...");
         for (size_t i = 0; i < group_count; ++i)
             group_hash(&groups[i]);

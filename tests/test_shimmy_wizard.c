@@ -7,6 +7,7 @@
 #include "shimmy/desktop.h"
 #include "shimmy/wizard.h"
 #include "shimmy/paths.h"
+#include "shimmy_fs.h"
 #include "shimmy_wizard_internal.h"
 
 #include <stdio.h>
@@ -805,6 +806,71 @@ static void test_installer_main(const char *tmp_root)
     shimmy_installer_set_gui_runner(NULL);
 }
 
+static void test_thin_roms_inbox_install(const char *tmp_root)
+{
+    char dir[700];
+    char rom_src[760];
+    char rom_dst[760];
+    char err[256];
+    snprintf(dir, sizeof dir, "%s/thin-inbox-portable", tmp_root);
+    shimmy_desktop_uninstall(dir, NULL, 0, true, NULL, 0);
+    check(shimmy_desktop_mkdir_p(dir, err, sizeof err), "mkdir thin inbox test dir");
+
+    snprintf(rom_src, sizeof rom_src, "%s/sample_us.z64", tmp_root);
+    FILE *rf = fopen(rom_src, "wb");
+    check(rf != NULL, "create sample rom");
+    fputs("FAKE_N64_ROM_IMAGE", rf);
+    fclose(rf);
+
+    MockCtx mctx;
+    memset(&mctx, 0, sizeof mctx);
+    ShimmyGameDescriptor desc = {
+        .id = "thingame",
+        .title = "Thin Game",
+        .version = "1.1.0",
+        .executable_name = "thingame",
+        .media_label = "ROM files",
+        .media_filter = "*.z64",
+        .userdata = &mctx,
+        .validate_media = mock_validate,
+        .extract_media = mock_extract,
+        .install_binary = mock_install_bin,
+        .register_shortcuts = mock_register_shortcuts,
+        .launch_game = mock_launch,
+        .roms_inbox = true,
+    };
+
+    ShimmyWizardState st;
+    shimmy_wizard_init(&st, &desc);
+    check(shimmy_wizard_set_media(&st, rom_src), "thin inbox accepts valid ROM");
+    shimmy_wizard_set_destination(&st, dir);
+    st.portable_mode = true;
+    check(shimmy_wizard_execute_install(&st, NULL, NULL), "thin inbox install succeeds");
+    check(mctx.extract_calls == 0, "thin inbox performs zero heavy extraction in installer");
+    check(mctx.install_bin_calls == 1, "thin inbox still installs game binary");
+
+    snprintf(rom_dst, sizeof rom_dst, "%s/user/roms/sample_us.z64", dir);
+    FILE *df = fopen(rom_dst, "rb");
+    check(df != NULL, "ROM copied into portable <user>/roms/");
+    char got[64] = {0};
+    size_t n = fread(got, 1, sizeof got - 1, df);
+    fclose(df);
+    got[n] = '\0';
+    check(strcmp(got, "FAKE_N64_ROM_IMAGE") == 0, "copied ROM contents match");
+
+    static const char *const want_dirs[] = {
+        "roms", "games", "overrides", "mods", "config", "saves", "cache", "logs", "crashes"
+    };
+    for (size_t i = 0; i < sizeof want_dirs / sizeof want_dirs[0]; ++i) {
+        char sub[760];
+        snprintf(sub, sizeof sub, "%s/user/%s", dir, want_dirs[i]);
+        check(shimmy_fs_is_dir(sub), "thin inbox created standard user subdir");
+    }
+
+    shimmy_wizard_destroy(&st);
+    shimmy_desktop_uninstall(dir, NULL, 0, true, NULL, 0);
+}
+
 int main(void)
 {
     char tmp_root[512];
@@ -938,6 +1004,7 @@ int main(void)
     test_overall_progress_math();
     test_extraction_auto_forward(tmp_root);
     test_installer_main(tmp_root);
+    test_thin_roms_inbox_install(tmp_root);
 
     shimmy_wizard_destroy(&st);
     shimmy_desktop_uninstall(tmp_root, NULL, 0, true, NULL, 0);

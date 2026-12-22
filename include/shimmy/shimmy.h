@@ -165,6 +165,12 @@ struct ShimmyGameDescriptor {
      * release changes that layout, so an older pack is replaced instead of booted. A release that
      * only changes code keeps it. 0 means 1. */
     uint32_t pack_schema_version;
+
+    /* Thin ROM-inbox mode. When true, Shimmy performs zero heavy asset extraction: it prepares
+     * standard user subdirectories (roms, games, overrides, mods, config, saves, cache, logs,
+     * crashes) and copies validated media files directly into <USER_DIR>/roms/ for the engine to
+     * unpack on first launch. */
+    bool roms_inbox;
 };
 
 typedef struct {
