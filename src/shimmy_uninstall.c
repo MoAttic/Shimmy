@@ -246,18 +246,26 @@ bool shimmy_uninstall_plan(const ShimmyGameDescriptor *desc,
     bool portable = paths->mode == SHIMMY_INSTALL_PORTABLE;
     const char *install = paths->install_dir;
 
+    bool crash_inside_install = !portable && has_text(paths->crash_dir) && shimmy_fs_path_within(paths->crash_dir, install);
     if (keep) {
         for (size_t i = 0; i < desc->preserved_user_path_count && desc->preserved_user_paths; ++i)
             add_preserved(out, desc->preserved_user_paths[i]);
         if (portable)
             add_preserved(out, SHIMMY_PORTABLE_USER_DIR);
+        else if (crash_inside_install)
+            add_preserved(out, SHIMMY_CRASH_DIR_NAME);
     }
     add_item(out, keep && out->preserved_count ? SHIMMY_UNINSTALL_REMOVE_TREE_KEEP : SHIMMY_UNINSTALL_REMOVE_TREE,
              SHIMMY_UNINSTALL_ITEM_INSTALL, install);
     for (size_t i = 0; i < out->preserved_count; ++i) {
         char kept[SHIMMY_PATHS_MAX];
-        if (shimmy_fs_join(kept, sizeof kept, install, out->preserved[i]) && shimmy_fs_exists(kept))
-            add_item(out, SHIMMY_UNINSTALL_KEEP, SHIMMY_UNINSTALL_ITEM_PRESERVED, kept);
+        if (shimmy_fs_join(kept, sizeof kept, install, out->preserved[i]) && shimmy_fs_exists(kept)) {
+            ShimmyUninstallItemKind k =
+                (crash_inside_install && strcmp(out->preserved[i], SHIMMY_CRASH_DIR_NAME) == 0)
+                    ? SHIMMY_UNINSTALL_ITEM_CRASH_REPORTS
+                    : SHIMMY_UNINSTALL_ITEM_PRESERVED;
+            add_item(out, SHIMMY_UNINSTALL_KEEP, k, kept);
+        }
     }
     if (portable)
         return true; /* Portable never wrote outside its own folder. */

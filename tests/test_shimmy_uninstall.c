@@ -248,19 +248,9 @@ static void test_standard_everything(const char *scratch)
 #if defined(_WIN32)
     check(!shimmy_fs_exists(s.paths.user_dir), "the per-user data folder is gone");
 #else
-    check(shimmy_fs_exists(s.state_game), "a state folder still holding other files stays");
+    check(shimmy_fs_exists(s.state_game), "an unrelated legacy state folder is not touched");
     check(shimmy_fs_exists(s.data_base), "the data base folder stays");
     check(shimmy_fs_exists(s.home), "home stays");
-
-    /* With nothing else in it, the state folder is tidied away. */
-    build_standard(&s, scratch);
-    char other[1024];
-    join(other, sizeof other, s.state_game, "other-state.txt");
-    shimmy_fs_remove_file(other);
-    check(shimmy_uninstall_plan(&k_desc, &s.paths, SHIMMY_UNINSTALL_REMOVE_EVERYTHING, &s.env, plan, err, sizeof err),
-          "plan builds again");
-    check(shimmy_uninstall_execute(plan, &r), "executes again");
-    check(!shimmy_fs_exists(s.state_game), "an empty state folder is removed");
 #endif
     free(plan);
 }

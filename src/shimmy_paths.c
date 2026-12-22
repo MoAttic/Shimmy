@@ -170,16 +170,12 @@ bool shimmy_paths_resolve_user_with(const ShimmyGameDescriptor *desc,
     return true;
 #else
     char data_base[SHIMMY_PATHS_MAX];
-    char state_base[SHIMMY_PATHS_MAX];
-    char state_game[SHIMMY_PATHS_MAX];
-    if (!xdg_base(env->xdg_data_home, env->home, ".local/share", data_base, sizeof data_base) ||
-        !xdg_base(env->xdg_state_home, env->home, ".local/state", state_base, sizeof state_base)) {
-        set_err(err, err_cap, "paths: neither HOME nor an absolute XDG base folder is set");
+    if (!xdg_base(env->xdg_data_home, env->home, ".local/share", data_base, sizeof data_base)) {
+        set_err(err, err_cap, "paths: neither HOME nor an absolute XDG_DATA_HOME folder is set");
         return false;
     }
     if (!shimmy_fs_join(out->user_dir, sizeof out->user_dir, data_base, desc->id) ||
-        !shimmy_fs_join(state_game, sizeof state_game, state_base, desc->id) ||
-        !shimmy_fs_join(out->crash_dir, sizeof out->crash_dir, state_game, SHIMMY_CRASH_DIR_NAME)) {
+        !shimmy_fs_join(out->crash_dir, sizeof out->crash_dir, out->user_dir, SHIMMY_CRASH_DIR_NAME)) {
         set_err(err, err_cap, "paths: user data path is too long");
         return false;
     }

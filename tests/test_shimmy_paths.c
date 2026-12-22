@@ -120,17 +120,17 @@ static void test_standard_resolution(const char *scratch)
     check(shimmy_paths_resolve_with(&k_desc, dir, &env, &p, err, sizeof err), "standard resolves from HOME");
     check(p.mode == SHIMMY_INSTALL_STANDARD, "standard mode");
     check_str(p.user_dir, "/home/player/.local/share/example-game", "HOME data folder");
-    check_str(p.crash_dir, "/home/player/.local/state/example-game/crashes", "HOME state crash folder");
+    check_str(p.crash_dir, "/home/player/.local/share/example-game/crashes", "HOME unified crash folder");
 
     ShimmyPathEnv xdg = {"/home/player", "/xdg/data/", "/xdg/state", NULL, NULL, NULL};
     check(shimmy_paths_resolve_with(&k_desc, dir, &xdg, &p, err, sizeof err), "standard resolves from XDG");
     check_str(p.user_dir, "/xdg/data/example-game", "XDG_DATA_HOME user folder");
-    check_str(p.crash_dir, "/xdg/state/example-game/crashes", "XDG_STATE_HOME crash folder");
+    check_str(p.crash_dir, "/xdg/data/example-game/crashes", "XDG_DATA_HOME unified crash folder");
 
     ShimmyPathEnv relative = {"/home/player", "relative/data", "relative/state", NULL, NULL, NULL};
     check(shimmy_paths_resolve_with(&k_desc, dir, &relative, &p, err, sizeof err), "relative XDG resolves");
     check_str(p.user_dir, "/home/player/.local/share/example-game", "relative XDG_DATA_HOME is ignored");
-    check_str(p.crash_dir, "/home/player/.local/state/example-game/crashes", "relative XDG_STATE_HOME is ignored");
+    check_str(p.crash_dir, "/home/player/.local/share/example-game/crashes", "relative XDG crash folder falls back to HOME");
 
     ShimmyPathEnv none = {NULL, NULL, NULL, NULL, NULL, NULL};
     check(!shimmy_paths_resolve_with(&k_desc, dir, &none, &p, err, sizeof err), "no HOME and no XDG is refused");
