@@ -169,7 +169,38 @@ static void parsing(void)
           "installer AppImage");
     check(shimmy_release_parse("Game-1.0-Android-Universal-Portable.apk", &n) == SHIMMY_REL_ERR_EXT,
           "portable apk");
-    check(shimmy_release_parse("Game-1.0-Windows-arm64-Installer.exe", &n) == SHIMMY_REL_ERR_ARCH, "unknown arch");
+    check(shimmy_release_parse("Game-1.0-Windows-mips64-Installer.exe", &n) == SHIMMY_REL_ERR_ARCH, "unknown arch");
+    check(shimmy_release_parse("Game-1.0-Windows-x86-Installer.exe", &n) == SHIMMY_REL_OK &&
+              n.arch == SHIMMY_REL_X86,
+          "windows x86 accepted");
+    check(shimmy_release_parse("Game-1.0-Windows-i686-Portable.zip", &n) == SHIMMY_REL_OK &&
+              n.arch == SHIMMY_REL_X86,
+          "windows i686 maps to x86");
+    check(shimmy_release_parse("Game-1.0-Linux-i386-Installer.run", &n) == SHIMMY_REL_OK &&
+              n.arch == SHIMMY_REL_X86,
+          "linux i386 maps to x86");
+    check(shimmy_release_parse("Game-1.0-Linux-arm64-Portable.tar.gz", &n) == SHIMMY_REL_OK &&
+              n.arch == SHIMMY_REL_ARM64,
+          "linux arm64 accepted");
+    check(shimmy_release_parse("Game-1.0-Linux-aarch64-Portable.tar.gz", &n) == SHIMMY_REL_OK &&
+              n.arch == SHIMMY_REL_ARM64,
+          "linux aarch64 maps to arm64");
+    check(shimmy_release_parse("Game-1.0-Linux-armv7-Portable.tar.gz", &n) == SHIMMY_REL_OK &&
+              n.arch == SHIMMY_REL_ARMV7,
+          "linux armv7 accepted");
+    check(shimmy_release_parse("Game-1.0-Linux-armhf-Installer.run", &n) == SHIMMY_REL_OK &&
+              n.arch == SHIMMY_REL_ARMV7,
+          "linux armhf maps to armv7");
+    char x86_name[128];
+    check(shimmy_release_make("Game", "1.2.3", SHIMMY_REL_WINDOWS, SHIMMY_REL_X86, SHIMMY_REL_INSTALLER,
+                              SHIMMY_REL_EXE, x86_name, sizeof x86_name, NULL) > 0 &&
+              same(x86_name, "Game-1.2.3-Windows-x86-Installer.exe"),
+          "make x86 windows installer");
+    char arm64_glob[128];
+    check(shimmy_release_glob(SHIMMY_REL_LINUX, SHIMMY_REL_ARM64, SHIMMY_REL_PORTABLE, SHIMMY_REL_TAR_GZ, arm64_glob,
+                              sizeof arm64_glob, NULL) > 0 &&
+              same(arm64_glob, "*-Linux-arm64-Portable.tar.gz"),
+          "glob linux arm64 portable");
     check(shimmy_release_parse("Game-1.0-Windows-Universal-Installer.exe", &n) == SHIMMY_REL_ERR_ARCH,
           "desktop universal");
     check(shimmy_release_parse("Game-1.0-Android-x86_64-Installer.apk", &n) == SHIMMY_REL_ERR_ARCH,

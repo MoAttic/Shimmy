@@ -8,12 +8,15 @@
  * Installer or Portable, so a portable launcher glob can never match an installer:
  *
  *   Product-1.2.3-Windows-x86_64-Installer.exe      Product-1.2.3-Windows-x86_64-Portable.zip
+ *   Product-1.2.3-Windows-x86-Installer.exe         Product-1.2.3-Windows-x86-Portable.zip
  *   Product-1.2.3-Linux-x86_64-Installer.run        Product-1.2.3-Linux-x86_64-Portable.tar.gz
+ *   Product-1.2.3-Linux-x86-Installer.run           Product-1.2.3-Linux-x86-Portable.tar.gz
  *   Product-1.2.3-Linux-x86_64-Portable.AppImage    Product-1.2.3-Android-Universal-Installer.apk
  *   SHA256SUMS
  *
- * The parser also takes x64 for x86_64, any letter case, and the short Android form
- * Product-1.2.3-Android-universal.apk. A desktop name without Installer or Portable is refused.
+ * The parser also takes x64/amd64 for x86_64, i386/i686/win32 for x86, aarch64 for arm64, armhf/arm for armv7,
+ * any letter case, and the short Android form Product-1.2.3-Android-universal.apk. A desktop name without
+ * Installer or Portable is refused.
  *
  * Writers follow snprintf: they return the length the text needs without the terminating NUL, write at most cap
  * bytes including the NUL, and accept cap 0 with a NULL buffer to measure. A writer returns 0 for input it refuses.
@@ -33,10 +36,13 @@ typedef enum {
     SHIMMY_REL_ANDROID = 2
 } ShimmyReleasePlatform;
 
-/* X86_64 is the default for desktop. Android is always Universal. */
+/* Desktop builds support 64-bit and 32-bit architectures (x86_64, x86, arm64, armv7). Android is always Universal. */
 typedef enum {
     SHIMMY_REL_X86_64 = 0,
-    SHIMMY_REL_UNIVERSAL = 1
+    SHIMMY_REL_UNIVERSAL = 1,
+    SHIMMY_REL_X86 = 2,
+    SHIMMY_REL_ARM64 = 3,
+    SHIMMY_REL_ARMV7 = 4
 } ShimmyReleaseArch;
 
 typedef enum {

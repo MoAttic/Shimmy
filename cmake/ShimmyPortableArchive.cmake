@@ -13,12 +13,12 @@
 #
 # Inputs: PRODUCT, VERSION, PLATFORM (windows or linux), BINARY (file path), LICENSE (file path),
 # OUTPUT_DIR, and optional README (file path, a default text is written when absent), TITLE
-# (display name for the default README, defaults to PRODUCT), ARCH (x86_64 only), NAME_CASE
-# (canonical, the default, or lower for names such as Game-1.2.3-linux-x86_64-portable.tar.gz) and TARGET.
+# (display name for the default README, defaults to PRODUCT), ARCH (x86_64 default, x86, arm64, or armv7),
+# NAME_CASE (canonical, the default, or lower for names such as Game-1.2.3-linux-x86_64-portable.tar.gz) and TARGET.
 #
 # shimmy_add_portable_archive(TARGET t PRODUCT p VERSION v PLATFORM windows|linux
 #                             BINARY file LICENSE file OUTPUT_DIR dir [README file] [TITLE text]
-#                             [NAME_CASE canonical|lower] [DEPENDS target...])
+#                             [ARCH x86_64|x86|arm64|armv7] [NAME_CASE canonical|lower] [DEPENDS target...])
 # sets <TARGET>_OUTPUT in the caller's scope to the archive path.
 
 include_guard(GLOBAL)
@@ -30,14 +30,38 @@ Every save, setting and crash report stays in the user folder beside the game.
 Delete this file to use the Standard per-user folders instead.
 ")
 
+function(_shimmy_portable_normalize_arch out_var arch)
+    if("${arch}" STREQUAL "")
+        set(${out_var} "x86_64" PARENT_SCOPE)
+        return()
+    endif()
+    string(TOLOWER "${arch}" arch_l)
+    if(arch_l STREQUAL "x86_64" OR arch_l STREQUAL "x64" OR arch_l STREQUAL "amd64")
+        set(${out_var} "x86_64" PARENT_SCOPE)
+    elseif(arch_l STREQUAL "x86" OR arch_l STREQUAL "i386" OR arch_l STREQUAL "i686" OR arch_l STREQUAL "win32")
+        set(${out_var} "x86" PARENT_SCOPE)
+    elseif(arch_l STREQUAL "arm64" OR arch_l STREQUAL "aarch64")
+        set(${out_var} "arm64" PARENT_SCOPE)
+    elseif(arch_l STREQUAL "armv7" OR arch_l STREQUAL "armhf" OR arch_l STREQUAL "arm")
+        set(${out_var} "armv7" PARENT_SCOPE)
+    else()
+        message(FATAL_ERROR "ShimmyPortableArchive: unsupported ARCH '${arch}' (expected x86_64, x86, arm64, or armv7)")
+    endif()
+endfunction()
+
 # Answers the archive file name in out_var. name_case is canonical (Windows-x86_64-Portable) or
 # lower (windows-x86_64-portable, the spelling a game may already use for its installers).
 function(shimmy_portable_archive_name out_var product version platform name_case)
+    set(arch_in "")
+    if(ARGC GREATER 5)
+        set(arch_in "${ARGV5}")
+    endif()
+    _shimmy_portable_normalize_arch(arch_norm "${arch_in}")
     string(TOLOWER "${platform}" platform_l)
     if(platform_l STREQUAL "windows")
-        set(tail "Windows-x86_64-Portable.zip")
+        set(tail "Windows-${arch_norm}-Portable.zip")
     elseif(platform_l STREQUAL "linux")
-        set(tail "Linux-x86_64-Portable.tar.gz")
+        set(tail "Linux-${arch_norm}-Portable.tar.gz")
     else()
         message(FATAL_ERROR "ShimmyPortableArchive: PLATFORM must be windows or linux, not '${platform}'")
     endif()
@@ -64,11 +88,8 @@ function(shimmy_portable_archive_build)
     if(NOT VERSION MATCHES "^[0-9]")
         message(FATAL_ERROR "ShimmyPortableArchive: VERSION must start with a digit, not '${VERSION}'")
     endif()
-    if(DEFINED ARCH AND NOT "${ARCH}" STREQUAL "" AND NOT "${ARCH}" STREQUAL "x86_64")
-        message(FATAL_ERROR "ShimmyPortableArchive: only x86_64 is packaged, not '${ARCH}'")
-    endif()
-
-    shimmy_portable_archive_name(archive_name "${PRODUCT}" "${VERSION}" "${PLATFORM}" "${NAME_CASE}")
+    _shimmy_portable_normalize_arch(arch_norm "${ARCH}")
+    shimmy_portable_archive_name(archive_name "${PRODUCT}" "${VERSION}" "${PLATFORM}" "${NAME_CASE}" "${arch_norm}")
     string(TOLOWER "${PLATFORM}" platform_l)
     if(TITLE)
         set(title "${TITLE}")
@@ -124,13 +145,13 @@ Keep your saves when you update: unpack the new archive over this folder.
 endfunction()
 
 function(shimmy_add_portable_archive)
-    cmake_parse_arguments(PA "" "TARGET;PRODUCT;VERSION;PLATFORM;BINARY;LICENSE;OUTPUT_DIR;README;TITLE;NAME_CASE" "DEPENDS" ${ARGN})
+    cmake_parse_arguments(PA "" "TARGET;PRODUCT;VERSION;PLATFORM;BINARY;LICENSE;OUTPUT_DIR;README;TITLE;ARCH;NAME_CASE" "DEPENDS" ${ARGN})
     foreach(var TARGET PRODUCT VERSION PLATFORM BINARY LICENSE OUTPUT_DIR)
         if(NOT PA_${var})
             message(FATAL_ERROR "shimmy_add_portable_archive requires ${var}")
         endif()
     endforeach()
-    shimmy_portable_archive_name(archive_name "${PA_PRODUCT}" "${PA_VERSION}" "${PA_PLATFORM}" "${PA_NAME_CASE}")
+    shimmy_portable_archive_name(archive_name "${PA_PRODUCT}" "${PA_VERSION}" "${PA_PLATFORM}" "${PA_NAME_CASE}" "${PA_ARCH}")
     set(output "${PA_OUTPUT_DIR}/${archive_name}")
     if(TARGET ${PA_BINARY})
         set(binary_arg "$<TARGET_FILE:${PA_BINARY}>")
@@ -149,6 +170,9 @@ function(shimmy_add_portable_archive)
     endif()
     if(PA_TITLE)
         list(APPEND script_args "-DTITLE=${PA_TITLE}")
+    endif()
+    if(PA_ARCH)
+        list(APPEND script_args "-DARCH=${PA_ARCH}")
     endif()
     if(PA_NAME_CASE)
         list(APPEND script_args "-DNAME_CASE=${PA_NAME_CASE}")

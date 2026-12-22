@@ -1,16 +1,17 @@
 /* SPDX-License-Identifier: MIT */
 /* The release helper for build scripts.
  *
- *   shimmy_release name PRODUCT VERSION PLATFORM KIND EXT   print the canonical file name
- *   shimmy_release check NAME...                            validate file names, exit 1 on the first refusal
- *   shimmy_release glob PLATFORM KIND EXT                   print the launcher glob for one kind of file
- *   shimmy_release sums FILE...                             print SHA256SUMS lines
- *   shimmy_release verify KIND RECEIPT FILE...              verify a receipt, exit 1 on a refusal
- *   shimmy_release table KIND RECEIPT BADGE_URL FILE...     verify a receipt, print the scan table
+ *   shimmy_release name PRODUCT VERSION PLATFORM [ARCH] KIND EXT  print the canonical file name
+ *   shimmy_release check NAME...                                  validate file names, exit 1 on the first refusal
+ *   shimmy_release glob PLATFORM [ARCH] KIND EXT                  print the launcher glob for one kind of file
+ *   shimmy_release sums FILE...                                   print SHA256SUMS lines
+ *   shimmy_release verify KIND RECEIPT FILE...                    verify a receipt, exit 1 on a refusal
+ *   shimmy_release table KIND RECEIPT BADGE_URL FILE...           verify a receipt, print the scan table
  *
  * KIND is yarax for a YARA-X scan receipt or attestation for a GitHub Artifact Attestations receipt.
- * PLATFORM is windows, linux or android. KIND is installer or portable. EXT is exe, zip, run, tar.gz, AppImage or
- * apk. The scan table holds file names as plain code, a Clean badge image with no link, and SHA-256 hashes. */
+ * PLATFORM is windows, linux or android. ARCH is x86_64 (default), x86, arm64, armv7 or universal.
+ * KIND is installer or portable. EXT is exe, zip, run, tar.gz, AppImage or apk. The scan table holds
+ * file names as plain code, a Clean badge image with no link, and SHA-256 hashes. */
 
 #include "shimmy/release.h"
 
@@ -20,9 +21,9 @@
 
 static int usage(void)
 {
-    fputs("usage: shimmy_release name PRODUCT VERSION PLATFORM KIND EXT\n"
+    fputs("usage: shimmy_release name PRODUCT VERSION PLATFORM [ARCH] KIND EXT\n"
           "       shimmy_release check NAME...\n"
-          "       shimmy_release glob PLATFORM KIND EXT\n"
+          "       shimmy_release glob PLATFORM [ARCH] KIND EXT\n"
           "       shimmy_release sums FILE...\n"
           "       shimmy_release verify KIND RECEIPT FILE...\n"
           "       shimmy_release table KIND RECEIPT BADGE_URL FILE...\n",
@@ -48,6 +49,32 @@ static bool read_platform(const char *text, ShimmyReleasePlatform *out)
         return false;
     *out = (ShimmyReleasePlatform)v;
     return true;
+}
+
+static bool read_arch(const char *text, ShimmyReleaseArch *out)
+{
+    if (strcmp(text, "x86_64") == 0 || strcmp(text, "x64") == 0 || strcmp(text, "amd64") == 0) {
+        *out = SHIMMY_REL_X86_64;
+        return true;
+    }
+    if (strcmp(text, "x86") == 0 || strcmp(text, "i386") == 0 || strcmp(text, "i686") == 0 ||
+        strcmp(text, "win32") == 0) {
+        *out = SHIMMY_REL_X86;
+        return true;
+    }
+    if (strcmp(text, "arm64") == 0 || strcmp(text, "aarch64") == 0) {
+        *out = SHIMMY_REL_ARM64;
+        return true;
+    }
+    if (strcmp(text, "armv7") == 0 || strcmp(text, "armhf") == 0 || strcmp(text, "arm") == 0) {
+        *out = SHIMMY_REL_ARMV7;
+        return true;
+    }
+    if (strcmp(text, "universal") == 0 || strcmp(text, "Universal") == 0) {
+        *out = SHIMMY_REL_UNIVERSAL;
+        return true;
+    }
+    return false;
 }
 
 static bool read_kind(const char *text, ShimmyReleaseKind *out)
@@ -76,21 +103,30 @@ static char *measured(size_t need)
     return need ? (char *)malloc(need + 1) : NULL;
 }
 
-static int cmd_name(char **argv)
+static int cmd_name(int argc, char **argv)
 {
     ShimmyReleasePlatform platform;
+    ShimmyReleaseArch arch = SHIMMY_REL_X86_64;
     ShimmyReleaseKind kind;
     ShimmyReleaseExt ext;
     ShimmyReleaseError error;
-    if (!read_platform(argv[2], &platform) || !read_kind(argv[3], &kind) || !read_ext(argv[4], &ext))
+    int offset = 3;
+    if (!read_platform(argv[2], &platform))
         return usage();
-    size_t need = shimmy_release_make(argv[0], argv[1], platform, SHIMMY_REL_X86_64, kind, ext, NULL, 0, &error);
+    if (argc == 6) {
+        if (!read_arch(argv[3], &arch))
+            return usage();
+        offset = 4;
+    }
+    if (!read_kind(argv[offset], &kind) || !read_ext(argv[offset + 1], &ext))
+        return usage();
+    size_t need = shimmy_release_make(argv[0], argv[1], platform, arch, kind, ext, NULL, 0, &error);
     char *text = measured(need);
     if (!text) {
         fprintf(stderr, "refused: %s\n", shimmy_release_error_text(error));
         return 1;
     }
-    shimmy_release_make(argv[0], argv[1], platform, SHIMMY_REL_X86_64, kind, ext, text, need + 1, &error);
+    shimmy_release_make(argv[0], argv[1], platform, arch, kind, ext, text, need + 1, &error);
     puts(text);
     free(text);
     return 0;
@@ -109,21 +145,30 @@ static int cmd_check(int count, char **names)
     return 0;
 }
 
-static int cmd_glob(char **argv)
+static int cmd_glob(int argc, char **argv)
 {
     ShimmyReleasePlatform platform;
+    ShimmyReleaseArch arch = SHIMMY_REL_X86_64;
     ShimmyReleaseKind kind;
     ShimmyReleaseExt ext;
     ShimmyReleaseError error;
-    if (!read_platform(argv[0], &platform) || !read_kind(argv[1], &kind) || !read_ext(argv[2], &ext))
+    int offset = 1;
+    if (!read_platform(argv[0], &platform))
         return usage();
-    size_t need = shimmy_release_glob(platform, SHIMMY_REL_X86_64, kind, ext, NULL, 0, &error);
+    if (argc == 4) {
+        if (!read_arch(argv[1], &arch))
+            return usage();
+        offset = 2;
+    }
+    if (!read_kind(argv[offset], &kind) || !read_ext(argv[offset + 1], &ext))
+        return usage();
+    size_t need = shimmy_release_glob(platform, arch, kind, ext, NULL, 0, &error);
     char *text = measured(need);
     if (!text) {
         fprintf(stderr, "refused: %s\n", shimmy_release_error_text(error));
         return 1;
     }
-    shimmy_release_glob(platform, SHIMMY_REL_X86_64, kind, ext, text, need + 1, &error);
+    shimmy_release_glob(platform, arch, kind, ext, text, need + 1, &error);
     puts(text);
     free(text);
     return 0;
@@ -318,12 +363,12 @@ int main(int argc, char **argv)
     if (argc < 2)
         return usage();
     const char *command = argv[1];
-    if (strcmp(command, "name") == 0 && argc == 7)
-        return cmd_name(argv + 2);
+    if (strcmp(command, "name") == 0 && (argc == 7 || argc == 8))
+        return cmd_name(argc - 2, argv + 2);
     if (strcmp(command, "check") == 0 && argc >= 3)
         return cmd_check(argc - 2, argv + 2);
-    if (strcmp(command, "glob") == 0 && argc == 5)
-        return cmd_glob(argv + 2);
+    if (strcmp(command, "glob") == 0 && (argc == 5 || argc == 6))
+        return cmd_glob(argc - 2, argv + 2);
     if (strcmp(command, "sums") == 0 && argc >= 3)
         return cmd_sums(argc - 2, argv + 2);
     if (strcmp(command, "verify") == 0 && argc >= 5)

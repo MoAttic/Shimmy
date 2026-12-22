@@ -37,7 +37,7 @@ static size_t out_done(Out *o)
 /* ---- tables ---------------------------------------------------------------------------------------------- */
 
 static const char *const k_platform[] = {"Windows", "Linux", "Android"};
-static const char *const k_arch[] = {"x86_64", "Universal"};
+static const char *const k_arch[] = {"x86_64", "Universal", "x86", "arm64", "armv7"};
 static const char *const k_kind[] = {"Installer", "Portable"};
 static const char *const k_ext[] = {"exe", "zip", "run", "tar.gz", "AppImage", "apk"};
 
@@ -75,7 +75,7 @@ static bool arch_for(ShimmyReleasePlatform platform, ShimmyReleaseArch arch, Shi
         return true;
     }
     *out = arch;
-    return arch == SHIMMY_REL_X86_64;
+    return arch == SHIMMY_REL_X86_64 || arch == SHIMMY_REL_X86 || arch == SHIMMY_REL_ARM64 || arch == SHIMMY_REL_ARMV7;
 }
 
 static bool enums_ok(const ShimmyReleaseName *s, ShimmyReleaseError *error)
@@ -209,8 +209,20 @@ static bool peel(const char *s, size_t *end, const char **token, size_t *token_l
 
 static bool arch_token(const char *t, size_t n, ShimmyReleaseArch *arch)
 {
-    if (ci_equal(t, n, "x86_64") || ci_equal(t, n, "x64")) {
+    if (ci_equal(t, n, "x86_64") || ci_equal(t, n, "x64") || ci_equal(t, n, "amd64")) {
         *arch = SHIMMY_REL_X86_64;
+        return true;
+    }
+    if (ci_equal(t, n, "x86") || ci_equal(t, n, "i386") || ci_equal(t, n, "i686") || ci_equal(t, n, "win32")) {
+        *arch = SHIMMY_REL_X86;
+        return true;
+    }
+    if (ci_equal(t, n, "arm64") || ci_equal(t, n, "aarch64")) {
+        *arch = SHIMMY_REL_ARM64;
+        return true;
+    }
+    if (ci_equal(t, n, "armv7") || ci_equal(t, n, "armhf") || ci_equal(t, n, "arm")) {
+        *arch = SHIMMY_REL_ARMV7;
         return true;
     }
     if (ci_equal(t, n, "universal")) {
