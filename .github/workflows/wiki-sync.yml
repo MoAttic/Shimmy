@@ -1,3 +1,6 @@
+# ci-blocks: generator Shimmy ci/render@1b6678c1d795  assembly ci/Assembly@441cb8fe44d1
+# ci-blocks: blocks WikiHead@53bd8fbbc72b WikiSync@acf81288f4f2
+# ci-blocks: body sha256 48966d2d4778  edit ci/Assembly or the block, never this file
 name: Wiki Sync
 
 # Mirrors the tracked docs/ folder to the GitHub Wiki. No other repository is
@@ -22,9 +25,15 @@ jobs:
   mirror:
     if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
+    container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@v4
-
+      - name: Trust the checkout the runner owns
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Mirror docs/ to the GitHub Wiki
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

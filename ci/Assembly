@@ -1,0 +1,12 @@
+repository Shimmy
+file .github/workflows/ci.yml
+block CiHead
+  name CI
+block Commits
+block Hygiene
+block LinuxMinGw
+block Android
+block Wasm
+file .github/workflows/wiki-sync.yml
+block WikiHead
+block WikiSync

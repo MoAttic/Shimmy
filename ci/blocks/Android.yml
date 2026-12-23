@@ -1,0 +1,54 @@
+# Android checks in a Debian container. The JDK comes from apt. The Android command line tools come from a
+# download pinned by sha256, then sdkmanager lays the android-35 platform and the build tools.
+  android:
+    name: Android build checks
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+    steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+      - name: Trust the checkout the runner owns
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install the JDK and build tools
+        run: |
+          apt-get install -y --no-install-recommends build-essential cmake curl unzip llvm openjdk-21-jdk-headless
+          echo "JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" >> "$GITHUB_ENV"
+      - name: Install the Android command line tools by pinned sha256
+        run: |
+          set -eu
+          tools=commandlinetools-linux-17093898_latest.zip
+          curl -fsSL -o "$RUNNER_TEMP/$tools" "https://dl.google.com/android/repository/$tools"
+          echo "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3  $RUNNER_TEMP/$tools" | sha256sum -c -
+          sdk="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          unzip -q "$RUNNER_TEMP/$tools" -d "$sdk/cmdline-tools"
+          mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --licenses > /dev/null
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+      - name: Compile every Shimmy Activity against android-35, SDL against a stub SDLActivity
+        run: |
+          ANDROID_JAR="${ANDROID_HOME}/platforms/android-35/android.jar"
+          test -f "$ANDROID_JAR"
+          mkdir -p build-android/classes build-android/sdl-classes
+          javac --release 11 -Xlint:all -Xlint:-deprecation -Xlint:-serial -Werror -cp "$ANDROID_JAR" \
+            -d build-android/classes android/java/io/shimmy/installer/*.java
+          javac --release 11 -Xlint:all -Xlint:-deprecation -Xlint:-serial -Werror \
+            -cp "$ANDROID_JAR:build-android/classes" -d build-android/sdl-classes \
+            android/tests/stubs/sdl/org/libsdl/app/SDLActivity.java android/sdl/io/shimmy/installer/*.java
+      - name: Package both port shapes as single game APKs with cmake/ShimmyAndroidApk.cmake
+        run: |
+          cmake -DANDROID_SDK="${ANDROID_HOME}" -DWORK="$PWD/build-android/apk" \
+            -P tests/android/shimmy_android_apk_test.cmake
+      - name: Compile android_jni.h as C++ against the JDK jni.h
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -x c++ -Iinclude \
+            -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" tests/android/shimmy_jni_fixture.c
+      - name: Run pure-JVM Android helper unit tests with the JNI fixture
+        run: |
+          cmake -B build-jvm -DCMAKE_BUILD_TYPE=Release -DSHIMMY_BUILD_GUI=OFF
+          cmake --build build-jvm --target shimmy_android_jvm_tests --parallel
+          ctest --test-dir build-jvm -R test_shimmy_android_jvm --output-on-failure

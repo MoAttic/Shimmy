@@ -1,0 +1,37 @@
+# The wiki mirror job in a Debian container.
+  mirror:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+    steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+      - name: Trust the checkout the runner owns
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Mirror docs/ to the GitHub Wiki
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          wiki_url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
+          wiki="${RUNNER_TEMP}/wiki"
+          rm -rf "$wiki"
+          if ! git clone --depth 1 "$wiki_url" "$wiki"; then
+            echo "::notice::The GitHub Wiki has no first page yet. Create one page in the Wiki tab of ${GITHUB_REPOSITORY}, then run this workflow again."
+            exit 0
+          fi
+          find "$wiki" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -R "${GITHUB_WORKSPACE}/docs/." "$wiki/"
+          cd "$wiki"
+          git config user.name "mo"
+          git config user.email "me@itsmo.me"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki already matches docs/."
+            exit 0
+          fi
+          git commit -m "docs(wiki): mirror wiki from main (${GITHUB_SHA::12})"
+          git push origin HEAD

@@ -1,0 +1,22 @@
+# Head of wiki-sync.yml: mirrors the tracked docs folder to the GitHub Wiki on pushes to main.
+name: Wiki Sync
+
+# Mirrors the tracked docs/ folder to the GitHub Wiki. No other repository is
+# checked out. The GitHub Wiki must hold a first page before a push can land.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - ".github/workflows/wiki-sync.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki-sync
+  cancel-in-progress: false
+
+jobs:

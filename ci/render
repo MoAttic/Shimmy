@@ -1,0 +1,271 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Renders the workflow files named by ci/Assembly from the blocks under ci/blocks.
+#   sh ci/render           renders every file in place
+#   sh ci/render --check   renders into a scratch folder and compares with the tracked files
+# Needs only POSIX sh, awk, sha256sum, cut, cmp, find and mktemp. No network, no git.
+
+set -eu
+
+fail() {
+  echo "ci/render: $*" >&2
+  exit 1
+}
+
+mode=write
+case $# in
+  0) ;;
+  1)
+    if [ "$1" = "--check" ]; then
+      mode=check
+    else
+      fail "usage: sh ci/render [--check]"
+    fi
+    ;;
+  *) fail "usage: sh ci/render [--check]" ;;
+esac
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+[ -f ci/render ] || fail "ci/render is missing under $root"
+[ -f ci/Assembly ] || fail "ci/Assembly is missing"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT HUP INT TERM
+mkdir "$work/out"
+
+hash12() {
+  sha256sum "$1" | cut -c1-12
+}
+
+generator_hash=$(hash12 ci/render)
+assembly_hash=$(hash12 ci/Assembly)
+
+# Read the assembly once and write a plan with one tab separated record per line.
+awk '
+function bad(msg) {
+  print "ci/render: ci/Assembly line " NR ": " msg > "/dev/stderr"
+  failed = 1
+  exit 1
+}
+BEGIN { failed = 0; haveRepo = 0; haveFile = 0; haveBlock = 0 }
+/^[ ]*$/ { next }
+/^[ ]*#/ { next }
+/^[^ ]/ {
+  kind = $1
+  rest = $0
+  sub(/^[^ ]+[ ]*/, "", rest)
+  sub(/[ ]+$/, "", rest)
+  if (kind == "repository") {
+    if (haveRepo) bad("repository is stated once")
+    if (haveFile) bad("repository comes before every file")
+    if (rest !~ /^[A-Za-z0-9]+$/) bad("repository takes letters and digits only")
+    haveRepo = 1
+    print "repository\t" rest
+    next
+  }
+  if (kind == "file") {
+    if (!haveRepo) bad("file before repository")
+    if (rest !~ /^\.github\/workflows\/[A-Za-z0-9._-]+\.yml$/) bad("path " rest " is not a .yml under .github/workflows")
+    if (rest ~ /\.\./) bad("path " rest " climbs out of its folder")
+    if (rest in seen) bad("duplicate path " rest)
+    seen[rest] = 1
+    haveFile = 1
+    haveBlock = 0
+    print "file\t" rest
+    next
+  }
+  if (kind == "block") {
+    if (!haveFile) bad("block before file")
+    if (rest !~ /^[A-Za-z][A-Za-z0-9]*$/) bad("block name " rest " is not [A-Za-z][A-Za-z0-9]*")
+    haveBlock = 1
+    delete given
+    print "block\t" rest
+    next
+  }
+  bad("unknown statement " kind)
+}
+/^[ ]+[^ ]/ {
+  if (!haveBlock) bad("input line outside a block")
+  name = $1
+  rest = $0
+  sub(/^[ ]+[^ ]+[ ]*/, "", rest)
+  sub(/[ ]+$/, "", rest)
+  if (name !~ /^[a-z][a-z0-9_]*$/) bad("input name " name " is not [a-z][a-z0-9_]*")
+  if (rest == "") bad("input " name " has no value")
+  if (name in given) bad("input " name " is set twice")
+  given[name] = 1
+  print "input\t" name "\t" rest
+  next
+}
+{ bad("cannot read this line") }
+END {
+  if (!failed && !haveRepo) { print "ci/render: ci/Assembly names no repository" > "/dev/stderr"; exit 1 }
+  if (!failed && !haveFile) { print "ci/render: ci/Assembly names no file" > "/dev/stderr"; exit 1 }
+}
+' ci/Assembly > "$work/plan" || exit 1
+
+# Render one block file with its inputs to stdout. The inputs arrive as name=value lines.
+render_block() {
+  block=$1
+  inputs=$2
+  CI_INPUTS=$inputs CI_BLOCK=$block awk '
+function bad(msg) {
+  print "ci/render: block " ENVIRON["CI_BLOCK"] ": " msg > "/dev/stderr"
+  failed = 1
+  exit 1
+}
+BEGIN {
+  failed = 0; indoc = 1; ndoc = 0; nb = 0
+  n = split(ENVIRON["CI_INPUTS"], rec, "\n")
+  for (i = 1; i <= n; i++) {
+    if (rec[i] == "") continue
+    k = index(rec[i], "=")
+    name = substr(rec[i], 1, k - 1)
+    given[name] = substr(rec[i], k + 1)
+  }
+}
+indoc && /^#/ {
+  ndoc++
+  if (substr($0, 1, 9) == "# input: ") {
+    s = substr($0, 10)
+    k = index(s, " = ")
+    if (k > 0) { name = substr(s, 1, k - 1); def = substr(s, k + 3); hasdef = 1 }
+    else { name = s; def = ""; hasdef = 0 }
+    if (name !~ /^[a-z][a-z0-9_]*$/) bad("input name " name " is not [a-z][a-z0-9_]*")
+    if (name in declared) bad("input " name " is declared twice")
+    declared[name] = 1
+    optional[name] = hasdef
+    fallback[name] = def
+  }
+  next
+}
+{
+  indoc = 0
+  body[++nb] = $0
+}
+END {
+  if (failed) exit 1
+  if (ndoc == 0) bad("the block opens with no # document line")
+  for (name in given) if (!(name in declared)) bad("the assembly sets " name ", which the block does not declare")
+  for (name in declared) {
+    if (name in given) value[name] = given[name]
+    else if (optional[name]) value[name] = fallback[name]
+    else bad("required input " name " is not set")
+    if (index(value[name], "{{") > 0) bad("input " name " holds {{")
+  }
+  while (nb > 0 && body[nb] ~ /^[ ]*$/) nb--
+  if (nb == 0) bad("the block has no body")
+  for (i = 1; i <= nb; i++) {
+    line = body[i]
+    out = ""
+    while ((p = index(line, "{{")) > 0) {
+      rest = substr(line, p)
+      if (match(rest, /^[{][{][a-z][a-z0-9_]*[}][}]/)) {
+        name = substr(rest, 3, RLENGTH - 4)
+        if (!(name in declared)) bad("placeholder {{" name "}} is not declared")
+        used[name] = 1
+        out = out substr(line, 1, p - 1) value[name]
+        line = substr(line, p + RLENGTH)
+      } else if (substr(rest, 3, 1) == " ") {
+        out = out substr(line, 1, p + 1)
+        line = substr(line, p + 2)
+      } else {
+        bad("line " i " of the body holds a {{ that is not a placeholder")
+      }
+    }
+    print out line
+  }
+  for (name in declared) if (!(name in used)) bad("input " name " is declared and never used")
+}
+' "ci/blocks/$block.yml"
+}
+
+repository=
+current_file=
+blocks_line=
+block=
+inputs=
+
+finish_block() {
+  [ -n "$block" ] || return 0
+  [ -f "ci/blocks/$block.yml" ] || fail "unknown block $block, ci/blocks/$block.yml does not exist"
+  render_block "$block" "$inputs" >> "$work/body" || exit 1
+  blocks_line="$blocks_line $block@$(hash12 "ci/blocks/$block.yml")"
+  block=
+  inputs=
+}
+
+finish_file() {
+  finish_block
+  [ -n "$current_file" ] || return 0
+  [ -n "$blocks_line" ] || fail "$current_file has no block"
+  dest="$work/out/$current_file"
+  mkdir -p "$(dirname "$dest")"
+  body_hash=$(sha256sum < "$work/body" | cut -c1-12)
+  {
+    printf '# ci-blocks: generator %s ci/render@%s  assembly ci/Assembly@%s\n' "$repository" "$generator_hash" "$assembly_hash"
+    printf '# ci-blocks: blocks%s\n' "$blocks_line"
+    printf '# ci-blocks: body sha256 %s  edit ci/Assembly or the block, never this file\n' "$body_hash"
+    cat "$work/body"
+  } > "$dest"
+  printf '%s\n' "$current_file" >> "$work/files"
+  current_file=
+  blocks_line=
+}
+
+tab=$(printf '\t')
+: > "$work/files"
+while IFS= read -r record; do
+  kind=${record%%"$tab"*}
+  rest=${record#*"$tab"}
+  case $kind in
+    repository) repository=$rest ;;
+    file)
+      finish_file
+      current_file=$rest
+      : > "$work/body"
+      ;;
+    block)
+      finish_block
+      block=$rest
+      ;;
+    input)
+      name=${rest%%"$tab"*}
+      value=${rest#*"$tab"}
+      inputs="$inputs$name=$value
+"
+      ;;
+  esac
+done < "$work/plan"
+finish_file
+
+if [ "$mode" = write ]; then
+  while IFS= read -r path; do
+    mkdir -p "$(dirname "$path")"
+    cp "$work/out/$path" "$path"
+  done < "$work/files"
+  exit 0
+fi
+
+status=0
+while IFS= read -r path; do
+  if [ ! -f "$path" ]; then
+    echo "ci/render: $path is not in the tree, run sh ci/render" >&2
+    status=1
+  elif ! cmp -s "$work/out/$path" "$path"; then
+    echo "ci/render: $path differs from its render, edit ci/Assembly or the block and run sh ci/render" >&2
+    status=1
+  fi
+done < "$work/files"
+for dir in .github/workflows; do
+  [ -d "$dir" ] || continue
+  find "$dir" -type f | sort > "$work/present"
+  while IFS= read -r path; do
+    if ! grep -qxF "$path" "$work/files"; then
+      echo "ci/render: $path is not named by ci/Assembly" >&2
+      status=1
+    fi
+  done < "$work/present"
+done
+exit $status

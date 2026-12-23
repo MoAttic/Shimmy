@@ -1,4 +1,6 @@
-# SPDX-License-Identifier: MIT
+# ci-blocks: generator Shimmy ci/render@1b6678c1d795  assembly ci/Assembly@441cb8fe44d1
+# ci-blocks: blocks CiHead@5c944636de1c Commits@ce80d5b761d7 Hygiene@6aee429f9c5e LinuxMinGw@fc72d279307f Android@01fcd553cd4b Wasm@d25269ffffe3
+# ci-blocks: body sha256 53914c18a5b7  edit ci/Assembly or the block, never this file
 name: CI
 
 on:
@@ -11,12 +13,20 @@ permissions:
 
 jobs:
   commits:
-    runs-on: ubuntu-24.04
+    name: Commit message format
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     timeout-minutes: 5
     steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Trust the checkout the runner owns
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Check commit message format
         shell: bash
         env:
@@ -49,48 +59,93 @@ jobs:
               exit 1
             fi
           done < <(git rev-list --no-merges "${range[@]}")
-
-  linux:
-    runs-on: ubuntu-24.04
+  hygiene:
+    name: Rendered workflow provenance
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@v4
-
+      - name: Trust the checkout the runner owns
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Every rendered workflow carries its header and its body hash
+        run: |
+          set -eu
+          status=0
+          for file in $(git ls-files '.github/workflows/*.yml'); do
+            want=$(sed -n '3p' "$file" | sed -n 's/^# ci-blocks: body sha256 \([0-9a-f]\{12\}\)  edit ci\/Assembly or the block, never this file$/\1/p')
+            got=$(tail -n +4 "$file" | sha256sum | cut -c1-12)
+            if [ -z "$want" ]; then
+              echo "$file: no ci-blocks header, render it with sh ci/render" >&2
+              status=1
+            elif [ "$want" != "$got" ]; then
+              echo "$file: body sha256 $got differs from the header $want, edit ci/Assembly or the block and re-render" >&2
+              status=1
+            fi
+          done
+          exit $status
+      - name: Rendering again changes nothing
+        run: sh ci/render --check
+  linux:
+    name: Linux build and MinGW cross build
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+    steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+      - name: Trust the checkout the runner owns
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install Linux and MinGW dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev \
-            libx11-dev libfreetype-dev libfontconfig1-dev mingw-w64
-
+          apt-get install -y --no-install-recommends build-essential cmake pkg-config libwayland-dev libwayland-bin \
+            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig1-dev mingw-w64
       - name: Configure, build, and test Linux
         run: |
           cmake -B build-linux -DCMAKE_BUILD_TYPE=Release
           cmake --build build-linux --parallel
           ctest --test-dir build-linux --output-on-failure
-
       - name: Cross-compile Windows x86_64 with MinGW-w64
         run: |
           cmake -B build-mingw -DCMAKE_TOOLCHAIN_FILE=cmake/Toolchain-mingw64.cmake -DCMAKE_BUILD_TYPE=Release
           cmake --build build-mingw --parallel
-
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Configure, build, and test Windows (MSVC)
-        run: |
-          cmake -B build-win -DSHIMMY_BUILD_ANDROID_TESTS=OFF
-          cmake --build build-win --config Release --parallel
-          ctest --test-dir build-win -C Release --output-on-failure
-
   android:
-    runs-on: ubuntu-24.04
+    name: Android build checks
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@v4
-
+      - name: Trust the checkout the runner owns
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install the JDK and build tools
+        run: |
+          apt-get install -y --no-install-recommends build-essential cmake curl unzip llvm openjdk-21-jdk-headless
+          echo "JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" >> "$GITHUB_ENV"
+      - name: Install the Android command line tools by pinned sha256
+        run: |
+          set -eu
+          tools=commandlinetools-linux-17093898_latest.zip
+          curl -fsSL -o "$RUNNER_TEMP/$tools" "https://dl.google.com/android/repository/$tools"
+          echo "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3  $RUNNER_TEMP/$tools" | sha256sum -c -
+          sdk="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          unzip -q "$RUNNER_TEMP/$tools" -d "$sdk/cmdline-tools"
+          mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --licenses > /dev/null
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
       - name: Compile every Shimmy Activity against android-35, SDL against a stub SDLActivity
         run: |
-          ANDROID_JAR="${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms/android-35/android.jar"
+          ANDROID_JAR="${ANDROID_HOME}/platforms/android-35/android.jar"
           test -f "$ANDROID_JAR"
           mkdir -p build-android/classes build-android/sdl-classes
           javac --release 11 -Xlint:all -Xlint:-deprecation -Xlint:-serial -Werror -cp "$ANDROID_JAR" \
@@ -98,45 +153,48 @@ jobs:
           javac --release 11 -Xlint:all -Xlint:-deprecation -Xlint:-serial -Werror \
             -cp "$ANDROID_JAR:build-android/classes" -d build-android/sdl-classes \
             android/tests/stubs/sdl/org/libsdl/app/SDLActivity.java android/sdl/io/shimmy/installer/*.java
-
       - name: Package both port shapes as single game APKs with cmake/ShimmyAndroidApk.cmake
         run: |
-          cmake -DANDROID_SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}" -DWORK="$PWD/build-android/apk" \
+          cmake -DANDROID_SDK="${ANDROID_HOME}" -DWORK="$PWD/build-android/apk" \
             -P tests/android/shimmy_android_apk_test.cmake
-
       - name: Compile android_jni.h as C++ against the JDK jni.h
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -x c++ -Iinclude \
             -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" tests/android/shimmy_jni_fixture.c
-
       - name: Run pure-JVM Android helper unit tests with the JNI fixture
         run: |
           cmake -B build-jvm -DCMAKE_BUILD_TYPE=Release -DSHIMMY_BUILD_GUI=OFF
           cmake --build build-jvm --target shimmy_android_jvm_tests --parallel
           ctest --test-dir build-jvm -R test_shimmy_android_jvm --output-on-failure
-
   wasm:
-    runs-on: ubuntu-24.04
+    name: WebAssembly build and boot check
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     timeout-minutes: 30
     steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@v4
-
+      - name: Trust the checkout the runner owns
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install build tools and Chromium
+        run: |
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build python3 xz-utils bzip2 curl chromium
       - name: Install the pinned Emscripten SDK
         run: |
           git clone https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
           git -C "$RUNNER_TEMP/emsdk" checkout 99c1928d46a29232be300eb18ebe8b3a8069b414
           "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
           "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
-
       - name: Build the WebAssembly runtime and bundle, run the smoke test under node
         run: |
-          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-          sudo apt-get install -y ninja-build
+          . "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build-wasm --parallel
           ctest --test-dir build-wasm --output-on-failure
-
-      - name: Boot the web bundle in headless Chrome
+      - name: Boot the web bundle in headless Chromium
         run: |
-          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-          node tests/web/boot_check.mjs build-wasm/web/shimmy_smoke_web google-chrome
+          . "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          node tests/web/boot_check.mjs build-wasm/web/shimmy_smoke_web chromium

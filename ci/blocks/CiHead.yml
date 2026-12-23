@@ -1,0 +1,13 @@
+# Head of ci.yml: workflow name, triggers, token scope and the jobs key.
+# input: name
+name: {{name}}
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:

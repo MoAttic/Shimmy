@@ -1,0 +1,48 @@
+# Commit message format check over the pushed or proposed range. Needs full history.
+  commits:
+    name: Commit message format
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+    timeout-minutes: 5
+    steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Trust the checkout the runner owns
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Check commit message format
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          re='^[a-z]+\([^[:space:]]+\)!?: .+$'
+          range=(-n 1 HEAD)
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && [ -n "$PR_BASE" ]; then
+            range=("${PR_BASE}..${PR_HEAD}")
+          elif [ "${GITHUB_EVENT_NAME}" = "push" ] && [ -n "$PUSH_BEFORE" ] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            range=("${PUSH_BEFORE}..${GITHUB_SHA}")
+          fi
+          while IFS= read -r sha; do
+            subj=$(git show -s --format=%s "$sha")
+            body=$(git show -s --format=%B "$sha")
+            extra=$(git show -s --format=%b "$sha")
+            if ! [[ "$subj" =~ $re ]] || [ "${#subj}" -gt 100 ]; then
+              echo "Commit $sha fails conventional format type(scope): subject (max 100 chars) -> $subj" >&2
+              exit 1
+            fi
+            extra_lines=$(printf '%s' "$extra" | grep -c '[^[:space:]]' || true)
+            if [ "$extra_lines" -gt 0 ]; then
+              echo "Commit $sha must be a single line with no multi-line body" >&2
+              exit 1
+            fi
+            if printf '%s\n' "$body" | grep -qiE '^(Co-Authored-By:.*(Claude|Codex|Copilot|Gemini|Anthropic|OpenAI)|Generated with )'; then
+              echo "Commit $sha contains disallowed attribution trailer" >&2
+              exit 1
+            fi
+          done < <(git rev-list --no-merges "${range[@]}")

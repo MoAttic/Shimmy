@@ -1,0 +1,31 @@
+# Checks that every rendered workflow still matches its header and that a fresh render changes nothing.
+  hygiene:
+    name: Rendered workflow provenance
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+    steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+      - name: Trust the checkout the runner owns
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Every rendered workflow carries its header and its body hash
+        run: |
+          set -eu
+          status=0
+          for file in $(git ls-files '.github/workflows/*.yml'); do
+            want=$(sed -n '3p' "$file" | sed -n 's/^# ci-blocks: body sha256 \([0-9a-f]\{12\}\)  edit ci\/Assembly or the block, never this file$/\1/p')
+            got=$(tail -n +4 "$file" | sha256sum | cut -c1-12)
+            if [ -z "$want" ]; then
+              echo "$file: no ci-blocks header, render it with sh ci/render" >&2
+              status=1
+            elif [ "$want" != "$got" ]; then
+              echo "$file: body sha256 $got differs from the header $want, edit ci/Assembly or the block and re-render" >&2
+              status=1
+            fi
+          done
+          exit $status
+      - name: Rendering again changes nothing
+        run: sh ci/render --check
