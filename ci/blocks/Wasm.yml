@@ -24,12 +24,14 @@
           "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
           "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
       - name: Build the WebAssembly runtime and bundle, run the smoke test under node
+        shell: bash
         run: |
           . "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build-wasm --parallel
           ctest --test-dir build-wasm --output-on-failure
       - name: Boot the web bundle in headless Chromium
+        shell: bash
         run: |
           . "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           node tests/web/boot_check.mjs build-wasm/web/shimmy_smoke_web chromium
