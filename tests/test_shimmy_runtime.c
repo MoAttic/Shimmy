@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #define _POSIX_C_SOURCE 200809L
 #include "shimmy/runtime.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
@@ -160,6 +161,59 @@ static void config(void) {
     rewind(f);
     CHECK(!shimmy_config_load(f, s, 4) && s[0].value.boolean);
     fclose(f);
+
+    /* The path form replaces the file whole and leaves no temporary file. */
+    s[1].value.integer = 5;
+    CHECK(shimmy_config_save_path("saved", s, 4));
+    s[1].value.integer = 6;
+    CHECK(shimmy_config_save_path("saved", s, 4));
+    s[1].value.integer = 0;
+    CHECK(shimmy_config_load_path("saved", s, 4) && s[1].value.integer == 6);
+    CHECK(!SDL_GetPathInfo("saved.tmp", NULL));
+    /* A save that fails keeps the earlier file. */
+    s[2].value.number = INFINITY;
+    CHECK(!shimmy_config_save_path("saved", s, 4));
+    CHECK(shimmy_config_load_path("saved", s, 4) && s[1].value.integer == 6 && s[2].value.number == .375f);
+    CHECK(!shimmy_config_load_path("missing", s, 4) && s[1].value.integer == 6);
+}
+
+static void on_upload(void *arg, const char *path, uint64_t size) {
+    CHECK(!strcmp(path, "persist/inbox/rom.bin") && size == 12);
+    ++*(int *)arg;
+}
+
+static void persist(void) {
+    CHECK(shimmy_files_persist_mount("persist"));
+    CHECK(shimmy_files_persist_mount("persist"));
+    SDL_PathInfo info;
+    CHECK(SDL_GetPathInfo("persist/inbox", &info) && info.type == SDL_PATHTYPE_DIRECTORY);
+    CHECK(!shimmy_files_persist_mount(NULL) && !shimmy_files_persist_mount(""));
+    CHECK(!shimmy_files_persist_mount("absent/below"));
+    /* A file in the place of a folder is refused. */
+    CHECK(!shimmy_files_persist_mount("settings"));
+    CHECK(SDL_CreateDirectory("blocked"));
+    FILE *f = fopen("blocked/inbox", "wb");
+    CHECK(f && !fclose(f));
+    CHECK(!shimmy_files_persist_mount("blocked"));
+
+    int uploads = 0;
+    shimmy_files_on_upload(on_upload, &uploads);
+    shimmy_files_upload_done("persist/inbox/rom.bin", 12);
+    CHECK(uploads == 1);
+    shimmy_files_on_upload(NULL, NULL);
+    shimmy_files_upload_done("persist/inbox/rom.bin", 12);
+    CHECK(uploads == 1);
+}
+
+static void viewport(void) {
+    ShimmyViewport vp;
+    SDL_Window *w = shimmy_video_open("viewport", 320, 200);
+    CHECK(w && shimmy_video_viewport(w, 4, 3, &vp));
+    CHECK(vp.w == 266 && vp.h == 200 && vp.x == 27 && vp.y == 0);
+    CHECK(shimmy_video_viewport(w, 2, 1, &vp) && vp.w == 320 && vp.h == 160 && vp.x == 0 && vp.y == 20);
+    CHECK(!shimmy_video_viewport(w, 0, 3, &vp) && !shimmy_video_viewport(w, 4, 3, NULL));
+    CHECK(!shimmy_video_webgpu_available() && !shimmy_video_open_api("web", 1, 1, SHIMMY_VIDEO_WEBGPU));
+    SDL_DestroyWindow(w);
 }
 
 static void cpu_budget(void) {
@@ -180,6 +234,8 @@ int main(void) {
     timing();
     files();
     config();
+    persist();
+    viewport();
     cpu_budget();
     SDL_Quit();
     return 0;
