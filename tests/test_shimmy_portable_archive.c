@@ -184,8 +184,9 @@ static void test_linux_archive(void)
     struct stat st;
     snprintf(path, sizeof path, "%s/game", dir);
     check(stat(path, &st) == 0 && (st.st_mode & 0100) != 0, "the Linux binary keeps its execute bit");
-    snprintf(path, sizeof path, "%s/.portable-stage-Game", out);
-    check(!exists(path), "the staging folder is removed");
+    char cmd[1024];
+    snprintf(cmd, sizeof cmd, "[ \"$(ls -A \"%s\")\" = Game-1.2.3-Linux-x86_64-Portable.tar.gz ]", out);
+    check(run(cmd) == 0, "the output folder holds the archive alone, with no staging folder");
 }
 
 static void test_windows_archive_with_readme(void)
@@ -239,6 +240,9 @@ static void test_package_refusals(void)
     check(package("macos", "1.2.3", bin, "", out) != 0, "an unknown platform is refused");
     check(package("linux", "v1.2.3", bin, "", out) != 0, "a version without a leading digit is refused");
     check(package("linux", "1.2.3", missing, "", out) != 0, "a missing binary is refused");
+    char no_readme[800];
+    snprintf(no_readme, sizeof no_readme, "-DREADME=\"%s\"", missing);
+    check(package("linux", "1.2.3", bin, no_readme, out) != 0, "a README that is not there is refused");
     check(package("linux", "1.2.3", bin, "-DARCH=mips64", out) != 0, "an unsupported arch is refused");
     check(package("linux", "1.2.3", bin, "-DARCH=x86_64", out) == 0, "x86_64 is accepted");
     check(package("linux", "1.2.3", bin, "-DARCH=x86", out) == 0, "x86 is accepted");
