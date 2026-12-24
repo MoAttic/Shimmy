@@ -68,7 +68,6 @@ static struct {
     stack_t old_alt_stack;
     bool alt_stack_set;
     int helper_write_fd;
-    pid_t helper_pid;
 } g = {.helper_write_fd = -1};
 
 static atomic_flag g_busy = ATOMIC_FLAG_INIT;
@@ -463,6 +462,17 @@ static void capture_crash_backtrace_safe(ShimmyCrashCapture *c, uint64_t link_re
     }
 }
 
+/* Puts the earlier alternate signal stack back. */
+static void drop_alt_stack(void)
+{
+    if (g.alt_stack_set) {
+        sigaltstack(&g.old_alt_stack, NULL);
+        g.alt_stack_set = false;
+    }
+    free(g.alt_stack_mem);
+    g.alt_stack_mem = NULL;
+}
+
 static size_t signal_index(int sig)
 {
     for (size_t i = 0; i < SIGNAL_COUNT; ++i)
@@ -602,7 +612,6 @@ static bool spawn_helper(const ShimmyCrashConfig *cfg, char *err, size_t err_cap
         return false;
     }
     g.helper_write_fd = fds[1];
-    g.helper_pid = pid;
     return true;
 #endif
 }
@@ -660,14 +669,17 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
     (void)shimmy_crash_capture_backtrace(warm, 1);
 
     g.alt_stack_mem = malloc(ALT_STACK_SIZE);
-    if (g.alt_stack_mem) {
-        stack_t ss;
-        memset(&ss, 0, sizeof ss);
-        ss.ss_sp = g.alt_stack_mem;
-        ss.ss_size = ALT_STACK_SIZE;
-        if (sigaltstack(&ss, &g.old_alt_stack) == 0)
-            g.alt_stack_set = true;
+    stack_t ss;
+    memset(&ss, 0, sizeof ss);
+    ss.ss_sp = g.alt_stack_mem;
+    ss.ss_size = ALT_STACK_SIZE;
+    if (!g.alt_stack_mem || sigaltstack(&ss, &g.old_alt_stack) != 0) {
+        /* Without its own stack the handler cannot record a stack overflow. */
+        drop_alt_stack();
+        set_err(err, err_cap, "crash: cannot set up the signal stack");
+        return false;
     }
+    g.alt_stack_set = true;
 
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
@@ -678,6 +690,7 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
         if (sigaction(k_signals[i], &sa, &g.old[i]) != 0) {
             for (size_t j = 0; j < i; ++j)
                 sigaction(k_signals[j], &g.old[j], NULL);
+            drop_alt_stack();
             set_err(err, err_cap, "crash: cannot install the signal handler");
             return false;
         }
@@ -697,12 +710,7 @@ void shimmy_crash_uninstall(void)
         return;
     for (size_t i = 0; i < SIGNAL_COUNT; ++i)
         sigaction(k_signals[i], &g.old[i], NULL);
-    if (g.alt_stack_set) {
-        sigaltstack(&g.old_alt_stack, NULL);
-        g.alt_stack_set = false;
-    }
-    free(g.alt_stack_mem);
-    g.alt_stack_mem = NULL;
+    drop_alt_stack();
     if (g.helper_write_fd >= 0) {
         close(g.helper_write_fd);
         g.helper_write_fd = -1;

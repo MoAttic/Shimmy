@@ -159,6 +159,8 @@ bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int 
         pos += 12u + len;
     }
 
+    if (!ended)
+        goto fail; /* A file cut short. */
     int channels = ctype == 0 ? 1 : ctype == 2 ? 3 : ctype == 3 ? 1 : ctype == 4 ? 2 : ctype == 6 ? 4 : 0;
     bool depth_ok = (ctype == 3) ? (depth == 1 || depth == 2 || depth == 4 || depth == 8)
                   : (ctype == 0) ? (depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16)

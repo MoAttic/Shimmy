@@ -131,7 +131,10 @@ bool shimmy_paths_resolve_user_with(const ShimmyGameDescriptor *desc,
         return false;
     }
     memset(out, 0, sizeof *out);
-    snprintf(out->install_dir, sizeof out->install_dir, "%s", install_dir);
+    if (!shimmy_fs_copy_path(out->install_dir, sizeof out->install_dir, install_dir)) {
+        set_err(err, err_cap, "paths: install folder path is too long");
+        return false;
+    }
     shimmy_fs_strip_seps(out->install_dir);
     out->mode = shimmy_paths_detect_mode(out->install_dir);
 
@@ -159,10 +162,7 @@ bool shimmy_paths_resolve_user_with(const ShimmyGameDescriptor *desc,
         set_err(err, err_cap, "paths: LOCALAPPDATA is not set");
         return false;
     }
-    char base[SHIMMY_PATHS_MAX];
-    snprintf(base, sizeof base, "%s", env->local_app_data);
-    shimmy_fs_strip_seps(base);
-    if (!shimmy_fs_join(out->user_dir, sizeof out->user_dir, base, desc->id) ||
+    if (!shimmy_fs_join(out->user_dir, sizeof out->user_dir, env->local_app_data, desc->id) ||
         !shimmy_fs_join(out->crash_dir, sizeof out->crash_dir, out->user_dir, SHIMMY_CRASH_DIR_NAME)) {
         set_err(err, err_cap, "paths: user data path is too long");
         return false;

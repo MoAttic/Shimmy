@@ -1513,7 +1513,8 @@ bool shimmy_match_media_filter(const char *filename, const char *media_filter)
         while (i > 0 && pat[i - 1] == ' ')
             --i;
         pat[i] = '\0';
-        if (pat[0] && wildcard_match_ci(pat, base))
+        /* "*.*" means every file, as in a Windows file dialog. */
+        if (pat[0] && (strcmp(pat, "*.*") == 0 || wildcard_match_ci(pat, base)))
             return true;
     }
     return false;

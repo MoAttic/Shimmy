@@ -9,7 +9,6 @@
 #include "shimmy/manifest.h"
 #include "shimmy_fs.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -72,44 +71,6 @@ const char *shimmy_firstrun_root(const ShimmyPaths *paths)
 
 /* ---- media filter and scan ------------------------------------------------------------- */
 
-static bool ends_with_nocase(const char *name, const char *suffix)
-{
-    size_t n = strlen(name);
-    size_t m = strlen(suffix);
-    if (m > n)
-        return false;
-    for (size_t i = 0; i < m; ++i) {
-        if (tolower((unsigned char)name[n - m + i]) != tolower((unsigned char)suffix[i]))
-            return false;
-    }
-    return true;
-}
-
-/* Matches name against a semicolon list such as "*.chd;*.iso". NULL or empty matches every name. */
-static bool name_matches_filter(const char *name, const char *filter)
-{
-    if (!has_text(filter))
-        return true;
-    const char *p = filter;
-    while (*p) {
-        const char *end = strchr(p, ';');
-        size_t len = end ? (size_t)(end - p) : strlen(p);
-        char pat[128];
-        if (len > 0 && len < sizeof pat) {
-            memcpy(pat, p, len);
-            pat[len] = '\0';
-            if (strcmp(pat, "*") == 0 || strcmp(pat, "*.*") == 0)
-                return true;
-            if (pat[0] == '*' ? ends_with_nocase(name, pat + 1) : ends_with_nocase(name, pat) && strlen(name) == len)
-                return true;
-        }
-        if (!end)
-            break;
-        p = end + 1;
-    }
-    return false;
-}
-
 typedef struct {
     char **names;
     size_t count;
@@ -121,7 +82,7 @@ typedef struct {
 static bool collect_name(const char *name, bool is_dir, void *userdata)
 {
     NameList *list = (NameList *)userdata;
-    if (is_dir || name[0] == '.' || !name_matches_filter(name, list->filter))
+    if (is_dir || name[0] == '.' || !shimmy_match_media_filter(name, list->filter))
         return true;
     if (list->count == list->cap) {
         size_t cap = list->cap ? list->cap * 2 : 16;
@@ -249,8 +210,11 @@ static bool extract_atomic(const ShimmyGameDescriptor *desc, const char *root, c
     }
 
     char sha[SHIMMY_SHA256_HEX_LEN + 1];
-    if (!shimmy_manifest_sha256_file(source, sha, sizeof sha))
-        sha[0] = '\0';
+    if (!shimmy_manifest_sha256_file(source, sha, sizeof sha)) {
+        shimmy_fs_remove_tree(stage, clean, sizeof clean);
+        set_err(err, err_cap, "first run: cannot read %s", source);
+        return false;
+    }
 
     ShimmyManifest m;
     shimmy_manifest_init(&m);
@@ -266,16 +230,10 @@ static bool extract_atomic(const ShimmyGameDescriptor *desc, const char *root, c
     }
 
     /* Bucket (a): version.txt, the executable when it sits in the root, and the portable marker. */
-    if (has_text(desc->version)) {
-        char ver_path[SHIMMY_PATHS_MAX];
-        char line[160];
-        int n = snprintf(line, sizeof line, "%s\n", desc->version);
-        if (!shimmy_fs_join(ver_path, sizeof ver_path, root, "version.txt") || n <= 0 ||
-            !shimmy_fs_write(ver_path, line, (size_t)n, text, sizeof text)) {
-            shimmy_manifest_free(&m);
-            set_err(err, err_cap, "first run: cannot write version.txt: %s", text);
-            return false;
-        }
+    if (has_text(desc->version) && !shimmy_write_version_file(root, NULL, desc->version, text, sizeof text)) {
+        shimmy_manifest_free(&m);
+        set_err(err, err_cap, "first run: cannot write version.txt: %s", text);
+        return false;
     }
     const char *binary[3];
     char exe_rel[256] = {0};
@@ -368,9 +326,10 @@ ShimmyFirstRunStatus shimmy_firstrun_ensure(const ShimmyGameDescriptor *desc, co
         env = &env_now;
     }
     char install_dir[SHIMMY_PATHS_MAX];
-    if (has_text(opts->install_dir))
-        snprintf(install_dir, sizeof install_dir, "%s", opts->install_dir);
-    else if (!shimmy_paths_binary_dir(install_dir, sizeof install_dir))
+    if (has_text(opts->install_dir)) {
+        if (!shimmy_fs_copy_path(install_dir, sizeof install_dir, opts->install_dir))
+            return fail(result, "first run: the install folder path is too long");
+    } else if (!shimmy_paths_binary_dir(install_dir, sizeof install_dir))
         return fail(result, "first run: cannot find the folder holding the game binary");
     char cause[256] = {0};
     if (!shimmy_paths_resolve_user_with(desc, install_dir, opts->user_dir_override, env, &result->paths, cause,

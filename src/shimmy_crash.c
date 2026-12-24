@@ -402,10 +402,7 @@ size_t shimmy_crash_format_registers(const ShimmyCrashRegister *regs,
     for (size_t i = 0; i < reg_count; ++i) {
         if (!regs[i].name[0])
             continue;
-        if (col == 0)
-            wr(&w, "  %-6s=0x%016" PRIx64, regs[i].name, regs[i].value);
-        else
-            wr(&w, "  %-6s=0x%016" PRIx64, regs[i].name, regs[i].value);
+        wr(&w, "  %-6s=0x%016" PRIx64, regs[i].name, regs[i].value);
         col++;
         if (col == 3 || i + 1 == reg_count) {
             wr(&w, "\n");
@@ -711,6 +708,10 @@ static bool bundle_one(CollectState *st, const char *pending_path)
             tail_for_report = nl + 1;
     }
     size_t rlen = shimmy_crash_format_report(&b.record, st->cfg->desc, tail_for_report, report, sizeof report);
+    if (rlen == 0) {
+        set_err(st->err, st->err_cap, "crash: the report does not fit");
+        return false;
+    }
     if (!shimmy_fs_join(b.report_path, sizeof b.report_path, b.dir, SHIMMY_CRASH_REPORT_FILE) ||
         !shimmy_fs_write(b.report_path, report, rlen, st->err, st->err_cap))
         return false;

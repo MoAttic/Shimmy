@@ -14,6 +14,7 @@
 #include "shimmy/paths.h"
 #include "shimmy_fs.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -94,22 +95,21 @@ static size_t build_groups(const ShimmyWizardState *s, MediaGroup *groups, size_
 }
 
 /* One path hashes to its own SHA-256. Several hash the joined hashes in the order added. */
-static void group_hash(MediaGroup *g)
+static bool group_hash(MediaGroup *g)
 {
     g->sha[0] = '\0';
-    if (g->path_count == 1) {
-        shimmy_manifest_sha256_file(g->paths[0], g->sha, sizeof g->sha);
-        return;
-    }
+    if (g->path_count == 1)
+        return shimmy_manifest_sha256_file(g->paths[0], g->sha, sizeof g->sha);
     char joined[SHIMMY_MAX_MEDIA_ITEMS * (SHIMMY_SHA256_HEX_LEN + 1) + 1];
     size_t n = 0;
     for (size_t i = 0; i < g->path_count; ++i) {
         char one[SHIMMY_SHA256_HEX_LEN + 1];
         if (!shimmy_manifest_sha256_file(g->paths[i], one, sizeof one))
-            return;
+            return false;
         n += (size_t)snprintf(joined + n, sizeof joined - n, "%s\n", one);
     }
     shimmy_manifest_sha256_bytes(joined, n, g->sha, sizeof g->sha);
+    return true;
 }
 
 /* ---- installed editions ----------------------------------------------------------------- */
@@ -320,43 +320,11 @@ static bool copy_rom_to_inbox(const char *src, const char *dst, char *err, size_
         snprintf(err, err_cap, "ROM destination path too long");
         return false;
     }
-    FILE *in = fopen(src, "rb");
-    if (!in) {
-        snprintf(err, err_cap, "cannot open %.180s", src);
-        return false;
-    }
-    FILE *out = fopen(tmp, "wb");
-    if (!out) {
-        fclose(in);
-        snprintf(err, err_cap, "cannot create %.180s", tmp);
-        return false;
-    }
-    uint8_t buf[65536];
-    bool ok = true;
-    for (;;) {
-        size_t got = fread(buf, 1, sizeof buf, in);
-        if (got > 0 && fwrite(buf, 1, got, out) != got) {
-            ok = false;
-            break;
-        }
-        if (got < sizeof buf) {
-            if (ferror(in))
-                ok = false;
-            break;
-        }
-    }
-    fclose(in);
-    if (fclose(out) != 0)
-        ok = false;
-    if (!ok) {
+    if (!shimmy_fs_copy_file(src, tmp, err, err_cap)) {
         shimmy_fs_remove_file(tmp);
-        snprintf(err, err_cap, "failed copying %.180s to ROM inbox", src);
         return false;
     }
-#if defined(_WIN32)
-    shimmy_fs_remove_file(dst);
-#endif
-    if (rename(tmp, dst) != 0) {
+    if (!shimmy_fs_rename(tmp, dst)) {
         shimmy_fs_remove_file(tmp);
         snprintf(err, err_cap, "failed moving %.180s into place", dst);
         return false;
@@ -374,6 +342,39 @@ static const char *path_leaf_name(const char *path)
     return name;
 }
 
+static bool same_name(const char *a, const char *b)
+{
+    while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
+/* Every ROM lands in one folder, so each needs a file name of its own. Case is ignored, as Windows does. */
+static bool rom_names_ok(const MediaGroup *groups, size_t group_count, char *err, size_t err_cap)
+{
+    const char *names[SHIMMY_MAX_MEDIA_ITEMS];
+    size_t count = 0;
+    for (size_t g = 0; g < group_count; ++g) {
+        for (size_t i = 0; i < groups[g].path_count; ++i) {
+            const char *leaf = path_leaf_name(groups[g].paths[i]);
+            if (!leaf[0] || count == SHIMMY_MAX_MEDIA_ITEMS) {
+                snprintf(err, err_cap, "a ROM has no file name or there are too many");
+                return false;
+            }
+            for (size_t k = 0; k < count; ++k) {
+                if (same_name(names[k], leaf)) {
+                    snprintf(err, err_cap, "two ROMs are named %.120s. Rename one of them", leaf);
+                    return false;
+                }
+            }
+            names[count++] = leaf;
+        }
+    }
+    return true;
+}
+
 /* Prepares the unified <USER_DIR> tree and copies selected ROMs into <USER_DIR>/roms/
  * with zero heavy asset extraction in the installer. */
 static bool install_thin_roms_inbox(const ShimmyWizardState *state,
@@ -384,12 +385,17 @@ static bool install_thin_roms_inbox(const ShimmyWizardState *state,
                                     size_t err_cap)
 {
     const ShimmyGameDescriptor *desc = state->desc;
+    if (!rom_names_ok(groups, group_count, err, err_cap))
+        return false;
     ShimmyPathEnv env;
     shimmy_paths_env_current(&env);
 
     char user_dir[SHIMMY_PATH_MAX] = {0};
     if (env.launcher_data && env.launcher_data[0]) {
-        snprintf(user_dir, sizeof user_dir, "%s", env.launcher_data);
+        if (!shimmy_fs_copy_path(user_dir, sizeof user_dir, env.launcher_data)) {
+            snprintf(err, err_cap, "launcher user folder path is too long");
+            return false;
+        }
         shimmy_fs_strip_seps(user_dir);
     } else if (state->portable_mode) {
         if (!shimmy_fs_join(user_dir, sizeof user_dir, state->install_dir, SHIMMY_PORTABLE_USER_DIR)) {
@@ -429,8 +435,6 @@ static bool install_thin_roms_inbox(const ShimmyWizardState *state,
         for (size_t i = 0; i < groups[g].path_count; ++i) {
             const char *src = groups[g].paths[i];
             const char *leaf = path_leaf_name(src);
-            if (!leaf[0])
-                leaf = "game.z64";
             char dst[SHIMMY_PATH_MAX];
             if (!shimmy_fs_join(dst, sizeof dst, roms_dir, leaf)) {
                 snprintf(err, err_cap, "ROM destination path is too long");
@@ -604,8 +608,12 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
         }
     } else if (can_extract && group_count > 0) {
         report_progress(&bridge, 10, "Extracting game assets...");
-        for (size_t i = 0; i < group_count; ++i)
-            group_hash(&groups[i]);
+        for (size_t i = 0; i < group_count; ++i) {
+            if (!group_hash(&groups[i])) {
+                shimmy_manifest_free(&m);
+                return fail_install(state, stage_dir, "Cannot read the game media", groups[i].paths[0]);
+            }
+        }
         if (!extract_groups(state, stage_dir, groups, group_count, &bridge, err, sizeof err)) {
             shimmy_manifest_free(&m);
             return fail_install(state, stage_dir, "Asset extraction failed", err);
@@ -647,14 +655,13 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
         }
     }
 
-    if (state->in_place) {
-        /* The running binary is already in place. */
-        if (!shimmy_paths_binary_path(state->installed_binary_path, sizeof state->installed_binary_path))
-            shimmy_desktop_clean_binary_path(desc, state->install_dir, state->installed_binary_path,
-                                             sizeof state->installed_binary_path);
-    } else {
-        shimmy_desktop_clean_binary_path(desc, state->install_dir, state->installed_binary_path,
-                                         sizeof state->installed_binary_path);
+    /* On an in place first run the running binary is already the game. */
+    if (!(state->in_place &&
+          shimmy_paths_binary_path(state->installed_binary_path, sizeof state->installed_binary_path)) &&
+        !shimmy_desktop_clean_binary_path(desc, state->install_dir, state->installed_binary_path,
+                                          sizeof state->installed_binary_path)) {
+        shimmy_manifest_free(&m);
+        return fail_install(state, NULL, "Failed to name the game binary", "path too long or no executable name");
     }
 
     /* Save the embedded game_icon_png as <id>.png for the uninstaller
@@ -665,12 +672,13 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
 #else
     const bool icon_as_ico = false;
 #endif
-    if (!state->in_place)
-        shimmy_desktop_save_install_icons(state->install_dir, desc->id,
-                                          desc->game_icon_png, desc->game_icon_png_size,
-                                          icon_as_ico,
-                                          state->installed_icon_path, sizeof state->installed_icon_path,
-                                          NULL, 0);
+    if (!state->in_place && desc->game_icon_png && desc->game_icon_png_size > 0 &&
+        !shimmy_desktop_save_install_icons(state->install_dir, desc->id, desc->game_icon_png, desc->game_icon_png_size,
+                                           icon_as_ico, state->installed_icon_path, sizeof state->installed_icon_path,
+                                           err, sizeof err)) {
+        shimmy_manifest_free(&m);
+        return fail_install(state, NULL, "Failed to save the game icon", err);
+    }
 
     report_progress(&bridge, 90, "Writing version marker...");
     if (desc->version && desc->version[0]) {
@@ -698,8 +706,12 @@ bool shimmy_wizard_execute_install(ShimmyWizardState *state,
     } else {
         if (!state->in_place) {
             char marker[SHIMMY_PATH_MAX];
-            if (shimmy_fs_join(marker, sizeof marker, state->install_dir, SHIMMY_PORTABLE_MARKER))
-                shimmy_fs_remove_file(marker);
+            /* A marker that stays would keep the game in Portable mode against the player's choice. */
+            if (!shimmy_fs_join(marker, sizeof marker, state->install_dir, SHIMMY_PORTABLE_MARKER) ||
+                !shimmy_fs_remove_file(marker)) {
+                shimmy_manifest_free(&m);
+                return fail_install(state, NULL, "Failed to leave Portable mode", "cannot remove portable.txt");
+            }
             int notice_n;
             if (was_portable)
                 notice_n = snprintf(state->save_notice, sizeof state->save_notice,

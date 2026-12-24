@@ -28,6 +28,21 @@ static void check(bool cond, const char *msg)
     }
 }
 
+static char g_media_dir[560];
+
+/* Answers the path of a small media file, made on first use. A path stays valid for seven more calls. */
+static const char *rom(const char *name)
+{
+    static char paths[8][640];
+    static size_t next;
+    char *path = paths[next++ % 8];
+    check(shimmy_desktop_mkdir_p(g_media_dir, NULL, 0), "make the media folder");
+    check(shimmy_fs_join(path, sizeof paths[0], g_media_dir, name), "media path fits");
+    if (!shimmy_fs_exists(path))
+        check(shimmy_fs_write(path, name, strlen(name), NULL, 0), "write a media file");
+    return path;
+}
+
 typedef struct {
     int extract_calls;
     int install_bin_calls;
@@ -385,7 +400,7 @@ static void test_multi_media_list(void)
     shimmy_wizard_init(&st, &desc);
     check(st.media_count == 0 && !shimmy_wizard_can_go_next(&st), "empty list keeps Next disabled");
 
-    check(shimmy_wizard_add_media(&st, "/tmp/disc_us.iso"), "first item added");
+    check(shimmy_wizard_add_media(&st, rom("disc_us.iso")), "first item added");
     check(st.media_count == 1 && st.media_valid && !st.media_error, "one valid item");
     check(strcmp(st.media_items[0].edition_key, "us") == 0, "item carries its edition key");
     check(strcmp(st.media_status, "1 media item verified.") == 0, "status counts one item");
@@ -401,8 +416,8 @@ static void test_multi_media_list(void)
     check(st.media_count == 1 && strcmp(st.media_status, "Unrecognized media image.") == 0,
           "invalid media shows the validator cause");
 
-    check(shimmy_wizard_add_media(&st, "/tmp/disc_pal.iso"), "second edition added");
-    check(st.media_count == 2 && strcmp(st.media_path, "/tmp/disc_pal.iso") == 0, "media_path mirrors the last add");
+    check(shimmy_wizard_add_media(&st, rom("disc_pal.iso")), "second edition added");
+    check(st.media_count == 2 && strcmp(st.media_path, rom("disc_pal.iso")) == 0, "media_path mirrors the last add");
     check(strcmp(st.media_status, "2 media items verified.") == 0, "status counts two items");
 
     char row[512];
@@ -416,7 +431,7 @@ static void test_multi_media_list(void)
     shimmy_wizard_clear_media(&st);
     check(st.media_count == 0 && !st.media_valid && st.media_path[0] == '\0', "clear empties the list");
     check(!shimmy_wizard_can_go_next(&st), "clear disables Next");
-    check(shimmy_wizard_choose_media(&st, "/tmp/disc_us.iso") && st.media_count == 1,
+    check(shimmy_wizard_choose_media(&st, rom("disc_us.iso")) && st.media_count == 1,
           "choose adds for a multi-media descriptor");
     shimmy_wizard_destroy(&st);
 
@@ -476,7 +491,7 @@ static void test_multi_media_install(const char *tmp_root)
     join2(dir, sizeof dir, tmp_root, "multi_fallback");
     ShimmyWizardState st;
     shimmy_wizard_init(&st, &desc);
-    check(shimmy_wizard_add_media(&st, "/tmp/disc_us.iso") && shimmy_wizard_add_media(&st, "/tmp/disc_pal.iso"),
+    check(shimmy_wizard_add_media(&st, rom("disc_us.iso")) && shimmy_wizard_add_media(&st, rom("disc_pal.iso")),
           "two editions added");
     shimmy_wizard_set_destination(&st, dir);
     check(shimmy_wizard_execute_install(&st, on_prog, &mctx), "fallback install succeeds");
@@ -497,13 +512,13 @@ static void test_multi_media_install(const char *tmp_root)
     desc.extract_media_set = mock_extract_set;
     join2(dir, sizeof dir, tmp_root, "multi_set");
     shimmy_wizard_init(&st, &desc);
-    check(shimmy_wizard_add_media(&st, "/tmp/disc_pal.iso") && shimmy_wizard_add_media(&st, "/tmp/disc_us.iso"),
+    check(shimmy_wizard_add_media(&st, rom("disc_pal.iso")) && shimmy_wizard_add_media(&st, rom("disc_us.iso")),
           "two editions added for the set");
     shimmy_wizard_set_destination(&st, dir);
     int before = mctx.extract_calls;
     check(shimmy_wizard_execute_install(&st, on_prog, &mctx), "set install succeeds");
     check(g_set.calls == 1 && g_set.last_count == 2, "extract_media_set ran once with two paths");
-    check(strcmp(g_set.paths[0], "/tmp/disc_pal.iso") == 0 && strcmp(g_set.paths[1], "/tmp/disc_us.iso") == 0,
+    check(strcmp(g_set.paths[0], rom("disc_pal.iso")) == 0 && strcmp(g_set.paths[1], rom("disc_us.iso")) == 0,
           "set paths keep the add order");
     check(mctx.extract_calls == before, "extract_media did not run beside the set");
     join2(path, sizeof path, dir, "packs/default/set.pak");
@@ -516,10 +531,10 @@ static void test_multi_media_install(const char *tmp_root)
     desc.extract_media = NULL;
     join2(dir, sizeof dir, tmp_root, "single_set");
     shimmy_wizard_init(&st, &desc);
-    check(shimmy_wizard_set_media(&st, "/tmp/disc_us.iso"), "single media set");
+    check(shimmy_wizard_set_media(&st, rom("disc_us.iso")), "single media set");
     shimmy_wizard_set_destination(&st, dir);
     check(shimmy_wizard_execute_install(&st, on_prog, &mctx), "single set install succeeds");
-    check(g_set.calls == 1 && g_set.last_count == 1 && strcmp(g_set.paths[0], "/tmp/disc_us.iso") == 0,
+    check(g_set.calls == 1 && g_set.last_count == 1 && strcmp(g_set.paths[0], rom("disc_us.iso")) == 0,
           "single media gets a one-path set");
     join2(path, sizeof path, dir, "packs/us/set.pak");
     check(file_exists(path), "single media keeps its edition pack");
@@ -706,7 +721,7 @@ static void test_extraction_auto_forward(const char *tmp_root)
 
     ShimmyWizardState st;
     shimmy_wizard_init(&st, &desc);
-    check(shimmy_wizard_set_media(&st, "/tmp/forward_us.z64"), "ROM chosen");
+    check(shimmy_wizard_set_media(&st, rom("forward_us.z64")), "ROM chosen");
     check(shimmy_wizard_go_next(&st) && shimmy_wizard_parse_run(&st, NULL, NULL) && shimmy_wizard_go_next(&st),
           "walk to Install Options");
     shimmy_wizard_set_destination(&st, dir);
@@ -786,7 +801,7 @@ static void test_installer_main(const char *tmp_root)
     desc.register_shortcuts = mock_register_shortcuts;
     ShimmyWizardState st;
     shimmy_wizard_init(&st, &desc);
-    check(shimmy_wizard_set_media(&st, "/tmp/game_us.z64"), "portable media accepted");
+    check(shimmy_wizard_set_media(&st, rom("game_us.z64")), "portable media accepted");
     shimmy_wizard_set_destination(&st, dir);
     st.portable_mode = true;
     check(shimmy_wizard_execute_install(&st, NULL, NULL), "portable install succeeds");
@@ -804,6 +819,31 @@ static void test_installer_main(const char *tmp_root)
 
     check(shimmy_installer_main(NULL, 1, no_args) == 2, "NULL descriptor answers 2");
     shimmy_installer_set_gui_runner(NULL);
+}
+
+/* Two ROMs with one file name would land on one file in the inbox. */
+static void test_inbox_name_clash(const char *tmp_root)
+{
+    char dir[700];
+    char path[2][800];
+    char err[256];
+    static const char *const names[2] = {"clash-a/sample_us.z64", "clash-b/Sample_US.z64"};
+    for (int i = 0; i < 2; ++i) {
+        snprintf(path[i], sizeof path[i], "%s/clash-%c", tmp_root, 'a' + i);
+        check(shimmy_desktop_mkdir_p(path[i], err, sizeof err), "make clash folder");
+        snprintf(path[i], sizeof path[i], "%s/%s", tmp_root, names[i]);
+        check(shimmy_fs_write(path[i], "ROM", 3, err, sizeof err), "make clash rom");
+    }
+    snprintf(dir, sizeof dir, "%s/clash-install", tmp_root);
+    ShimmyGameDescriptor desc = {.id = "clash", .title = "Clash", .version = "1.0.0", .multi_media = true, .roms_inbox = true};
+    static ShimmyWizardState st;
+    shimmy_wizard_init(&st, &desc);
+    shimmy_wizard_set_destination(&st, dir);
+    st.portable_mode = true;
+    check(shimmy_wizard_add_media(&st, path[0]) && shimmy_wizard_add_media(&st, path[1]), "both roms are listed");
+    check(!shimmy_wizard_execute_install(&st, NULL, NULL) && strstr(st.error_message, "two ROMs are named"),
+          "a clash of names stops the install");
+    shimmy_wizard_destroy(&st);
 }
 
 /* A typed path starts unchecked, and a path that does not fit is refused, never cut. */
@@ -925,6 +965,7 @@ int main(void)
 #else
     snprintf(tmp_root, sizeof tmp_root, "/tmp/shimmy_wizard_test_%lu", (unsigned long)getpid());
 #endif
+    snprintf(g_media_dir, sizeof g_media_dir, "%s-media", tmp_root);
     shimmy_fs_remove_tree(tmp_root, NULL, 0);
 
     static const ShimmyEdition editions[] = {
@@ -982,7 +1023,7 @@ int main(void)
     check(!shimmy_wizard_can_go_next(&st), "next still disabled on invalid media");
 
     /* Valid US media enables Next */
-    check(shimmy_wizard_set_media(&st, "/tmp/game_us.z64"), "valid media accepted");
+    check(shimmy_wizard_set_media(&st, rom("game_us.z64")), "valid media accepted");
     check(strcmp(st.edition_key, "us") == 0, "detected us edition key");
     check(shimmy_wizard_can_go_next(&st), "next enabled after valid media");
 
@@ -1049,9 +1090,11 @@ int main(void)
     test_extraction_auto_forward(tmp_root);
     test_installer_main(tmp_root);
     test_typed_paths(tmp_root);
+    test_inbox_name_clash(tmp_root);
     test_thin_roms_inbox_install(tmp_root);
 
     shimmy_wizard_destroy(&st);
+    shimmy_fs_remove_tree(g_media_dir, NULL, 0);
     shimmy_fs_remove_tree(tmp_root, NULL, 0);
     puts("shimmy_wizard tests passed.");
     return 0;
