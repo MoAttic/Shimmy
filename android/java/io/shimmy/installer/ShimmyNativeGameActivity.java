@@ -4,16 +4,12 @@ package io.shimmy.installer;
 import android.app.NativeActivity;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.util.Log;
-import android.view.View;
 import android.view.Window;
-import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
 import java.io.File;
@@ -46,38 +42,14 @@ public class ShimmyNativeGameActivity extends NativeActivity {
         Window window = getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         window.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
-        applyFullscreen();
+        ShimmyUi.hideSystemBars(window);
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
-            applyFullscreen();
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private void applyFullscreen() {
-        Window window = getWindow();
-        View decor = window == null ? null : window.getDecorView();
-        if (decor == null) {
-            return;
-        }
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController controller = decor.getWindowInsetsController();
-            if (controller != null) {
-                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            }
-        } else {
-            decor.setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                | View.SYSTEM_UI_FLAG_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+            ShimmyUi.hideSystemBars(getWindow());
         }
     }
 
