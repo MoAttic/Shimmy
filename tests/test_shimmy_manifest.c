@@ -11,6 +11,7 @@
 #include "shimmy/manifest.h"
 #include "shimmy/paths.h"
 #include "shimmy/wizard.h"
+#include "shimmy_fs.h"
 
 #include <dirent.h>
 #include <stdbool.h>
@@ -87,7 +88,7 @@ static bool file_is(const char *path, const char *want)
 
 static void wipe(const char *path)
 {
-    shimmy_desktop_uninstall(path, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(path, NULL, 0);
 }
 
 static void case_dir(char *out, size_t cap, const char *name)
@@ -353,14 +354,6 @@ static void test_module_basics(void)
     check(!shimmy_manifest_key_valid("") && !shimmy_manifest_key_valid("..") && !shimmy_manifest_key_valid("a/b") &&
               !shimmy_manifest_key_valid(".hidden") && !shimmy_manifest_key_valid("a b"),
           "path like keys are refused");
-
-    const char *keep[] = {"settings.cfg", "mods"};
-    check(shimmy_manifest_path_is_sacred("user", NULL, 0) && shimmy_manifest_path_is_sacred("user/saves/a", NULL, 0),
-          "user/ is sacred");
-    check(!shimmy_manifest_path_is_sacred("users/a", NULL, 0) && !shimmy_manifest_path_is_sacred("packs/us/a", NULL, 0),
-          "packs are not sacred and user is matched whole");
-    check(shimmy_manifest_path_is_sacred("settings.cfg", keep, 2) && shimmy_manifest_path_is_sacred("mods/x/y", keep, 2),
-          "preserved paths are sacred");
 
     ShimmyManifest m;
     shimmy_manifest_init(&m);

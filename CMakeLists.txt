@@ -278,6 +278,8 @@ include(CTest)
 if(BUILD_TESTING)
     function(shimmy_add_c_test test_name source_file)
         add_executable(${test_name} ${source_file})
+        # The tests also reach the internal helpers.
+        target_include_directories(${test_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(${test_name} PRIVATE shimmy)
         if(NOT MSVC)
             target_compile_options(${test_name} PRIVATE -Wall -Wextra -Werror)
@@ -425,16 +427,11 @@ if(BUILD_TESTING)
     shimmy_add_c_test(test_shimmy_crash tests/test_shimmy_crash.c "${SHIMMY_TEST_SCRATCH}/crash")
     shimmy_add_c_test(test_shimmy_uninstall tests/test_shimmy_uninstall.c "${SHIMMY_TEST_SCRATCH}/uninstall")
     shimmy_add_c_test(test_shimmy_dialog tests/test_shimmy_dialog.c "${SHIMMY_TEST_SCRATCH}/dialog")
-    foreach(t test_shimmy_wizard test_shimmy_paths test_shimmy_crash test_shimmy_uninstall test_shimmy_dialog)
-        target_include_directories(${t} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    endforeach()
-
     if(SHIMMY_LINUX_GUI)
         # The Linux renderer, the dialog session on a scripted backend, and backend selection.
         shimmy_add_c_test(test_shimmy_render tests/test_shimmy_render.c)
         target_compile_definitions(test_shimmy_dialog PRIVATE SHIMMY_TEST_LINUX_GUI=1)
         shimmy_add_c_test(test_shimmy_linux_backend tests/test_shimmy_linux_backend.c)
-        target_include_directories(test_shimmy_linux_backend PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
         # The core binaries must run on a system with zero X11 libraries installed.
         set(SHIMMY_NO_X11_BINARIES $<TARGET_FILE:test_shimmy_linux_backend>)

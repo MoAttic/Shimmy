@@ -224,25 +224,6 @@ bool shimmy_manifest_pack_dir(const char *root, const char *key, char *out, size
     return n > 0 && (size_t)n < out_cap;
 }
 
-static bool rel_is_under(const char *rel, const char *prefix)
-{
-    size_t n = strlen(prefix);
-    return strncmp(rel, prefix, n) == 0 && (rel[n] == '\0' || rel[n] == '/' || rel[n] == '\\');
-}
-
-bool shimmy_manifest_path_is_sacred(const char *rel, const char *const *preserved, size_t preserved_count)
-{
-    if (!rel || !rel[0])
-        return false;
-    if (rel_is_under(rel, SHIMMY_USER_DIR))
-        return true;
-    for (size_t i = 0; preserved && i < preserved_count; ++i) {
-        if (preserved[i] && preserved[i][0] && rel_is_under(rel, preserved[i]))
-            return true;
-    }
-    return false;
-}
-
 bool shimmy_manifest_set_binary_files(ShimmyManifest *m, const char *const *files, size_t count)
 {
     if (!m)
@@ -380,11 +361,6 @@ char *shimmy_manifest_to_json(const ShimmyManifest *m, size_t *out_len)
     return b.p;
 }
 
-static bool join_root(char *out, size_t cap, const char *root, const char *leaf)
-{
-    return shimmy_fs_join(out, cap, root, leaf);
-}
-
 bool shimmy_manifest_save(const char *root, const ShimmyManifest *m, char *err, size_t err_cap)
 {
     if (!root || !root[0] || !m) {
@@ -401,8 +377,8 @@ bool shimmy_manifest_save(const char *root, const ShimmyManifest *m, char *err, 
     char final_path[1024];
     char tmp_path[1024];
     bool ok = shimmy_desktop_mkdir_p(root, dir_err, sizeof dir_err) &&
-              join_root(final_path, sizeof final_path, root, SHIMMY_MANIFEST_FILE) &&
-              join_root(tmp_path, sizeof tmp_path, root, SHIMMY_MANIFEST_FILE ".tmp");
+              shimmy_fs_join(final_path, sizeof final_path, root, SHIMMY_MANIFEST_FILE) &&
+              shimmy_fs_join(tmp_path, sizeof tmp_path, root, SHIMMY_MANIFEST_FILE ".tmp");
     if (!ok) {
         set_err(err, err_cap, "manifest path is not usable", dir_err);
         free(json);
@@ -532,8 +508,6 @@ static bool j_number(Json *j, uint32_t *out)
     *out = (uint32_t)v;
     return true;
 }
-
-static void j_skip(Json *j, int depth);
 
 static void j_skip(Json *j, int depth)
 {
@@ -778,7 +752,7 @@ ShimmyManifestLoad shimmy_manifest_load(const char *root, ShimmyManifest *m, cha
         return SHIMMY_MANIFEST_INVALID;
     shimmy_manifest_free(m);
     char path[1024];
-    if (!root || !root[0] || !join_root(path, sizeof path, root, SHIMMY_MANIFEST_FILE) || !shimmy_fs_exists(path))
+    if (!root || !root[0] || !shimmy_fs_join(path, sizeof path, root, SHIMMY_MANIFEST_FILE) || !shimmy_fs_exists(path))
         return SHIMMY_MANIFEST_MISSING;
     uint8_t *data = NULL;
     size_t size = 0;

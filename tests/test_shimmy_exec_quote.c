@@ -5,6 +5,7 @@
 
 #include "shimmy/shimmy.h"
 #include "shimmy/desktop.h"
+#include "shimmy_fs.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -360,7 +361,7 @@ int main(void)
     snprintf(tmp_root, sizeof tmp_root, "/tmp/shimmy_exec_quote_test_%lu", (unsigned long)getpid());
 #endif
     char err[256] = {0};
-    shimmy_desktop_uninstall(tmp_root, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(tmp_root, NULL, 0);
     check(shimmy_desktop_mkdir_p(tmp_root, err, sizeof err), "create test tmp root", tmp_root);
 
     test_validate_and_decode();
@@ -370,7 +371,7 @@ int main(void)
     test_launch_quoted(tmp_root);
 #endif
 
-    shimmy_desktop_uninstall(tmp_root, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(tmp_root, NULL, 0);
     if (g_failures) {
         fprintf(stderr, "shimmy_exec_quote: %d of %d checks failed.\n", g_failures, g_checks);
         return 1;

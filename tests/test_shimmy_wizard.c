@@ -813,7 +813,7 @@ static void test_thin_roms_inbox_install(const char *tmp_root)
     char rom_dst[760];
     char err[256];
     snprintf(dir, sizeof dir, "%s/thin-inbox-portable", tmp_root);
-    shimmy_desktop_uninstall(dir, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(dir, NULL, 0);
     check(shimmy_desktop_mkdir_p(dir, err, sizeof err), "mkdir thin inbox test dir");
 
     snprintf(rom_src, sizeof rom_src, "%s/sample_us.z64", tmp_root);
@@ -868,7 +868,7 @@ static void test_thin_roms_inbox_install(const char *tmp_root)
     }
 
     shimmy_wizard_destroy(&st);
-    shimmy_desktop_uninstall(dir, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(dir, NULL, 0);
 }
 
 int main(void)
@@ -881,7 +881,7 @@ int main(void)
 #else
     snprintf(tmp_root, sizeof tmp_root, "/tmp/shimmy_wizard_test_%lu", (unsigned long)getpid());
 #endif
-    shimmy_desktop_uninstall(tmp_root, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(tmp_root, NULL, 0);
 
     static const ShimmyEdition editions[] = {
         {"us", "North America (US)"},
@@ -1007,7 +1007,7 @@ int main(void)
     test_thin_roms_inbox_install(tmp_root);
 
     shimmy_wizard_destroy(&st);
-    shimmy_desktop_uninstall(tmp_root, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(tmp_root, NULL, 0);
     puts("shimmy_wizard tests passed.");
     return 0;
 }

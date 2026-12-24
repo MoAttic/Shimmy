@@ -4,6 +4,7 @@
 #include "shimmy/desktop.h"
 #include "shimmy/paths.h"
 #include "shimmy/release.h"
+#include "shimmy_fs.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -90,7 +91,7 @@ static void unpack(const char *archive, const char *dir)
 {
     char cmd[2048];
     char err[256];
-    shimmy_desktop_uninstall(dir, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(dir, NULL, 0);
     check(shimmy_desktop_mkdir_p(dir, err, sizeof err), "make the unpack folder");
     snprintf(cmd, sizeof cmd, "cd \"%s\" && \"%s\" -E tar xf \"%s\" > /dev/null 2>&1", dir, g_cmake, archive);
     check(run(cmd) == 0, "unpack the archive");
@@ -148,7 +149,7 @@ static void check_contents(const char *archive, const char *binary_name, const c
     char err[128];
     char ref[1024];
     snprintf(ref, sizeof ref, "%s/marker-ref", g_work);
-    shimmy_desktop_uninstall(ref, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(ref, NULL, 0);
     check(shimmy_desktop_mkdir_p(ref, err, sizeof err), "make the marker reference folder");
     check(shimmy_paths_write_portable_marker(ref, err, sizeof err), "write the reference marker");
     char ref_file[1100];
@@ -263,7 +264,7 @@ int main(int argc, char **argv)
     g_license = argv[3];
     snprintf(g_work, sizeof g_work, "%s", argv[4]);
     char err[256];
-    shimmy_desktop_uninstall(g_work, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(g_work, NULL, 0);
     check(shimmy_desktop_mkdir_p(g_work, err, sizeof err), "make the scratch folder");
 
     test_linux_archive();

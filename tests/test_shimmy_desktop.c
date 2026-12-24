@@ -5,6 +5,7 @@
 
 #include "shimmy/shimmy.h"
 #include "shimmy/desktop.h"
+#include "shimmy_fs.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -263,7 +264,7 @@ int main(void)
 #else
     snprintf(tmp_root, sizeof tmp_root, "/tmp/shimmy_desktop_test_%lu", (unsigned long)getpid());
 #endif
-    shimmy_desktop_uninstall(tmp_root, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(tmp_root, NULL, 0);
     check(shimmy_desktop_mkdir_p(tmp_root, err, sizeof err), "create test tmp root");
 
     /* 1. Root and per-edition version.txt read/write & detection */
@@ -319,7 +320,7 @@ int main(void)
     long_rel[sizeof long_rel - 1] = '\0';
     check(shimmy_path_is_preserved(long_rel, preserved, 4), "a path too long to compare is kept");
 
-    /* 3. Safe in-place upgrade and uninstall preserving preserved_user_paths */
+    /* 3. Safe in-place upgrade preserving preserved_user_paths */
     char target_dir[640];
     char stage_dir[640];
     snprintf(target_dir, sizeof target_dir, "%s/install", tmp_root);
@@ -357,22 +358,6 @@ int main(void)
     snprintf(pbuf, sizeof pbuf, "%s/game.pak", target_dir);
     check(read_text_file(pbuf, content, sizeof content) && strcmp(content, "NEW_PAK_V2") == 0,
           "managed game.pak updated by in-place upgrade");
-
-    /* Uninstall with remove_user_data=false keeps saves and settings.ini while removing game.pak */
-    check(shimmy_desktop_uninstall(target_dir, preserved, 4, false, err, sizeof err), "safe uninstall");
-    snprintf(pbuf, sizeof pbuf, "%s/game.pak", target_dir);
-    check(!read_text_file(pbuf, content, sizeof content), "game.pak removed by uninstall");
-    snprintf(pbuf, sizeof pbuf, "%s/saves/player1.sav", target_dir);
-    check(read_text_file(pbuf, content, sizeof content) && strcmp(content, "ORIGINAL_SAVE_DATA") == 0,
-          "save file preserved by uninstall");
-    snprintf(pbuf, sizeof pbuf, "%s/settings.ini", target_dir);
-    check(read_text_file(pbuf, content, sizeof content) && strcmp(content, "volume=80\n") == 0,
-          "settings.ini preserved by uninstall");
-
-    /* Uninstall with remove_user_data=true cleans everything */
-    check(shimmy_desktop_uninstall(target_dir, preserved, 4, true, err, sizeof err), "full uninstall");
-    snprintf(pbuf, sizeof pbuf, "%s/saves/player1.sav", target_dir);
-    check(!read_text_file(pbuf, content, sizeof content), "full uninstall removed save");
 
     /* 4. Argument-free shortcut validation and .desktop generation */
     check(shimmy_desktop_validate_clean_exec("/opt/games/sample/sample_game", err, sizeof err),
@@ -443,7 +428,7 @@ int main(void)
     check(strstr(user_dir, "sample") != NULL, "LOCALAPPDATA includes game id");
 #endif
 
-    shimmy_desktop_uninstall(tmp_root, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(tmp_root, NULL, 0);
     puts("shimmy_desktop tests passed.");
     return 0;
 }

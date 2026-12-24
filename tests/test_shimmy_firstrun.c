@@ -5,6 +5,7 @@
 #include "shimmy/firstrun.h"
 #include "shimmy/paths.h"
 #include "shimmy/wizard.h"
+#include "shimmy_fs.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -76,7 +77,7 @@ static bool has_text(const char *path, const char *want)
 
 static void wipe(const char *path)
 {
-    shimmy_desktop_uninstall(path, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(path, NULL, 0);
 }
 
 /* A fresh folder under the scratch root for one test case. */

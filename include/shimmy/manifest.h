@@ -114,10 +114,6 @@ bool shimmy_manifest_key_valid(const char *key);
 /* Writes root/packs/<key>. */
 bool shimmy_manifest_pack_dir(const char *root, const char *key, char *out, size_t out_cap);
 
-/* Answers true when rel names bucket (c): user, anything under user/, or one of the preserved
- * paths (exact or prefix match). */
-bool shimmy_manifest_path_is_sacred(const char *rel, const char *const *preserved, size_t preserved_count);
-
 /* Replaces pack key with the files of stage_dir and saves the manifest, both atomically.
  * The finished folder swaps in beside the old one, the old files go only after the manifest is
  * written, and a failure restores the earlier pack. Nothing outside packs/<key> is touched. */

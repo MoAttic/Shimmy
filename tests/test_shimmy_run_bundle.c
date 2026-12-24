@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "shimmy/desktop.h"
+#include "shimmy_fs.h"
 
 #include <dirent.h>
 #include <stdbool.h>
@@ -56,7 +57,7 @@ int main(int argc, char **argv)
     char err[256] = {0};
     char tmp_root[512];
     snprintf(tmp_root, sizeof tmp_root, "/tmp/shimmy_run_test_%lu", (unsigned long)getpid());
-    shimmy_desktop_uninstall(tmp_root, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(tmp_root, NULL, 0);
     check(shimmy_desktop_mkdir_p(tmp_root, err, sizeof err), "create tmp root");
 
     char inst_bin[640];
@@ -189,7 +190,7 @@ int main(int argc, char **argv)
     snprintf(cmd, sizeof cmd, "\"%s\" --check >/dev/null 2>&1", run_file);
     check(run_cmd(cmd) != 0, "tampered .run fails integrity check");
 
-    shimmy_desktop_uninstall(tmp_root, NULL, 0, true, NULL, 0);
+    shimmy_fs_remove_tree(tmp_root, NULL, 0);
     puts("shimmy_run_bundle tests passed.");
     return 0;
 }
