@@ -63,7 +63,7 @@ static void test_compose_and_parse(void)
 {
     char header[2048];
     size_t hlen = shimmy_crash_build_header(&k_desc, "commit-deadbeef", "linux", "Linux 6.8\nevil=1", "x86_64",
-                                            "/opt/game/example-game", 4242, 0x5555000000ULL, header, sizeof header);
+                                            "/games/example/example-game", 4242, 0x5555000000ULL, header, sizeof header);
     check(hlen > 0, "header builds");
     check(strstr(header, "os=Linux 6.8 evil=1\n") != NULL, "a line break in a header value becomes a space");
     check(strstr(header, "build_commit=commit-deadbeef\n") != NULL, "build commit is written to header");
@@ -95,7 +95,7 @@ static void test_compose_and_parse(void)
     check(r.signal == 6 && r.signal_code == -6 && strcmp(r.signal_name, "SIGABRT") == 0, "signal parses");
     check(r.has_program_counter && r.program_counter == 0x5555000123ULL, "program counter parses");
     check(r.has_module_base && r.module_base == 0x5555000000ULL, "module base parses");
-    check(strcmp(r.executable, "/opt/game/example-game") == 0, "executable parses");
+    check(strcmp(r.executable, "/games/example/example-game") == 0, "executable parses");
 
     char tiny[32];
     check(shimmy_crash_compose_record(tiny, sizeof tiny, header, hlen, &c) == 0, "a small buffer composes nothing");
@@ -140,7 +140,7 @@ static void sample_record(ShimmyCrashRecord *r)
     snprintf(r->platform, sizeof r->platform, "linux");
     snprintf(r->os, sizeof r->os, "Linux 6.8.0");
     snprintf(r->arch, sizeof r->arch, "x86_64");
-    snprintf(r->executable, sizeof r->executable, "/opt/game/example-game");
+    snprintf(r->executable, sizeof r->executable, "/games/example/example-game");
     snprintf(r->shimmy_version, sizeof r->shimmy_version, "0.1.0-unstable.1");
     r->pid = 1234;
     r->time_unix = 86400;
@@ -278,10 +278,10 @@ static void test_diagnostics_helpers(void)
 
     /* 3. /proc/self/maps parser (Linux & Android). */
     static const char k_maps[] =
-        "55a1b2000000-55a1b2002000 r--p 00000000 08:01 1001 /opt/game/monkeywars\n"
-        "55a1b2002000-55a1b2040000 r-xp 00002000 08:01 1001 /opt/game/monkeywars\n"
-        "55a1b2040000-55a1b2050000 rw-p 00040000 08:01 1001 /opt/game/monkeywars\n"
-        "7f0000000000-7f0000100000 r--p 00000000 08:01 2002 /opt/game/assets.pak\n"
+        "55a1b2000000-55a1b2002000 r--p 00000000 08:01 1001 /games/example/monkeywars\n"
+        "55a1b2002000-55a1b2040000 r-xp 00002000 08:01 1001 /games/example/monkeywars\n"
+        "55a1b2040000-55a1b2050000 rw-p 00040000 08:01 1001 /games/example/monkeywars\n"
+        "7f0000000000-7f0000100000 r--p 00000000 08:01 2002 /games/example/assets.pak\n"
         "7f1000000000-7f1000028000 r--p 00000000 08:01 3003 /usr/lib/x86_64-linux-gnu/libc.so.6\n"
         "7f1000028000-7f10001b0000 r-xp 00028000 08:01 3003 /usr/lib/x86_64-linux-gnu/libc.so.6\n"
         "7f10001b0000-7f1000200000 rw-p 001b0000 08:01 3003 /usr/lib/x86_64-linux-gnu/libc.so.6\n"
@@ -563,12 +563,15 @@ static void test_real_crash_windows(const char *scratch)
 
 #else
 
-static const char *g_scratch;
-
+/* The default action owns every crash signal, so a crash ends the child with that signal. Without
+ * this a sanitizer runtime owns them, and the capture hands the signal back to it. */
 static void child_quiet(void)
 {
+    static const int signals[] = {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE};
     struct rlimit no_core = {0, 0};
     setrlimit(RLIMIT_CORE, &no_core);
+    for (size_t i = 0; i < sizeof signals / sizeof signals[0]; ++i)
+        signal(signals[i], SIG_DFL);
 }
 
 static void prev_abort_handler(int sig)
@@ -577,7 +580,10 @@ static void prev_abort_handler(int sig)
     _exit(42);
 }
 
-#if defined(__GNUC__) || defined(__clang__)
+/* The clang function sanitizer reads a tag in front of the callee, which faults before the call. */
+#if defined(__clang__)
+__attribute__((noinline, no_sanitize("function")))
+#elif defined(__GNUC__)
 __attribute__((noinline))
 #endif
 static void trigger_null_fn_call(void)
@@ -761,13 +767,11 @@ int main(int argc, char **argv)
 #if defined(_WIN32)
     test_real_crash_windows(scratch);
 #else
-    g_scratch = scratch;
     test_real_crashes(scratch);
     char helper_dir_value[1024];
     join(helper_dir_value, sizeof helper_dir_value, scratch, "helper");
     setenv("SHIMMY_TEST_CRASH_HELPER_DIR", helper_dir_value, 1);
     test_helper(scratch);
-    (void)g_scratch;
 #endif
     printf("test_shimmy_crash: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
