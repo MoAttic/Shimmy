@@ -97,36 +97,53 @@ static bool read_ext(const char *text, ShimmyReleaseExt *out)
     return true;
 }
 
-/* Prints text from a writer that follows snprintf: measure, then write. */
+static _Noreturn void out_of_memory(void)
+{
+    fputs("out of memory\n", stderr);
+    exit(1);
+}
+
+/* Room for text from a writer that follows snprintf: measure, then write. NULL when the writer refused. */
 static char *measured(size_t need)
 {
-    return need ? (char *)malloc(need + 1) : NULL;
+    if (!need)
+        return NULL;
+    char *text = (char *)malloc(need + 1);
+    if (!text)
+        out_of_memory();
+    return text;
+}
+
+/* PLATFORM [ARCH] KIND EXT, the words that name and glob share. */
+typedef struct {
+    ShimmyReleasePlatform platform;
+    ShimmyReleaseArch arch;
+    ShimmyReleaseKind kind;
+    ShimmyReleaseExt ext;
+} FileTraits;
+
+static bool read_traits(int argc, char **argv, FileTraits *out)
+{
+    bool has_arch = argc == 4;
+    char **tail = argv + (has_arch ? 2 : 1);
+    out->arch = SHIMMY_REL_X86_64;
+    return read_platform(argv[0], &out->platform) && (!has_arch || read_arch(argv[1], &out->arch)) &&
+           read_kind(tail[0], &out->kind) && read_ext(tail[1], &out->ext);
 }
 
 static int cmd_name(int argc, char **argv)
 {
-    ShimmyReleasePlatform platform;
-    ShimmyReleaseArch arch = SHIMMY_REL_X86_64;
-    ShimmyReleaseKind kind;
-    ShimmyReleaseExt ext;
+    FileTraits t;
     ShimmyReleaseError error;
-    int offset = 3;
-    if (!read_platform(argv[2], &platform))
+    if (!read_traits(argc - 2, argv + 2, &t))
         return usage();
-    if (argc == 6) {
-        if (!read_arch(argv[3], &arch))
-            return usage();
-        offset = 4;
-    }
-    if (!read_kind(argv[offset], &kind) || !read_ext(argv[offset + 1], &ext))
-        return usage();
-    size_t need = shimmy_release_make(argv[0], argv[1], platform, arch, kind, ext, NULL, 0, &error);
+    size_t need = shimmy_release_make(argv[0], argv[1], t.platform, t.arch, t.kind, t.ext, NULL, 0, &error);
     char *text = measured(need);
     if (!text) {
         fprintf(stderr, "refused: %s\n", shimmy_release_error_text(error));
         return 1;
     }
-    shimmy_release_make(argv[0], argv[1], platform, arch, kind, ext, text, need + 1, &error);
+    shimmy_release_make(argv[0], argv[1], t.platform, t.arch, t.kind, t.ext, text, need + 1, &error);
     puts(text);
     free(text);
     return 0;
@@ -147,28 +164,17 @@ static int cmd_check(int count, char **names)
 
 static int cmd_glob(int argc, char **argv)
 {
-    ShimmyReleasePlatform platform;
-    ShimmyReleaseArch arch = SHIMMY_REL_X86_64;
-    ShimmyReleaseKind kind;
-    ShimmyReleaseExt ext;
+    FileTraits t;
     ShimmyReleaseError error;
-    int offset = 1;
-    if (!read_platform(argv[0], &platform))
+    if (!read_traits(argc, argv, &t))
         return usage();
-    if (argc == 4) {
-        if (!read_arch(argv[1], &arch))
-            return usage();
-        offset = 2;
-    }
-    if (!read_kind(argv[offset], &kind) || !read_ext(argv[offset + 1], &ext))
-        return usage();
-    size_t need = shimmy_release_glob(platform, arch, kind, ext, NULL, 0, &error);
+    size_t need = shimmy_release_glob(t.platform, t.arch, t.kind, t.ext, NULL, 0, &error);
     char *text = measured(need);
     if (!text) {
         fprintf(stderr, "refused: %s\n", shimmy_release_error_text(error));
         return 1;
     }
-    shimmy_release_glob(platform, arch, kind, ext, text, need + 1, &error);
+    shimmy_release_glob(t.platform, t.arch, t.kind, t.ext, text, need + 1, &error);
     puts(text);
     free(text);
     return 0;
@@ -226,18 +232,26 @@ static char *read_text(const char *path)
     }
     bool bad = ferror(f) != 0;
     fclose(f);
-    if (text && bad) {
+    if (!text)
+        out_of_memory();
+    text[size] = '\0';
+    /* Text after a zero byte would stay out of every check. */
+    if (bad || strlen(text) != size) {
         free(text);
         return NULL;
     }
-    if (text)
-        text[size] = '\0';
     return text;
 }
 
-/* Hashes each file into one row. hashes holds count strings of 65 bytes. */
-static bool hash_all(int count, char **paths, ShimmyScanFile *files, char *hashes)
+/* Hashes each file into one row. The caller frees both lists, also after a failure. */
+static bool hash_all(int count, char **paths, ShimmyScanFile **files_out, char **hashes_out)
 {
+    ShimmyScanFile *files = (ShimmyScanFile *)calloc((size_t)count, sizeof *files);
+    char *hashes = (char *)calloc((size_t)count, 65u);
+    if (!files || !hashes)
+        out_of_memory();
+    *files_out = files;
+    *hashes_out = hashes;
     for (int i = 0; i < count; ++i) {
         char *hex = hashes + (size_t)i * 65u;
         if (!hash_file(paths[i], hex)) {
@@ -252,10 +266,10 @@ static bool hash_all(int count, char **paths, ShimmyScanFile *files, char *hashe
 
 static int cmd_sums(int count, char **paths)
 {
-    ShimmyScanFile *files = (ShimmyScanFile *)calloc((size_t)count, sizeof *files);
-    char *hashes = (char *)calloc((size_t)count, 65u);
+    ShimmyScanFile *files = NULL;
+    char *hashes = NULL;
     int status = 1;
-    if (files && hashes && hash_all(count, paths, files, hashes)) {
+    if (hash_all(count, paths, &files, &hashes)) {
         status = 0;
         for (int i = 0; i < count && status == 0; ++i) {
             size_t need = shimmy_release_checksum_line(files[i].sha256, files[i].name, NULL, 0);
@@ -286,12 +300,12 @@ static bool verify_receipt(const char *kind, const char *receipt_path, int count
         return false;
     }
     char *receipt = read_text(receipt_path);
-    ShimmyScanFile *files = (ShimmyScanFile *)calloc((size_t)count, sizeof *files);
-    char *hashes = (char *)calloc((size_t)count, 65u);
+    ShimmyScanFile *files = NULL;
+    char *hashes = NULL;
     bool ok = false;
     if (!receipt) {
-        fprintf(stderr, "cannot read %s\n", receipt_path);
-    } else if (files && hashes && hash_all(count, paths, files, hashes)) {
+        fprintf(stderr, "cannot read %s as text\n", receipt_path);
+    } else if (hash_all(count, paths, &files, &hashes)) {
         size_t bad = 0;
         bool name_it;
         if (yarax) {
