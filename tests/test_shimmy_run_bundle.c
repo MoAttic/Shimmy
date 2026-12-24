@@ -49,6 +49,30 @@ static int run_cmd(const char *cmd)
     return WIFEXITED(rc) ? WEXITSTATUS(rc) : -1;
 }
 
+/* Writes the file fNN with a body of its own into dir. */
+static void write_numbered(const char *dir, int number)
+{
+    char file[768];
+    char body[32];
+    snprintf(file, sizeof file, "%s/f%02d", dir, number);
+    snprintf(body, sizeof body, "body %d", number);
+    write_file_str(file, body, 0644);
+}
+
+/* Packs one or two payloads as demo 1.2.3 and answers the exit code. */
+static int pack(const char *packer, const char *out, const char *installer, const char *game, const char *payload,
+                const char *second)
+{
+    char cmd[4096];
+    int n = snprintf(cmd, sizeof cmd,
+                     "\"%s\" --output \"%s\" --installer \"%s\" --game-bin \"%s\" --id demo --version 1.2.3 "
+                     "--payload \"%s\" 2>/dev/null",
+                     packer, out, installer, game, payload);
+    if (second && n > 0 && (size_t)n < sizeof cmd)
+        snprintf(cmd + n, sizeof cmd - (size_t)n, " --payload \"%s\"", second);
+    return run_cmd(cmd);
+}
+
 int main(int argc, char **argv)
 {
     check(argc >= 2, "expected path to shimmy_pack_run executable as argv[1]");
@@ -129,6 +153,50 @@ int main(int argc, char **argv)
              "--payload \"%s\" --id demo --version 1.2.3 2>/dev/null && cmp -s \"%s\" \"%s\"",
              packer, run_again, inst_bin, game_bin, payload_dir, run_file, run_again);
     check(run_cmd(cmd) == 0, "packing twice yields identical bytes");
+
+    /* The order of creation never changes the bytes: the same tree made in reverse packs alike. */
+    char tree_a[640], tree_b[640], order_a[700], order_b[700];
+    snprintf(tree_a, sizeof tree_a, "%s/order_a", tmp_root);
+    snprintf(tree_b, sizeof tree_b, "%s/order_b", tmp_root);
+    snprintf(order_a, sizeof order_a, "%s/order_a.run", tmp_root);
+    snprintf(order_b, sizeof order_b, "%s/order_b.run", tmp_root);
+    check(shimmy_desktop_mkdir_p(tree_a, err, sizeof err) && shimmy_desktop_mkdir_p(tree_b, err, sizeof err),
+          "create the ordered trees");
+    for (int i = 0; i < 40; ++i) {
+        write_numbered(tree_a, i);
+        write_numbered(tree_b, 39 - i);
+    }
+    check(pack(packer, order_a, inst_bin, game_bin, tree_a, NULL) == 0, "pack the first tree");
+    check(pack(packer, order_b, inst_bin, game_bin, tree_b, NULL) == 0, "pack the second tree");
+    snprintf(cmd, sizeof cmd, "cmp -s \"%s\" \"%s\"", order_a, order_b);
+    check(run_cmd(cmd) == 0, "a tree packs to the same bytes whatever order its files were made in");
+    snprintf(cmd, sizeof cmd, "sed '/^__SHIMMY_PAYLOAD_BELOW__$/q' \"%s\" | grep -q 'shimmy: '", order_a);
+    check(run_cmd(cmd) != 0, "the messages of the bundle name the game, not the library");
+
+    /* Refusals: a payload that cannot be read, one name from two payloads, and no id or version. */
+    char refused[700], broken[640], twin[640], twin_file[700], dangling[700];
+    snprintf(refused, sizeof refused, "%s/refused.run", tmp_root);
+    snprintf(broken, sizeof broken, "%s/broken_src", tmp_root);
+    snprintf(dangling, sizeof dangling, "%s/gone.bin", broken);
+    check(shimmy_desktop_mkdir_p(broken, err, sizeof err), "create the broken payload");
+    check(symlink("no-such-file", dangling) == 0, "create a dangling link");
+    check(pack(packer, refused, inst_bin, game_bin, broken, NULL) == 1, "a payload file that is gone is refused");
+    snprintf(twin, sizeof twin, "%s/twin", tmp_root);
+    snprintf(twin_file, sizeof twin_file, "%s/f07", twin);
+    check(shimmy_desktop_mkdir_p(twin, err, sizeof err), "create the twin payload");
+    write_file_str(twin_file, "other", 0644);
+    check(pack(packer, refused, inst_bin, game_bin, tree_a, twin) == 1, "two payloads with one file name are refused");
+    snprintf(cmd, sizeof cmd, "\"%s\" --output \"%s\" --installer \"%s\" --game-bin \"%s\" 2>/dev/null",
+             packer, refused, inst_bin, game_bin);
+    check(run_cmd(cmd) == 2, "a bundle without an id and a version is refused");
+    check(stat(refused, &st) != 0, "a refused bundle leaves no file");
+
+    /* The bundle ends with the exit code of its installer. */
+    char failing[640];
+    snprintf(failing, sizeof failing, "%s/failing_installer", tmp_root);
+    write_file_str(failing, "#!/bin/sh\nexit 7\n", 0755);
+    check(pack(packer, order_a, failing, game_bin, tree_a, NULL) == 0, "pack a failing installer");
+    check(run_cmd(order_a) == 7, "the exit code of the installer is kept");
 
     /* Verify --check passes */
     snprintf(cmd, sizeof cmd, "\"%s\" --check >/dev/null", run_file);

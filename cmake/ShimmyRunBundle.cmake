@@ -1,5 +1,11 @@
 # SPDX-License-Identifier: MIT
 # CMake helper for building self-contained Linux .run installer bundles with shimmy_pack_run.
+#
+#   shimmy_add_run_bundle(TARGET <t> OUTPUT <file.run> INSTALLER <target-or-file> GAME_BINARY <target-or-file>
+#                         GAME_ID <id> VERSION <version> [PAYLOAD <file-or-folder> ...])
+#
+# The bundle is packed again when a payload file changes, also one inside a payload folder that exists
+# when CMake runs.
 
 include(CMakeParseArguments)
 
@@ -9,50 +15,40 @@ function(shimmy_add_run_bundle)
     set(multiValueArgs PAYLOAD)
     cmake_parse_arguments(RUN "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
-    if(NOT RUN_TARGET OR NOT RUN_OUTPUT OR NOT RUN_INSTALLER OR NOT RUN_GAME_BINARY)
-        message(FATAL_ERROR "shimmy_add_run_bundle requires TARGET, OUTPUT, INSTALLER, and GAME_BINARY")
+    foreach(name IN LISTS oneValueArgs)
+        if("${RUN_${name}}" STREQUAL "")
+            message(FATAL_ERROR "shimmy_add_run_bundle requires ${name}")
+        endif()
+    endforeach()
+    if(RUN_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "shimmy_add_run_bundle: unknown arguments ${RUN_UNPARSED_ARGUMENTS}")
     endif()
 
     # A target name or a file path, whichever the caller gave. The payload inside the .run is gzip.
-    if(TARGET ${RUN_INSTALLER})
-        set(installer_arg "$<TARGET_FILE:${RUN_INSTALLER}>")
-    else()
-        set(installer_arg "${RUN_INSTALLER}")
-    endif()
-    if(TARGET ${RUN_GAME_BINARY})
-        set(game_arg "$<TARGET_FILE:${RUN_GAME_BINARY}>")
-    else()
-        set(game_arg "${RUN_GAME_BINARY}")
-    endif()
+    foreach(name INSTALLER GAME_BINARY)
+        if(TARGET ${RUN_${name}})
+            set(${name}_file "$<TARGET_FILE:${RUN_${name}}>")
+        else()
+            set(${name}_file "${RUN_${name}}")
+        endif()
+    endforeach()
     set(cmd
         $<TARGET_FILE:shimmy_pack_run>
         --output "${RUN_OUTPUT}"
-        --installer "${installer_arg}"
-        --game-bin "${game_arg}"
+        --installer "${INSTALLER_file}"
+        --game-bin "${GAME_BINARY_file}"
+        --id "${RUN_GAME_ID}"
+        --version "${RUN_VERSION}"
     )
-
-    if(RUN_GAME_ID)
-        list(APPEND cmd --id "${RUN_GAME_ID}")
-    endif()
-    if(RUN_VERSION)
-        list(APPEND cmd --version "${RUN_VERSION}")
-    endif()
-
-    set(deps shimmy_pack_run)
-    if(TARGET ${RUN_INSTALLER})
-        list(APPEND deps ${RUN_INSTALLER})
-    else()
-        list(APPEND deps "${RUN_INSTALLER}")
-    endif()
-    if(TARGET ${RUN_GAME_BINARY})
-        list(APPEND deps ${RUN_GAME_BINARY})
-    else()
-        list(APPEND deps "${RUN_GAME_BINARY}")
-    endif()
+    set(deps shimmy_pack_run "${RUN_INSTALLER}" "${RUN_GAME_BINARY}")
 
     foreach(p IN LISTS RUN_PAYLOAD)
         list(APPEND cmd --payload "${p}")
         list(APPEND deps "${p}")
+        if(IS_DIRECTORY "${p}")
+            file(GLOB_RECURSE inside CONFIGURE_DEPENDS LIST_DIRECTORIES false "${p}/*")
+            list(APPEND deps ${inside})
+        endif()
     endforeach()
 
     add_custom_command(

@@ -13,6 +13,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/* The size field of a ustar header holds 11 octal digits. */
+#define TAR_SIZE_MAX 077777777777ull
+
 typedef struct {
     uint8_t *data;
     size_t size;
@@ -54,6 +57,22 @@ static bool buf_append_zeros(ByteBuf *b, size_t n)
     return true;
 }
 
+/* The archive in the making and the payload names it holds. */
+typedef struct {
+    ByteBuf tar;
+    char **names;
+    size_t name_count;
+} Bundle;
+
+static void bundle_free(Bundle *b)
+{
+    for (size_t i = 0; i < b->name_count; ++i)
+        free(b->names[i]);
+    free(b->names);
+    free(b->tar.data);
+    *b = (Bundle){0};
+}
+
 /* Standard POSIX.1 cksum (MSB-first CRC-32 poly 0x04C11DB7 with length octets). */
 static uint32_t posix_cksum(const uint8_t *data, size_t len)
 {
@@ -92,6 +111,10 @@ static bool tar_add_bytes(ByteBuf *tar, const char *tar_name, const uint8_t *dat
 {
     uint8_t hdr[512];
     memset(hdr, 0, sizeof hdr);
+    if ((unsigned long long)size > TAR_SIZE_MAX) {
+        fprintf(stderr, "shimmy_pack_run: %s is over the 8 GiB limit of a tar entry\n", tar_name);
+        return false;
+    }
 
     size_t name_len = strlen(tar_name);
     if (name_len <= 100) {
@@ -173,75 +196,84 @@ static bool tar_add_file(ByteBuf *tar, const char *src_path, const char *tar_nam
     return ok;
 }
 
-static bool tar_add_payload_recursive(ByteBuf *tar,
-                                      const char *src_path,
-                                      const char *tar_prefix,
-                                      size_t *file_count)
+/* Adds one payload file. Two payloads that name the same file are refused, since the later one would win. */
+static bool add_payload_file(Bundle *b, const char *src_path, const char *entry)
+{
+    for (size_t i = 0; i < b->name_count; ++i) {
+        if (strcmp(b->names[i], entry) == 0) {
+            fprintf(stderr, "shimmy_pack_run: two payloads hold %s\n", entry);
+            return false;
+        }
+    }
+    char **names = (char **)realloc(b->names, (b->name_count + 1) * sizeof *names);
+    char *name = strdup(entry);
+    if (names)
+        b->names = names;
+    if (!names || !name) {
+        free(name);
+        fprintf(stderr, "shimmy_pack_run: out of memory\n");
+        return false;
+    }
+    b->names[b->name_count++] = name;
+    return tar_add_file(&b->tar, src_path, entry, 0);
+}
+
+static bool join_path(char *out, size_t cap, const char *dir, const char *name)
+{
+    int n = snprintf(out, cap, "%s/%s", dir, name);
+    if (n > 0 && (size_t)n < cap)
+        return true;
+    fprintf(stderr, "shimmy_pack_run: path too long: %s/%s\n", dir, name);
+    return false;
+}
+
+static int by_name(const struct dirent **a, const struct dirent **b)
+{
+    return strcmp((*a)->d_name, (*b)->d_name);
+}
+
+/* Adds a file under entry, or the content of a folder below entry. A folder is read in byte order of its
+ * names, so the same tree packs to the same bytes on every disk. */
+static bool add_payload(Bundle *b, const char *src_path, const char *entry)
 {
     struct stat st;
     if (stat(src_path, &st) != 0) {
         fprintf(stderr, "shimmy_pack_run: cannot stat payload '%s': %s\n", src_path, strerror(errno));
         return false;
     }
-    if (S_ISREG(st.st_mode)) {
-        char entry[512];
-        int n = snprintf(entry, sizeof entry, "%s/%s", tar_prefix, path_basename(src_path));
-        if (n <= 0 || (size_t)n >= sizeof entry)
-            return false;
-        if (!tar_add_file(tar, src_path, entry, 0))
-            return false;
-        (*file_count)++;
-        return true;
-    }
     if (!S_ISDIR(st.st_mode))
-        return true;
+        return add_payload_file(b, src_path, entry);
 
-    DIR *d = opendir(src_path);
-    if (!d) {
-        fprintf(stderr, "shimmy_pack_run: cannot open directory '%s': %s\n", src_path, strerror(errno));
+    struct dirent **list = NULL;
+    int count = scandir(src_path, &list, NULL, by_name);
+    if (count < 0) {
+        fprintf(stderr, "shimmy_pack_run: cannot read folder '%s': %s\n", src_path, strerror(errno));
         return false;
     }
-    struct dirent *ent;
     bool ok = true;
-    while ((ent = readdir(d)) != NULL) {
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
-            continue;
-        char child_src[1024];
-        int n = snprintf(child_src, sizeof child_src, "%s/%s", src_path, ent->d_name);
-        if (n <= 0 || (size_t)n >= sizeof child_src) {
-            ok = false;
-            break;
+    for (int i = 0; i < count; ++i) {
+        const char *name = list[i]->d_name;
+        if (ok && strcmp(name, ".") != 0 && strcmp(name, "..") != 0) {
+            char child[1024];
+            char child_entry[512];
+            ok = join_path(child, sizeof child, src_path, name) &&
+                 join_path(child_entry, sizeof child_entry, entry, name) && add_payload(b, child, child_entry);
         }
-        struct stat cst;
-        if (stat(child_src, &cst) != 0)
-            continue;
-        if (S_ISDIR(cst.st_mode)) {
-            char child_prefix[512];
-            int pn = snprintf(child_prefix, sizeof child_prefix, "%s/%s", tar_prefix, ent->d_name);
-            if (pn <= 0 || (size_t)pn >= sizeof child_prefix) {
-                ok = false;
-                break;
-            }
-            if (!tar_add_payload_recursive(tar, child_src, child_prefix, file_count)) {
-                ok = false;
-                break;
-            }
-        } else if (S_ISREG(cst.st_mode)) {
-            char entry[512];
-            int en = snprintf(entry, sizeof entry, "%s/%s", tar_prefix, ent->d_name);
-            if (en <= 0 || (size_t)en >= sizeof entry) {
-                ok = false;
-                break;
-            }
-            if (!tar_add_file(tar, child_src, entry, 0)) {
-                ok = false;
-                break;
-            }
-            (*file_count)++;
-        }
+        free(list[i]);
     }
-    closedir(d);
+    free(list);
     return ok;
+}
+
+/* The place of one --payload argument: a folder fills payload/, a file keeps its own name there. */
+static bool payload_entry(const char *src_path, char *out, size_t cap)
+{
+    struct stat st;
+    if (stat(src_path, &st) == 0 && S_ISDIR(st.st_mode)) {
+        snprintf(out, cap, "payload");
+        return true;
+    }
+    return join_path(out, cap, "payload", path_basename(src_path));
 }
 
 static bool write_safe_shell_value(const char *s)
@@ -257,7 +289,7 @@ static void print_usage(void)
 {
     fprintf(stderr,
             "Usage: shimmy_pack_run --output <out.run> --installer <bin> --game-bin <bin> "
-            "[--payload <file-or-dir> ...] [--id <game-id>] [--version <ver>]\n");
+            "--id <game-id> --version <ver> [--payload <file-or-dir> ...]\n");
 }
 
 int main(int argc, char **argv)
@@ -265,8 +297,8 @@ int main(int argc, char **argv)
     const char *output_path = NULL;
     const char *installer_path = NULL;
     const char *game_bin_path = NULL;
-    const char *game_id = "game";
-    const char *version = "0.0.0";
+    const char *game_id = NULL;
+    const char *version = NULL;
     const char *payloads[64];
     size_t payload_count = 0;
 
@@ -293,7 +325,7 @@ int main(int argc, char **argv)
         }
     }
 
-    if (!output_path || !installer_path || !game_bin_path) {
+    if (!output_path || !installer_path || !game_bin_path || !game_id || !version) {
         print_usage();
         return 2;
     }
@@ -308,53 +340,41 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    ByteBuf tar = {NULL, 0, 0};
-
-    char inst_entry[256];
-    snprintf(inst_entry, sizeof inst_entry, "installer/%s", installer_name);
-    if (!tar_add_file(&tar, installer_path, inst_entry, 0755)) {
-        free(tar.data);
-        return 1;
+    Bundle bundle = {0};
+    char inst_entry[512];
+    char game_entry[512];
+    bool built = join_path(inst_entry, sizeof inst_entry, "installer", installer_name) &&
+                 join_path(game_entry, sizeof game_entry, "game", game_bin_name) &&
+                 tar_add_file(&bundle.tar, installer_path, inst_entry, 0755) &&
+                 tar_add_file(&bundle.tar, game_bin_path, game_entry, 0755);
+    for (size_t i = 0; built && i < payload_count; ++i) {
+        char entry[512];
+        built = payload_entry(payloads[i], entry, sizeof entry) && add_payload(&bundle, payloads[i], entry);
     }
 
-    char game_entry[256];
-    snprintf(game_entry, sizeof game_entry, "game/%s", game_bin_name);
-    if (!tar_add_file(&tar, game_bin_path, game_entry, 0755)) {
-        free(tar.data);
-        return 1;
-    }
-
-    size_t payload_files = 0;
-    for (size_t i = 0; i < payload_count; ++i) {
-        if (!tar_add_payload_recursive(&tar, payloads[i], "payload", &payload_files)) {
-            free(tar.data);
-            return 1;
-        }
-    }
-
-    char manifest[512];
+    char manifest[1024];
     int mn = snprintf(manifest, sizeof manifest,
                       "game_id=%s\nversion=%s\ninstaller_bin=%s\ngame_bin=%s\npayload_files=%zu\n",
-                      game_id, version, installer_name, game_bin_name, payload_files);
-    if (mn <= 0 || (size_t)mn >= sizeof manifest ||
-        !tar_add_bytes(&tar, "SHIMMY_MANIFEST", (const uint8_t *)manifest, (size_t)mn, 0644)) {
-        free(tar.data);
-        return 1;
+                      game_id, version, installer_name, game_bin_name, bundle.name_count);
+    if (built && (mn <= 0 || (size_t)mn >= sizeof manifest)) {
+        fprintf(stderr, "shimmy_pack_run: the id, version and file names are too long\n");
+        built = false;
     }
-
-    /* End-of-archive two 512-byte zero blocks per POSIX ustar. */
-    if (!buf_append_zeros(&tar, 1024)) {
-        free(tar.data);
+    /* A ustar archive ends with two 512 byte zero blocks. */
+    built = built && tar_add_bytes(&bundle.tar, "SHIMMY_MANIFEST", (const uint8_t *)manifest, (size_t)mn, 0644) &&
+            buf_append_zeros(&bundle.tar, 1024);
+    if (!built) {
+        bundle_free(&bundle);
+        fprintf(stderr, "shimmy_pack_run: no bundle written\n");
         return 1;
     }
 
     /* The tar travels as a deterministic gzip stream (mtime 0, OS 3), unpacked by tar -xzf. */
     uint8_t *packed = NULL;
     size_t packed_size = 0;
-    ShimmyPayloadStatus pst = shimmy_payload_compress(tar.data, tar.size, &packed, &packed_size);
-    size_t tar_size = tar.size;
-    free(tar.data);
-    tar.data = NULL;
+    ShimmyPayloadStatus pst = shimmy_payload_compress(bundle.tar.data, bundle.tar.size, &packed, &packed_size);
+    size_t tar_size = bundle.tar.size;
+    bundle_free(&bundle);
     if (pst != SHIMMY_PAYLOAD_OK) {
         fprintf(stderr, "shimmy_pack_run: compression failed: %s\n", shimmy_payload_status_string(pst));
         return 1;
@@ -383,13 +403,13 @@ int main(int argc, char **argv)
             "\n"
             "verify_payload() {\n"
             "    if ! grep -q '^__SHIMMY_PAYLOAD_BELOW__$' \"$0\"; then\n"
-            "        echo 'shimmy: missing integrity marker' >&2\n"
+            "        echo \"$SHIMMY_GAME_ID: this file is damaged, its integrity marker is missing\" >&2\n"
             "        return 1\n"
             "    fi\n"
             "    actual=\"$(tail -c \"$SHIMMY_PAYLOAD_BYTES\" \"$0\" | cksum | awk '{print $1 \" \" $2}')\"\n"
             "    expected=\"$SHIMMY_PAYLOAD_CKSUM $SHIMMY_PAYLOAD_BYTES\"\n"
             "    if [ \"$actual\" != \"$expected\" ]; then\n"
-            "        echo \"shimmy: integrity check failed (got $actual, expected $expected)\" >&2\n"
+            "        echo \"$SHIMMY_GAME_ID: this file is damaged (got $actual, expected $expected)\" >&2\n"
             "        return 1\n"
             "    fi\n"
             "    return 0\n"
@@ -403,7 +423,7 @@ int main(int argc, char **argv)
             "\n"
             "if [ \"${1:-}\" = '--extract' ]; then\n"
             "    if [ -z \"${2:-}\" ]; then\n"
-            "        echo 'Usage: $0 --extract <dir>' >&2\n"
+            "        echo \"Usage: $0 --extract <dir>\" >&2\n"
             "        exit 2\n"
             "    fi\n"
             "    verify_payload\n"
@@ -419,18 +439,20 @@ int main(int argc, char **argv)
             "export SHIMMY_BUNDLE_DIR=\"$TMPDIR_RUN\"\n"
             "export SHIMMY_GAME_BIN=\"$TMPDIR_RUN/game/$SHIMMY_GAME_BIN_NAME\"\n"
             "export SHIMMY_PAYLOAD_DIR=\"$TMPDIR_RUN/payload\"\n"
-            "\"$TMPDIR_RUN/installer/$SHIMMY_INSTALLER_BIN\" \"$@\"\n"
-            "exit $?\n"
+            "status=0\n"
+            "\"$TMPDIR_RUN/installer/$SHIMMY_INSTALLER_BIN\" \"$@\" || status=$?\n"
+            "exit $status\n"
             "__SHIMMY_PAYLOAD_BELOW__\n",
             game_id, version, installer_name, game_bin_name, packed_size, cksum);
 
-    bool ok = (fwrite(packed, 1, packed_size, out) == packed_size);
+    bool ok = fwrite(packed, 1, packed_size, out) == packed_size && !ferror(out);
     if (fclose(out) != 0)
         ok = false;
     shimmy_payload_free(packed);
 
     if (!ok) {
         fprintf(stderr, "shimmy_pack_run: write failed for '%s'\n", output_path);
+        remove(output_path);
         return 1;
     }
     if (chmod(output_path, 0755) != 0) {
