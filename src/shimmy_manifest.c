@@ -6,6 +6,7 @@
 #include "shimmy/manifest.h"
 
 #include "shimmy/desktop.h"
+#include "shimmy/release.h"
 #include "shimmy/shimmy.h"
 #include "shimmy_fs.h"
 
@@ -469,12 +470,20 @@ static char *j_string(Json *j)
                     char h = *j->p++;
                     cp = cp * 16 + (unsigned)(isdigit((unsigned char)h) ? h - '0' : (tolower((unsigned char)h) - 'a' + 10));
                 }
+                /* A zero would end the string early and half a surrogate pair is no character. */
+                if (cp == 0 || (cp >= 0xD800u && cp <= 0xDFFFu))
+                    j->bad = true;
                 if (!j->bad)
                     put_utf8(&b, cp);
                 break;
             }
-            default: buf_put(&b, &e, 1); break;
+            case '"':
+            case '\\':
+            case '/': buf_put(&b, &e, 1); break;
+            default: j->bad = true; break;
             }
+        } else if ((unsigned char)c < 0x20) {
+            j->bad = true;
         } else {
             buf_put(&b, &c, 1);
         }
@@ -506,6 +515,20 @@ static bool j_number(Json *j, uint32_t *out)
         }
     }
     *out = (uint32_t)v;
+    return true;
+}
+
+/* True for true, false, null and anything built only from the characters of a number. */
+static bool scalar_ok(const char *s, size_t n)
+{
+    if ((n == 4 && (memcmp(s, "true", 4) == 0 || memcmp(s, "null", 4) == 0)) || (n == 5 && memcmp(s, "false", 5) == 0))
+        return true;
+    if (n == 0 || !(s[0] == '-' || isdigit((unsigned char)s[0])))
+        return false;
+    for (size_t i = 0; i < n; ++i) {
+        if (!s[i] || !strchr("0123456789+-.eE", s[i]))
+            return false;
+    }
     return true;
 }
 
@@ -543,14 +566,21 @@ static void j_skip(Json *j, int depth)
             }
         }
     } else {
+        const char *start = j->p;
         while (j->p < j->end && *j->p != ',' && *j->p != '}' && *j->p != ']' && !isspace((unsigned char)*j->p))
             ++j->p;
+        if (!scalar_ok(start, (size_t)(j->p - start)))
+            j->bad = true;
     }
 }
 
-static void copy_field(char *dst, size_t cap, const char *src)
+/* Reads a string into a fixed field. One that does not fit is refused, since a cut key names another pack. */
+static void j_field(Json *j, char *dst, size_t cap)
 {
-    snprintf(dst, cap, "%s", src ? src : "");
+    char *v = j_string(j);
+    if (v && !shimmy_fs_copy_path(dst, cap, v))
+        j->bad = true;
+    free(v);
 }
 
 static bool j_string_array(Json *j, StrList *out)
@@ -612,15 +642,10 @@ static bool j_pack(Json *j, ShimmyManifestPack *p)
                 j->bad = true;
                 break;
             }
-            if (strcmp(name, "edition_key") == 0 || strcmp(name, "media_sha256") == 0) {
-                char *v = j_string(j);
-                if (v) {
-                    if (name[0] == 'e')
-                        copy_field(p->edition_key, sizeof p->edition_key, v);
-                    else
-                        copy_field(p->media_sha256, sizeof p->media_sha256, v);
-                }
-                free(v);
+            if (strcmp(name, "edition_key") == 0) {
+                j_field(j, p->edition_key, sizeof p->edition_key);
+            } else if (strcmp(name, "media_sha256") == 0) {
+                j_field(j, p->media_sha256, sizeof p->media_sha256);
             } else if (strcmp(name, "pack_schema_version") == 0) {
                 j_number(j, &p->pack_schema_version);
             } else if (strcmp(name, "owned_files") == 0) {
@@ -669,15 +694,10 @@ static bool parse_manifest(const char *text, size_t len, ShimmyManifest *m, char
             }
             if (strcmp(name, "manifest_format") == 0) {
                 saw_format = j_number(&j, &m->format);
-            } else if (strcmp(name, "game_id") == 0 || strcmp(name, "version") == 0) {
-                char *v = j_string(&j);
-                if (v) {
-                    if (name[0] == 'g')
-                        copy_field(m->game_id, sizeof m->game_id, v);
-                    else
-                        copy_field(m->version, sizeof m->version, v);
-                }
-                free(v);
+            } else if (strcmp(name, "game_id") == 0) {
+                j_field(&j, m->game_id, sizeof m->game_id);
+            } else if (strcmp(name, "version") == 0) {
+                j_field(&j, m->version, sizeof m->version);
             } else if (strcmp(name, "portable") == 0) {
                 j_bool(&j, &m->portable);
             } else if (strcmp(name, "binary") == 0) {
@@ -734,9 +754,12 @@ static bool parse_manifest(const char *text, size_t len, ShimmyManifest *m, char
         set_err(err, err_cap, "install-manifest.json is corrupt", NULL);
         return false;
     }
-    if (m->format > SHIMMY_MANIFEST_FORMAT) {
+    if (m->format != SHIMMY_MANIFEST_FORMAT) {
         list_free(&binary);
-        set_err(err, err_cap, "install-manifest.json comes from a newer version", NULL);
+        set_err(err, err_cap,
+                m->format > SHIMMY_MANIFEST_FORMAT ? "install-manifest.json comes from a newer version"
+                                                   : "install-manifest.json has an unknown format",
+                NULL);
         return false;
     }
     list_normalize(&binary);
@@ -752,7 +775,13 @@ ShimmyManifestLoad shimmy_manifest_load(const char *root, ShimmyManifest *m, cha
         return SHIMMY_MANIFEST_INVALID;
     shimmy_manifest_free(m);
     char path[1024];
-    if (!root || !root[0] || !shimmy_fs_join(path, sizeof path, root, SHIMMY_MANIFEST_FILE) || !shimmy_fs_exists(path))
+    if (!root || !root[0])
+        return SHIMMY_MANIFEST_MISSING;
+    if (!shimmy_fs_join(path, sizeof path, root, SHIMMY_MANIFEST_FILE)) {
+        set_err(err, err_cap, "install folder path is too long", NULL);
+        return SHIMMY_MANIFEST_INVALID;
+    }
+    if (!shimmy_fs_exists(path))
         return SHIMMY_MANIFEST_MISSING;
     uint8_t *data = NULL;
     size_t size = 0;
@@ -847,6 +876,16 @@ static void drop_tree(const char *path)
     shimmy_fs_remove_tree(path, ignore, sizeof ignore);
 }
 
+/* Moves an earlier pack back after a failure. When that fails too the message says where it is. */
+static void put_back(bool had_old, const char *old, const char *dest, char *err, size_t err_cap)
+{
+    if (!had_old || shimmy_fs_rename(old, dest) || !err || err_cap == 0)
+        return;
+    size_t n = strlen(err);
+    if (n + 1 < err_cap)
+        snprintf(err + n, err_cap - n, ". The earlier pack is in %s", old);
+}
+
 /* Replaces pack storage for key by dropping or updating the entry in m. entry NULL removes it. */
 static void manifest_put_pack(ShimmyManifest *m, const char *key, ShimmyManifestPack *entry)
 {
@@ -886,8 +925,16 @@ bool shimmy_manifest_install_pack(const char *root, ShimmyManifest *m, const cha
     }
 
     char cause[256] = {0};
-    drop_tree(fresh);
-    drop_tree(old);
+    /* An install that stopped between its two moves left the earlier pack aside. It goes back first. */
+    if (!shimmy_fs_exists(dest) && shimmy_fs_exists(old) && !shimmy_fs_rename(old, dest)) {
+        set_err(err, err_cap, "cannot restore the earlier pack from", old);
+        return false;
+    }
+    /* Leftovers that stay would end up inside the new pack. */
+    if (!shimmy_fs_remove_tree(fresh, cause, sizeof cause) || !shimmy_fs_remove_tree(old, cause, sizeof cause)) {
+        set_err(err, err_cap, "cannot clear an unfinished install", cause);
+        return false;
+    }
     if (!shimmy_desktop_mkdir_p(fresh, cause, sizeof cause) ||
         !shimmy_desktop_install_staged(stage_dir, fresh, NULL, 0, cause, sizeof cause)) {
         drop_tree(fresh);
@@ -915,11 +962,10 @@ bool shimmy_manifest_install_pack(const char *root, ShimmyManifest *m, const cha
         return false;
     }
     if (!shimmy_fs_rename(fresh, dest)) {
-        if (had_old)
-            shimmy_fs_rename(old, dest);
         list_free(&files);
         drop_tree(fresh);
         set_err(err, err_cap, "cannot move the new pack into place", key);
+        put_back(had_old, old, dest, err, err_cap);
         return false;
     }
 
@@ -938,10 +984,9 @@ bool shimmy_manifest_install_pack(const char *root, ShimmyManifest *m, const cha
         if (!pack_clone(&previous, cur)) {
             /* Undo the swap: the manifest could not keep a way back. */
             drop_tree(dest);
-            if (had_old)
-                shimmy_fs_rename(old, dest);
             pack_free(&entry);
             set_err(err, err_cap, "ran out of memory", NULL);
+            put_back(had_old, old, dest, err, err_cap);
             return false;
         }
         have_prev = true;
@@ -949,8 +994,7 @@ bool shimmy_manifest_install_pack(const char *root, ShimmyManifest *m, const cha
     manifest_put_pack(m, key, &entry);
     if (!shimmy_manifest_save(root, m, err, err_cap)) {
         drop_tree(dest);
-        if (had_old)
-            shimmy_fs_rename(old, dest);
+        put_back(had_old, old, dest, err, err_cap);
         manifest_put_pack(m, key, have_prev ? &previous : NULL);
         return false;
     }
@@ -982,15 +1026,13 @@ bool shimmy_manifest_remove_pack(const char *root, ShimmyManifest *m, const char
     }
     ShimmyManifestPack previous;
     if (!pack_clone(&previous, cur)) {
-        if (had)
-            shimmy_fs_rename(old, dest);
         set_err(err, err_cap, "ran out of memory", NULL);
+        put_back(had, old, dest, err, err_cap);
         return false;
     }
     manifest_put_pack(m, key, NULL);
     if (!shimmy_manifest_save(root, m, err, err_cap)) {
-        if (had)
-            shimmy_fs_rename(old, dest);
+        put_back(had, old, dest, err, err_cap);
         manifest_put_pack(m, key, &previous);
         return false;
     }
@@ -1013,111 +1055,14 @@ bool shimmy_manifest_remove_all_packs(const char *root, ShimmyManifest *m, char 
 
 /* ---- SHA-256 ---------------------------------------------------------------------------- */
 
-typedef struct {
-    uint32_t h[8];
-    uint64_t total;
-    uint8_t block[64];
-    size_t fill;
-} Sha256;
-
-static const uint32_t K256[64] = {
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
-
-#define ROR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
-
-static void sha_init(Sha256 *s)
-{
-    static const uint32_t init[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-                                     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-    memcpy(s->h, init, sizeof init);
-    s->total = 0;
-    s->fill = 0;
-}
-
-static void sha_block(Sha256 *s, const uint8_t *b)
-{
-    uint32_t w[64];
-    for (int i = 0; i < 16; ++i)
-        w[i] = ((uint32_t)b[i * 4] << 24) | ((uint32_t)b[i * 4 + 1] << 16) | ((uint32_t)b[i * 4 + 2] << 8) |
-               (uint32_t)b[i * 4 + 3];
-    for (int i = 16; i < 64; ++i) {
-        uint32_t s0 = ROR(w[i - 15], 7) ^ ROR(w[i - 15], 18) ^ (w[i - 15] >> 3);
-        uint32_t s1 = ROR(w[i - 2], 17) ^ ROR(w[i - 2], 19) ^ (w[i - 2] >> 10);
-        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-    }
-    uint32_t a = s->h[0], bb = s->h[1], c = s->h[2], d = s->h[3];
-    uint32_t e = s->h[4], f = s->h[5], g = s->h[6], h = s->h[7];
-    for (int i = 0; i < 64; ++i) {
-        uint32_t t1 = h + (ROR(e, 6) ^ ROR(e, 11) ^ ROR(e, 25)) + ((e & f) ^ (~e & g)) + K256[i] + w[i];
-        uint32_t t2 = (ROR(a, 2) ^ ROR(a, 13) ^ ROR(a, 22)) + ((a & bb) ^ (a & c) ^ (bb & c));
-        h = g;
-        g = f;
-        f = e;
-        e = d + t1;
-        d = c;
-        c = bb;
-        bb = a;
-        a = t1 + t2;
-    }
-    s->h[0] += a;
-    s->h[1] += bb;
-    s->h[2] += c;
-    s->h[3] += d;
-    s->h[4] += e;
-    s->h[5] += f;
-    s->h[6] += g;
-    s->h[7] += h;
-}
-
-static void sha_update(Sha256 *s, const uint8_t *data, size_t len)
-{
-    s->total += len;
-    while (len > 0) {
-        size_t take = 64 - s->fill;
-        if (take > len)
-            take = len;
-        memcpy(s->block + s->fill, data, take);
-        s->fill += take;
-        data += take;
-        len -= take;
-        if (s->fill == 64) {
-            sha_block(s, s->block);
-            s->fill = 0;
-        }
-    }
-}
-
-static void sha_hex(Sha256 *s, char *out)
-{
-    uint64_t bits = s->total * 8;
-    uint8_t pad = 0x80;
-    sha_update(s, &pad, 1);
-    pad = 0;
-    while (s->fill != 56)
-        sha_update(s, &pad, 1);
-    uint8_t len[8];
-    for (int i = 0; i < 8; ++i)
-        len[i] = (uint8_t)(bits >> (56 - 8 * i));
-    sha_update(s, len, 8);
-    for (int i = 0; i < 8; ++i)
-        snprintf(out + i * 8, 9, "%08x", (unsigned)s->h[i]);
-}
-
 void shimmy_manifest_sha256_bytes(const void *data, size_t len, char *out, size_t out_cap)
 {
     if (!out || out_cap < SHIMMY_SHA256_HEX_LEN + 1)
         return;
-    Sha256 s;
-    sha_init(&s);
-    sha_update(&s, (const uint8_t *)data, len);
-    sha_hex(&s, out);
+    ShimmySha256 s;
+    shimmy_sha256_init(&s);
+    shimmy_sha256_update(&s, data, len);
+    shimmy_sha256_hex(&s, out);
 }
 
 bool shimmy_manifest_sha256_file(const char *path, char *out, size_t out_cap)
@@ -1128,15 +1073,15 @@ bool shimmy_manifest_sha256_file(const char *path, char *out, size_t out_cap)
     FILE *f = shimmy_fs_open_read(path);
     if (!f)
         return false;
-    Sha256 s;
-    sha_init(&s);
+    ShimmySha256 s;
+    shimmy_sha256_init(&s);
     uint8_t buf[65536];
     size_t n;
     while ((n = fread(buf, 1, sizeof buf, f)) > 0)
-        sha_update(&s, buf, n);
+        shimmy_sha256_update(&s, buf, n);
     bool ok = !ferror(f);
     fclose(f);
     if (ok)
-        sha_hex(&s, out);
+        shimmy_sha256_hex(&s, out);
     return ok;
 }

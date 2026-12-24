@@ -405,6 +405,26 @@ static void test_manifest_roundtrip_and_refusals(void)
     check(shimmy_manifest_load(dir, &m, err, sizeof err) == SHIMMY_MANIFEST_INVALID, "an unsafe key is INVALID");
     put(p, "{\"manifest_format\": 1, \"future\": {\"a\": [1, 2, {\"b\": null}]}, \"packs\": []}");
     check(shimmy_manifest_load(dir, &m, err, sizeof err) == SHIMMY_MANIFEST_LOADED, "unknown fields are skipped");
+    static const char *const refused[] = {
+        "{\"manifest_format\": 0, \"packs\": []}",
+        "{\"manifest_format\": 1, \"game_id\": \"a\\u0000b\"}",
+        "{\"manifest_format\": 1, \"game_id\": \"a\\qb\"}",
+        "{\"manifest_format\": 1, \"game_id\": \"\\ud800\"}",
+        "{\"manifest_format\": 1, \"future\": oops}",
+        "{\"manifest_format\": 1, \"future\": }",
+        "{\"manifest_format\": 1, \"packs\": [{\"edition_key\": "
+        "\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\"}]}",
+    };
+    for (size_t i = 0; i < sizeof refused / sizeof refused[0]; ++i) {
+        put(p, refused[i]);
+        check(shimmy_manifest_load(dir, &m, err, sizeof err) == SHIMMY_MANIFEST_INVALID, refused[i]);
+    }
+    char deep[1100];
+    memset(deep, 'd', sizeof deep);
+    deep[0] = '/';
+    deep[sizeof deep - 1] = '\0';
+    check(shimmy_manifest_load(deep, &m, err, sizeof err) == SHIMMY_MANIFEST_INVALID,
+          "a folder path too long to read is no missing install");
     shimmy_manifest_free(&m);
 }
 
@@ -821,6 +841,21 @@ static void test_module_user_untouched_by_pack_ops(void)
     check(!shimmy_manifest_install_pack(root, &m, stage, "../up", "", 3, err, sizeof err), "an unsafe key is refused");
     check(shimmy_manifest_install_pack(root, &m, stage, "k2", "", 3, err, sizeof err), "install second pack");
     check(m.pack_count == 2, "two packs");
+
+    /* An install that stopped between its two moves left k2 aside and a half made new folder. */
+    char aside[1300];
+    path_in(p, sizeof p, root, "packs/k2");
+    path_in(aside, sizeof aside, root, "packs/.k2.old");
+    check(rename(p, aside) == 0, "k2 is moved aside");
+    path_in(p, sizeof p, root, "packs/.k2.new/leftover.bin");
+    put(p, "L");
+    path_in(p, sizeof p, base, "no-such-stage");
+    check(!shimmy_manifest_install_pack(root, &m, p, "k2", "", 3, err, sizeof err), "a missing stage fails");
+    path_in(p, sizeof p, root, "packs/k2/a.bin");
+    check(exists(p), "the earlier pack is back after the failure");
+    check(shimmy_manifest_install_pack(root, &m, stage, "k2", "", 3, err, sizeof err), "k2 installs again");
+    path_in(p, sizeof p, root, "packs/k2/leftover.bin");
+    check(!exists(p), "a leftover never joins the new pack");
     check(shimmy_manifest_remove_pack(root, &m, "k1", err, sizeof err), "remove one");
     check(shimmy_manifest_remove_pack(root, &m, "nope", err, sizeof err), "removing an absent pack is fine");
     check(shimmy_manifest_remove_all_packs(root, &m, err, sizeof err) && m.pack_count == 0, "remove all");
