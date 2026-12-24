@@ -66,30 +66,27 @@ static bool join_path(const char *base, const char *leaf, char *out, size_t out_
     return n > 0 && (size_t)n < out_cap;
 }
 
-static void normalize_rel_path(const char *in, char *out, size_t out_cap)
+/* Forward slashes, no leading "./" and no doubled or trailing slash. False when out is too small. */
+static bool normalize_rel_path(const char *in, char *out, size_t out_cap)
 {
-    if (!out || out_cap == 0)
-        return;
-    out[0] = '\0';
-    if (!in)
-        return;
     size_t j = 0;
     size_t i = 0;
     while (in[i] == '/' || in[i] == '\\')
         ++i;
     while (in[i] == '.' && (in[i + 1] == '/' || in[i + 1] == '\\'))
         i += 2;
-    while (in[i] && j + 1 < out_cap) {
-        char c = in[i++];
-        if (c == '\\')
-            c = '/';
+    for (; in[i]; ++i) {
+        char c = in[i] == '\\' ? '/' : in[i];
         if (c == '/' && j > 0 && out[j - 1] == '/')
             continue;
+        if (j + 1 >= out_cap)
+            return false;
         out[j++] = c;
     }
     while (j > 0 && out[j - 1] == '/')
         --j;
     out[j] = '\0';
+    return true;
 }
 
 static int path_char_cmp(char a, char b)
@@ -127,46 +124,39 @@ static bool rel_path_is_ancestor_of_entry(const char *norm_rel, const char *norm
     return norm_entry[i] == '/';
 }
 
-bool shimmy_path_is_preserved(const char *rel_path,
-                              const char *const *preserved_paths,
-                              size_t preserved_count)
+typedef bool (*PathRelation)(const char *norm_rel, const char *norm_entry);
+
+/* A path too long to compare counts as related, so nothing unchecked is ever removed. */
+static bool any_entry_relates(const char *rel_path, const char *const *entries, size_t count, PathRelation relates)
 {
-    if (!rel_path || !preserved_paths || preserved_count == 0)
+    if (!rel_path || !entries || count == 0)
         return false;
     char norm_rel[1024];
-    normalize_rel_path(rel_path, norm_rel, sizeof norm_rel);
+    if (!normalize_rel_path(rel_path, norm_rel, sizeof norm_rel))
+        return true;
     if (!norm_rel[0])
         return false;
-    for (size_t i = 0; i < preserved_count; ++i) {
-        if (!preserved_paths[i])
-            continue;
+    for (size_t i = 0; i < count; ++i) {
         char norm_entry[1024];
-        normalize_rel_path(preserved_paths[i], norm_entry, sizeof norm_entry);
-        if (rel_path_matches_entry(norm_rel, norm_entry))
+        if (entries[i] && (!normalize_rel_path(entries[i], norm_entry, sizeof norm_entry) ||
+                           relates(norm_rel, norm_entry)))
             return true;
     }
     return false;
 }
 
-static bool path_holds_preserved_descendant(const char *rel_path,
-                                            const char *const *preserved_paths,
-                                            size_t preserved_count)
+bool shimmy_path_is_preserved(const char *rel_path,
+                              const char *const *preserved_paths,
+                              size_t preserved_count)
 {
-    if (!rel_path || !preserved_paths || preserved_count == 0)
-        return false;
-    char norm_rel[1024];
-    normalize_rel_path(rel_path, norm_rel, sizeof norm_rel);
-    if (!norm_rel[0])
-        return false;
-    for (size_t i = 0; i < preserved_count; ++i) {
-        if (!preserved_paths[i])
-            continue;
-        char norm_entry[1024];
-        normalize_rel_path(preserved_paths[i], norm_entry, sizeof norm_entry);
-        if (rel_path_is_ancestor_of_entry(norm_rel, norm_entry))
-            return true;
-    }
-    return false;
+    return any_entry_relates(rel_path, preserved_paths, preserved_count, rel_path_matches_entry);
+}
+
+bool shimmy_path_holds_preserved(const char *rel_path,
+                                 const char *const *preserved_paths,
+                                 size_t preserved_count)
+{
+    return any_entry_relates(rel_path, preserved_paths, preserved_count, rel_path_is_ancestor_of_entry);
 }
 
 static bool build_version_path(const char *install_dir,
@@ -669,7 +659,7 @@ static bool uninstall_recursive(const char *root_dir,
                     return false;
                 }
                 if (child_kept || (!remove_user_data &&
-                    path_holds_preserved_descendant(child_rel, preserved_paths, preserved_count))) {
+                    shimmy_path_holds_preserved(child_rel, preserved_paths, preserved_count))) {
                     kept_here = true;
                 }
             } else {
@@ -723,7 +713,7 @@ static bool uninstall_recursive(const char *root_dir,
                 return false;
             }
             if (child_kept || (!remove_user_data &&
-                path_holds_preserved_descendant(child_rel, preserved_paths, preserved_count))) {
+                shimmy_path_holds_preserved(child_rel, preserved_paths, preserved_count))) {
                 kept_here = true;
             }
         } else {

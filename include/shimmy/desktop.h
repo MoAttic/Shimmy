@@ -17,6 +17,11 @@ bool shimmy_path_is_preserved(const char *rel_path,
                               const char *const *preserved_paths,
                               size_t preserved_count);
 
+/* Returns true if an entry of preserved_paths lies somewhere under the folder rel_path. */
+bool shimmy_path_holds_preserved(const char *rel_path,
+                                 const char *const *preserved_paths,
+                                 size_t preserved_count);
+
 /* Reads version.txt from install_dir (or install_dir/<edition_key> when edition_key is set). */
 bool shimmy_read_version_file(const char *install_dir,
                               const char *edition_key,

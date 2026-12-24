@@ -436,8 +436,74 @@ static void test_symlink_safety(const char *scratch)
 }
 #endif
 
+/* A user data path the plan cannot keep must stop the uninstall, never be dropped from the list. */
+static void test_unkeepable_paths(const char *scratch)
+{
+    char dir[1024];
+    join(dir, sizeof dir, scratch, "unkeepable");
+    shimmy_fs_remove_tree(dir, NULL, 0);
+    put(dir, "version.txt", "1.2.0");
+    put(dir, "saves/a.sav", "save");
+    char home[1024];
+    join(home, sizeof home, scratch, "unkeepable-home");
+    ShimmyUninstallEnv env;
+    memset(&env, 0, sizeof env);
+#if defined(_WIN32)
+    env.path_env.local_app_data = home;
+    env.windows_desktop_dir = home;
+    env.windows_programs_dir = home;
+#else
+    env.path_env.home = home;
+#endif
+    char long_path[400];
+    memset(long_path, 'a', sizeof long_path);
+    long_path[sizeof long_path - 1] = '\0';
+    static const char *many[SHIMMY_UNINSTALL_MAX_PRESERVED + 1];
+    for (size_t i = 0; i < SHIMMY_UNINSTALL_MAX_PRESERVED + 1; ++i)
+        many[i] = "saves";
+    const char *climbing[] = {"saves", "mods/../../other"};
+    const char *too_long[] = {"saves", long_path};
+    const char *dotted[] = {"saves", "save..old"};
+    struct {
+        const char *const *paths;
+        size_t count;
+        bool ok;
+        const char *what;
+    } cases[] = {
+        {climbing, 2, false, "a climbing user path refuses the plan"},
+        {too_long, 2, false, "an overlong user path refuses the plan"},
+        {many, SHIMMY_UNINSTALL_MAX_PRESERVED + 1, false, "too many user paths refuse the plan"},
+        {dotted, 2, true, "two dots inside a name are a plain name"},
+    };
+    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)malloc(sizeof *plan);
+    for (size_t i = 0; plan && i < sizeof cases / sizeof cases[0]; ++i) {
+        ShimmyGameDescriptor desc = k_desc;
+        desc.preserved_user_paths = cases[i].paths;
+        desc.preserved_user_path_count = cases[i].count;
+        ShimmyPaths paths;
+        char err[512];
+        check(shimmy_paths_resolve_with(&desc, dir, &env.path_env, &paths, err, sizeof err), "unkeepable resolves");
+        check(shimmy_uninstall_plan(&desc, &paths, SHIMMY_UNINSTALL_KEEP_USER_DATA, &env, plan, err, sizeof err) ==
+                  cases[i].ok,
+              cases[i].what);
+    }
+    free(plan);
+    check(has(dir, "saves/a.sav"), "a refused plan removes nothing");
+}
+
 static void test_args(const char *scratch)
 {
+    char long_dir[SHIMMY_PATHS_MAX + 8];
+    memset(long_dir, 'd', sizeof long_dir);
+    long_dir[0] = '/';
+    long_dir[sizeof long_dir - 1] = '\0';
+    ShimmyUninstallArgs long_args;
+    char long_err[256];
+    char *too_long[] = {(char *)"game", (char *)"--uninstall", (char *)"--install-dir", long_dir, NULL};
+    check(!shimmy_uninstall_parse_args(4, too_long, &long_args, long_err, sizeof long_err) &&
+              strstr(long_err, "too long"),
+          "an overlong folder is refused, never cut");
+
     ShimmyUninstallArgs a;
     char err[256];
     char *none[] = {(char *)"game", NULL};
@@ -516,6 +582,7 @@ int main(int argc, char **argv)
     test_fs_links_and_lists(scratch);
     test_symlink_safety(scratch);
 #endif
+    test_unkeepable_paths(scratch);
     test_args(scratch);
     printf("test_shimmy_uninstall: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

@@ -48,29 +48,54 @@ static bool add_item(ShimmyUninstallPlan *p, ShimmyUninstallAction action, Shimm
 {
     if (p->item_count >= SHIMMY_UNINSTALL_MAX_ITEMS || !has_text(path))
         return false;
-    ShimmyUninstallItem *it = &p->items[p->item_count++];
+    ShimmyUninstallItem *it = &p->items[p->item_count];
+    int n = snprintf(it->path, sizeof it->path, "%s", path);
+    if (n < 0 || (size_t)n >= sizeof it->path)
+        return false;
     it->action = action;
     it->kind = kind;
-    snprintf(it->path, sizeof it->path, "%s", path);
+    p->item_count++;
     return true;
 }
 
-static void add_preserved(ShimmyUninstallPlan *p, const char *rel)
+/* True when a path segment is "..". */
+static bool climbs(const char *rel)
 {
-    if (!has_text(rel) || p->preserved_count >= SHIMMY_UNINSTALL_MAX_PRESERVED)
-        return;
+    for (const char *p = rel; *p;) {
+        size_t n = strcspn(p, "/");
+        if (n == 2 && p[0] == '.' && p[1] == '.')
+            return true;
+        p += n;
+        while (*p == '/')
+            ++p;
+    }
+    return false;
+}
+
+/* Adds one path that must survive. False when it cannot be honored, since dropping it would delete
+ * what the player asked to keep. */
+static bool add_preserved(ShimmyUninstallPlan *p, const char *rel)
+{
+    if (!has_text(rel))
+        return true;
+    if (p->preserved_count >= SHIMMY_UNINSTALL_MAX_PRESERVED)
+        return false;
     char *dst = p->preserved[p->preserved_count];
     size_t n = 0;
     while (*rel == '/' || *rel == '\\')
         ++rel;
-    for (; *rel && n + 1 < sizeof p->preserved[0]; ++rel)
+    for (; *rel; ++rel) {
+        if (n + 1 >= sizeof p->preserved[0])
+            return false;
         dst[n++] = (*rel == '\\') ? '/' : *rel;
+    }
     while (n > 0 && dst[n - 1] == '/')
         --n;
     dst[n] = '\0';
-    if (n == 0 || strcmp(dst, ".") == 0 || strstr(dst, "..") != NULL)
-        return;
+    if (n == 0 || strcmp(dst, ".") == 0 || climbs(dst))
+        return false;
     p->preserved_count++;
+    return true;
 }
 
 static bool same_path(const char *a, const char *b)
@@ -185,9 +210,17 @@ static bool refuse_install_dir(const ShimmyGameDescriptor *desc, const ShimmyPat
     return false;
 }
 
-static void plan_shortcuts(const ShimmyGameDescriptor *desc, const ShimmyUninstallEnv *env, ShimmyUninstallPlan *p)
+/* Adds base/leaf when it exists. */
+static bool add_if_present(ShimmyUninstallPlan *p, ShimmyUninstallItemKind kind, const char *base, const char *leaf)
 {
     char path[SHIMMY_PATHS_MAX];
+    if (!shimmy_fs_join(path, sizeof path, base, leaf))
+        return false;
+    return !shimmy_fs_exists(path) || add_item(p, SHIMMY_UNINSTALL_REMOVE_FILE, kind, path);
+}
+
+static bool plan_shortcuts(const ShimmyGameDescriptor *desc, const ShimmyUninstallEnv *env, ShimmyUninstallPlan *p)
+{
 #if defined(_WIN32)
     char desktop[SHIMMY_PATHS_MAX];
     char programs[SHIMMY_PATHS_MAX];
@@ -201,26 +234,29 @@ static void plan_shortcuts(const ShimmyGameDescriptor *desc, const ShimmyUninsta
         snprintf(programs, sizeof programs, "%s", env->windows_programs_dir);
     else if (!known_folder(CSIDL_PROGRAMS, programs, sizeof programs))
         programs[0] = '\0';
-    if (desktop[0] && shimmy_fs_join(path, sizeof path, desktop, lnk) && shimmy_fs_exists(path))
-        add_item(p, SHIMMY_UNINSTALL_REMOVE_FILE, SHIMMY_UNINSTALL_ITEM_SHORTCUT, path);
-    if (programs[0] && shimmy_fs_join(path, sizeof path, programs, lnk) && shimmy_fs_exists(path))
-        add_item(p, SHIMMY_UNINSTALL_REMOVE_FILE, SHIMMY_UNINSTALL_ITEM_SHORTCUT, path);
+    return (!desktop[0] || add_if_present(p, SHIMMY_UNINSTALL_ITEM_SHORTCUT, desktop, lnk)) &&
+           (!programs[0] || add_if_present(p, SHIMMY_UNINSTALL_ITEM_SHORTCUT, programs, lnk));
 #else
     char data_base[SHIMMY_PATHS_MAX];
     char leaf[300];
     snprintf(leaf, sizeof leaf, "applications/%s.desktop", desc->id);
     if (data_base_of(&env->path_env, data_base, sizeof data_base)) {
-        if (shimmy_fs_join(path, sizeof path, data_base, leaf) && shimmy_fs_exists(path))
-            add_item(p, SHIMMY_UNINSTALL_REMOVE_FILE, SHIMMY_UNINSTALL_ITEM_SHORTCUT, path);
+        if (!add_if_present(p, SHIMMY_UNINSTALL_ITEM_SHORTCUT, data_base, leaf))
+            return false;
         snprintf(leaf, sizeof leaf, "icons/hicolor/256x256/apps/%s.png", desc->id);
-        if (shimmy_fs_join(path, sizeof path, data_base, leaf) && shimmy_fs_exists(path))
-            add_item(p, SHIMMY_UNINSTALL_REMOVE_FILE, SHIMMY_UNINSTALL_ITEM_ICON, path);
+        if (!add_if_present(p, SHIMMY_UNINSTALL_ITEM_ICON, data_base, leaf))
+            return false;
     }
     snprintf(leaf, sizeof leaf, "Desktop/%s.desktop", desc->id);
-    if (has_text(env->path_env.home) && shimmy_fs_join(path, sizeof path, env->path_env.home, leaf) &&
-        shimmy_fs_exists(path))
-        add_item(p, SHIMMY_UNINSTALL_REMOVE_FILE, SHIMMY_UNINSTALL_ITEM_SHORTCUT, path);
+    return !has_text(env->path_env.home) ||
+           add_if_present(p, SHIMMY_UNINSTALL_ITEM_SHORTCUT, env->path_env.home, leaf);
 #endif
+}
+
+static bool refuse_long_plan(char *err, size_t err_cap)
+{
+    set_err(err, err_cap, "uninstall: a path is too long or there are too many, so nothing is removed");
+    return false;
 }
 
 bool shimmy_uninstall_plan(const ShimmyGameDescriptor *desc,
@@ -248,14 +284,20 @@ bool shimmy_uninstall_plan(const ShimmyGameDescriptor *desc,
 
     bool crash_inside_install = !portable && has_text(paths->crash_dir) && shimmy_fs_path_within(paths->crash_dir, install);
     if (keep) {
+        bool kept_all = true;
         for (size_t i = 0; i < desc->preserved_user_path_count && desc->preserved_user_paths; ++i)
-            add_preserved(out, desc->preserved_user_paths[i]);
+            kept_all = kept_all && add_preserved(out, desc->preserved_user_paths[i]);
         if (portable)
-            add_preserved(out, SHIMMY_PORTABLE_USER_DIR);
+            kept_all = kept_all && add_preserved(out, SHIMMY_PORTABLE_USER_DIR);
         else if (crash_inside_install)
-            add_preserved(out, SHIMMY_CRASH_DIR_NAME);
+            kept_all = kept_all && add_preserved(out, SHIMMY_CRASH_DIR_NAME);
+        if (!kept_all) {
+            set_err(err, err_cap, "uninstall: a user data path of this game cannot be kept, so nothing is removed");
+            return false;
+        }
     }
-    add_item(out, keep && out->preserved_count ? SHIMMY_UNINSTALL_REMOVE_TREE_KEEP : SHIMMY_UNINSTALL_REMOVE_TREE,
+    bool listed = true;
+    listed &= add_item(out, keep && out->preserved_count ? SHIMMY_UNINSTALL_REMOVE_TREE_KEEP : SHIMMY_UNINSTALL_REMOVE_TREE,
              SHIMMY_UNINSTALL_ITEM_INSTALL, install);
     for (size_t i = 0; i < out->preserved_count; ++i) {
         char kept[SHIMMY_PATHS_MAX];
@@ -264,30 +306,30 @@ bool shimmy_uninstall_plan(const ShimmyGameDescriptor *desc,
                 (crash_inside_install && strcmp(out->preserved[i], SHIMMY_CRASH_DIR_NAME) == 0)
                     ? SHIMMY_UNINSTALL_ITEM_CRASH_REPORTS
                     : SHIMMY_UNINSTALL_ITEM_PRESERVED;
-            add_item(out, SHIMMY_UNINSTALL_KEEP, k, kept);
+            listed &= add_item(out, SHIMMY_UNINSTALL_KEEP, k, kept);
         }
     }
-    if (portable)
-        return true; /* Portable never wrote outside its own folder. */
+    if (portable) /* Portable never wrote outside its own folder. */
+        return listed || refuse_long_plan(err, err_cap);
 
     bool user_inside = shimmy_fs_path_within(paths->user_dir, install);
     if (has_text(paths->user_dir) && !user_inside && shimmy_fs_exists(paths->user_dir))
-        add_item(out, keep ? SHIMMY_UNINSTALL_KEEP : SHIMMY_UNINSTALL_REMOVE_TREE, SHIMMY_UNINSTALL_ITEM_USER_DATA,
-                 paths->user_dir);
+        listed &= add_item(out, keep ? SHIMMY_UNINSTALL_KEEP : SHIMMY_UNINSTALL_REMOVE_TREE,
+                           SHIMMY_UNINSTALL_ITEM_USER_DATA, paths->user_dir);
     bool crash_covered = shimmy_fs_path_within(paths->crash_dir, install) ||
                          (!user_inside && shimmy_fs_path_within(paths->crash_dir, paths->user_dir));
     if (has_text(paths->crash_dir) && !crash_covered && shimmy_fs_exists(paths->crash_dir)) {
-        add_item(out, keep ? SHIMMY_UNINSTALL_KEEP : SHIMMY_UNINSTALL_REMOVE_TREE,
-                 SHIMMY_UNINSTALL_ITEM_CRASH_REPORTS, paths->crash_dir);
+        listed &= add_item(out, keep ? SHIMMY_UNINSTALL_KEEP : SHIMMY_UNINSTALL_REMOVE_TREE,
+                           SHIMMY_UNINSTALL_ITEM_CRASH_REPORTS, paths->crash_dir);
         if (!keep) {
             char parent[SHIMMY_PATHS_MAX];
             parent_dir(paths->crash_dir, parent, sizeof parent);
             if (parent[0])
-                add_item(out, SHIMMY_UNINSTALL_REMOVE_IF_EMPTY, SHIMMY_UNINSTALL_ITEM_CRASH_REPORTS, parent);
+                listed &= add_item(out, SHIMMY_UNINSTALL_REMOVE_IF_EMPTY, SHIMMY_UNINSTALL_ITEM_CRASH_REPORTS, parent);
         }
     }
-    plan_shortcuts(desc, env, out);
-    return true;
+    listed = plan_shortcuts(desc, env, out) && listed;
+    return listed || refuse_long_plan(err, err_cap);
 }
 
 static const char *kind_label(ShimmyUninstallItemKind kind)
@@ -346,23 +388,12 @@ static void note_failure(ShimmyUninstallResult *r, const char *what, const char 
         snprintf(r->first_error, sizeof r->first_error, "%.120s: %.380s", what, path);
 }
 
-static bool rel_is_preserved(const ShimmyUninstallPlan *p, const char *rel)
+/* Lists the kept paths of a plan the way the shared preserved path rule reads them. */
+static size_t kept_paths(const ShimmyUninstallPlan *p, const char *out[SHIMMY_UNINSTALL_MAX_PRESERVED])
 {
-    for (size_t i = 0; i < p->preserved_count; ++i) {
-        size_t n = strlen(p->preserved[i]);
-        if (strncmp(rel, p->preserved[i], n) == 0 && (rel[n] == '\0' || rel[n] == '/'))
-            return true;
-    }
-    return false;
-}
-
-static bool rel_holds_preserved(const ShimmyUninstallPlan *p, const char *rel)
-{
-    size_t n = strlen(rel);
     for (size_t i = 0; i < p->preserved_count; ++i)
-        if (strncmp(p->preserved[i], rel, n) == 0 && p->preserved[i][n] == '/')
-            return true;
-    return false;
+        out[i] = p->preserved[i];
+    return p->preserved_count;
 }
 
 static void remove_except(const ShimmyUninstallPlan *p, const char *dir, const char *rel, ShimmyUninstallResult *r);
@@ -372,16 +403,18 @@ static bool keep_walk_entry(const char *name, bool is_dir, void *userdata)
     KeepWalk *k = (KeepWalk *)userdata;
     char child_rel[SHIMMY_PATHS_MAX];
     char child[SHIMMY_PATHS_MAX];
-    snprintf(child_rel, sizeof child_rel, "%s%s%s", k->rel, k->rel[0] ? "/" : "", name);
-    if (!shimmy_fs_join(child, sizeof child, k->dir, name)) {
+    int n = snprintf(child_rel, sizeof child_rel, "%s%s%s", k->rel, k->rel[0] ? "/" : "", name);
+    if (n < 0 || (size_t)n >= sizeof child_rel || !shimmy_fs_join(child, sizeof child, k->dir, name)) {
         note_failure(k->result, "path too long", name);
         return true;
     }
-    if (rel_is_preserved(k->plan, child_rel)) {
+    const char *kept[SHIMMY_UNINSTALL_MAX_PRESERVED];
+    size_t kept_count = kept_paths(k->plan, kept);
+    if (shimmy_path_is_preserved(child_rel, kept, kept_count)) {
         k->result->kept++;
         return true;
     }
-    if (is_dir && rel_holds_preserved(k->plan, child_rel)) {
+    if (is_dir && shimmy_path_holds_preserved(child_rel, kept, kept_count)) {
         remove_except(k->plan, child, child_rel, k->result);
         return true;
     }
@@ -456,6 +489,16 @@ bool shimmy_uninstall_execute(const ShimmyUninstallPlan *plan, ShimmyUninstallRe
 
 /* ---- command line ---- */
 
+static bool take_install_dir(ShimmyUninstallArgs *args, const char *dir, char *err, size_t err_cap)
+{
+    int n = snprintf(args->install_dir, sizeof args->install_dir, "%s", dir);
+    if (n < 0 || (size_t)n >= sizeof args->install_dir) {
+        set_err(err, err_cap, "uninstall: the --install-dir folder is too long");
+        return false;
+    }
+    return true;
+}
+
 bool shimmy_uninstall_parse_args(int argc, char **argv, ShimmyUninstallArgs *args, char *err, size_t err_cap)
 {
     if (!args)
@@ -480,9 +523,11 @@ bool shimmy_uninstall_parse_args(int argc, char **argv, ShimmyUninstallArgs *arg
                 set_err(err, err_cap, "uninstall: --install-dir needs a folder");
                 return false;
             }
-            snprintf(args->install_dir, sizeof args->install_dir, "%s", argv[++i]);
+            if (!take_install_dir(args, argv[++i], err, err_cap))
+                return false;
         } else if (strncmp(a, "--install-dir=", 14) == 0 && a[14]) {
-            snprintf(args->install_dir, sizeof args->install_dir, "%s", a + 14);
+            if (!take_install_dir(args, a + 14, err, err_cap))
+                return false;
         } else {
             snprintf(err, err_cap, "uninstall: unknown argument %.200s", a);
             return false;
@@ -549,17 +594,18 @@ static int relaunch_from_temp(const ShimmyGameDescriptor *desc, const ShimmyUnin
         MultiByteToWideChar(CP_UTF8, 0, desc->id, -1, wid, 128) <= 0 ||
         MultiByteToWideChar(CP_UTF8, 0, install_dir, -1, wdir, MAX_PATH * 4) <= 0)
         return 1;
-    _snwprintf(copy, MAX_PATH * 2, L"%ls%ls-uninstall-%lu.exe", temp_dir, wid, (unsigned long)GetCurrentProcessId());
-    copy[MAX_PATH * 2 - 1] = L'\0';
-    if (!CopyFileW(self, copy, FALSE))
+    int copy_len = _snwprintf(copy, MAX_PATH * 2, L"%ls%ls-uninstall-%lu.exe", temp_dir, wid,
+                              (unsigned long)GetCurrentProcessId());
+    if (copy_len < 0 || copy_len >= MAX_PATH * 2 || !CopyFileW(self, copy, FALSE))
         return 1;
     wchar_t cmd[MAX_PATH * 8];
-    _snwprintf(cmd, MAX_PATH * 8, L"\"%ls\" --uninstall --install-dir \"%ls\"%ls%ls", copy, wdir,
-               args->silent ? L" --silent" : L"",
-               !args->choice_given ? L""
-               : args->choice == SHIMMY_UNINSTALL_REMOVE_EVERYTHING ? L" --remove-everything"
-                                                                     : L" --keep-user-data");
-    cmd[MAX_PATH * 8 - 1] = L'\0';
+    int cmd_len = _snwprintf(cmd, MAX_PATH * 8, L"\"%ls\" --uninstall --install-dir \"%ls\"%ls%ls", copy, wdir,
+                             args->silent ? L" --silent" : L"",
+                             !args->choice_given ? L""
+                             : args->choice == SHIMMY_UNINSTALL_REMOVE_EVERYTHING ? L" --remove-everything"
+                                                                                   : L" --keep-user-data");
+    if (cmd_len < 0 || cmd_len >= MAX_PATH * 8)
+        return 1;
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     memset(&si, 0, sizeof si);
@@ -595,6 +641,8 @@ int shimmy_uninstall_main(const ShimmyGameDescriptor *desc, int argc, char **arg
         fprintf(stderr, "uninstall: cannot read the running executable folder\n");
         return 1;
     }
+    /* A trailing backslash would escape the closing quote of the relaunch command line. */
+    shimmy_fs_strip_seps(install_dir);
 #if defined(_WIN32)
     char self[SHIMMY_PATHS_MAX];
     if (shimmy_paths_binary_path(self, sizeof self) && shimmy_fs_path_within(self, install_dir)) {

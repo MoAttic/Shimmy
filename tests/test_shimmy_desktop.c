@@ -305,6 +305,19 @@ int main(void)
     check(shimmy_path_is_preserved("settings.ini", preserved, 4), "settings.ini preserved");
     check(!shimmy_path_is_preserved("assets/textures.pak", preserved, 4), "assets not preserved");
     check(!shimmy_path_is_preserved("saves_backup/foo", preserved, 4), "prefix boundary respected");
+    static const char *const nested[] = {"data/saves/", "Mods"};
+    check(shimmy_path_is_preserved("data\\saves\\a.sav", nested, 2), "a trailing slash and backslashes still match");
+    check(shimmy_path_holds_preserved("data", nested, 2) && !shimmy_path_holds_preserved("dat", nested, 2),
+          "a folder above a preserved path is known");
+#if defined(_WIN32)
+    check(shimmy_path_is_preserved("mods/a", nested, 2), "Windows names ignore case");
+#else
+    check(!shimmy_path_is_preserved("mods/a", nested, 2), "Linux names keep case");
+#endif
+    char long_rel[1200];
+    memset(long_rel, 'r', sizeof long_rel);
+    long_rel[sizeof long_rel - 1] = '\0';
+    check(shimmy_path_is_preserved(long_rel, preserved, 4), "a path too long to compare is kept");
 
     /* 3. Safe in-place upgrade and uninstall preserving preserved_user_paths */
     char target_dir[640];
