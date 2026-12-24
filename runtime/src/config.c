@@ -8,6 +8,9 @@
 #include <errno.h>
 #include <math.h>
 #include <float.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 static bool parse(ShimmySetting *s, const char *text) {
     char *end;
@@ -122,12 +125,12 @@ bool shimmy_config_save_path(const char *path, const ShimmySetting *settings, si
         return false;
     bool ok = shimmy_config_save(file, settings, count);
     ok = fclose(file) == 0 && ok;
-    if (ok) {
+    /* One step puts the new file in place, so path holds the old or the new settings at any time. */
 #ifdef _WIN32
-        remove(path);
+    ok = ok && MoveFileExA(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+#else
+    ok = ok && rename(temp, path) == 0;
 #endif
-        ok = rename(temp, path) == 0;
-    }
     if (!ok)
         remove(temp);
     return ok;
