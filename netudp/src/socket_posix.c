@@ -25,7 +25,8 @@ typedef union NativeAddress {
 } NativeAddress;
 
 int netudp_system_start(void) {
-    return MOTECH_OK;
+    struct timespec now;
+    return clock_gettime(CLOCK_MONOTONIC, &now) == 0 ? MOTECH_OK : MOTECH_ERR_IO;
 }
 
 void netudp_system_stop(void) {
@@ -37,9 +38,7 @@ int netudp_random(void *out, size_t size) {
 
 uint64_t netudp_clock_ns([[maybe_unused]] void *self) {
     struct timespec now = {0};
-    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
-        return 0;
-    }
+    (void)clock_gettime(CLOCK_MONOTONIC, &now); /* an open checked that this clock works */
     return (uint64_t)now.tv_sec * NS_PER_SECOND + (uint64_t)now.tv_nsec;
 }
 
@@ -170,8 +169,11 @@ static bool link_target(const struct ifaddrs *link, uint32_t family, uint16_t po
     if (!IN6_IS_ADDR_LINKLOCAL(&native.v6.sin6_addr)) {
         return false;
     }
-    *out = (MoTechNetAddress){.family = MOTECH_NET_FAMILY_IPV6, .port = port};
-    out->scope = if_nametoindex(link->ifa_name);
+    uint32_t scope = if_nametoindex(link->ifa_name);
+    if (scope == 0) {
+        return false; /* the link went away since the list was made */
+    }
+    *out = (MoTechNetAddress){.family = MOTECH_NET_FAMILY_IPV6, .port = port, .scope = scope};
     memcpy(out->bytes, all_nodes, sizeof(all_nodes));
     return true;
 }

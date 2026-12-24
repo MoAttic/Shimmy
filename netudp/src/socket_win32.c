@@ -163,25 +163,31 @@ int netudp_socket_send(const NetudpSocket *used, const MoTechNetAddress *to, Net
     return error == WSAEWOULDBLOCK || error == WSAENOBUFS ? MOTECH_ERR_FULL : MOTECH_ERR_IO;
 }
 
-/** Lists the adapters with their addresses. The caller frees the list. */
-static IP_ADAPTER_ADDRESSES *list_adapters(ULONG family) {
+/** Lists the adapters with their addresses. The caller frees the list, which is null when the
+ * system has no address of the family. */
+static int list_adapters(ULONG family, IP_ADAPTER_ADDRESSES **out) {
+    *out = nullptr;
     ULONG size = ADAPTERS_FIRST_BYTES;
     for (int i = 0; i < ADAPTERS_TRIES; i++) {
         IP_ADAPTER_ADDRESSES *list = malloc(size);
         if (list == nullptr) {
-            return nullptr;
+            return MOTECH_ERR_NOMEM;
         }
         ULONG skip = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
         ULONG rc = GetAdaptersAddresses(family, skip, nullptr, list, &size);
         if (rc == NO_ERROR) {
-            return list;
+            *out = list;
+            return MOTECH_OK;
         }
         free(list);
+        if (rc == ERROR_NO_DATA) {
+            return MOTECH_OK;
+        }
         if (rc != ERROR_BUFFER_OVERFLOW) {
-            return nullptr;
+            return MOTECH_ERR_IO;
         }
     }
-    return nullptr;
+    return MOTECH_ERR_IO;
 }
 
 /** Writes the target that reaches every host on the link of an adapter address. */
@@ -212,9 +218,10 @@ static bool link_target(const IP_ADAPTER_ADDRESSES *adapter,
 
 int netudp_socket_send_lan(const NetudpSocket *used, uint16_t port, NetudpSpan data) {
     bool wide = used->family == MOTECH_NET_FAMILY_IPV6;
-    IP_ADAPTER_ADDRESSES *adapters = list_adapters(wide ? AF_INET6 : AF_INET);
-    if (adapters == nullptr) {
-        return MOTECH_ERR_IO;
+    IP_ADAPTER_ADDRESSES *adapters = nullptr;
+    int listed = list_adapters(wide ? AF_INET6 : AF_INET, &adapters);
+    if (listed != MOTECH_OK) {
+        return listed;
     }
     int result = MOTECH_ERR_NOT_FOUND;
     for (const IP_ADAPTER_ADDRESSES *a = adapters; a != nullptr; a = a->Next) {
