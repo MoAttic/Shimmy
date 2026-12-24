@@ -50,7 +50,7 @@ extern char **environ;
 
 #define HELPER_FD_MIN 10
 #endif
-#define ALT_STACK_SIZE (128 * 1024)
+#define ALT_STACK_SIZE ((size_t)128 * 1024)
 
 static const int k_signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
 #define SIGNAL_COUNT (sizeof k_signals / sizeof k_signals[0])

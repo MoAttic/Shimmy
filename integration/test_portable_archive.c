@@ -51,6 +51,8 @@ static bool exists(const char *path)
 
 static int run(const char *cmd)
 {
+    /* The commands are written here and run the packaging script the way a build does. */
+    /* NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c,clang-analyzer-optin.taint.GenericTaint) */
     int rc = system(cmd);
     return (rc != -1 && WIFEXITED(rc)) ? WEXITSTATUS(rc) : -1;
 }

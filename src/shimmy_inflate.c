@@ -34,9 +34,11 @@ static int take_bits(Inflate *s, int need)
         val |= (uint32_t)s->src[s->pos++] << s->bitcnt;
         s->bitcnt += 8;
     }
-    s->bitbuf = need < 32 ? val >> need : 0;
+    /* No field of the format is wider than 13 bits. */
+    unsigned shift = (unsigned)need & 31u;
+    s->bitbuf = val >> shift;
     s->bitcnt -= need;
-    return (int)(val & ((1u << need) - 1u));
+    return (int)(val & ((1u << shift) - 1u));
 }
 
 static bool inflate_stored(Inflate *s)
@@ -50,7 +52,8 @@ static bool inflate_stored(Inflate *s)
     s->pos += 4;
     if (n != (~nn & 0xFFFFu) || n > s->len - s->pos || n > s->out_cap - s->out_len)
         return false;
-    memcpy(s->out + s->out_len, s->src + s->pos, n);
+    if (n > 0 && s->out)
+        memcpy(s->out + s->out_len, s->src + s->pos, n);
     s->pos += n;
     s->out_len += n;
     return true;

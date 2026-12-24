@@ -129,7 +129,7 @@ bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int 
             if (len % 3 != 0 || len / 3 > 256)
                 goto fail;
             palette_n = (int)(len / 3);
-            for (int i = 0; i < palette_n; ++i) {
+            for (size_t i = 0; i < len / 3; ++i) {
                 palette[i][0] = data[i * 3];
                 palette[i][1] = data[i * 3 + 1];
                 palette[i][2] = data[i * 3 + 2];
@@ -143,7 +143,7 @@ bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int 
                 trns_key[0] = ((unsigned)data[0] << 8) | data[1];
             } else if (ctype == 2 && len >= 6) {
                 trns_rgb = true;
-                for (int i = 0; i < 3; ++i)
+                for (size_t i = 0; i < 3; ++i)
                     trns_key[i] = ((unsigned)data[i * 2] << 8) | data[i * 2 + 1];
             }
         } else if (memcmp(type, "IDAT", 4) == 0) {
@@ -195,7 +195,7 @@ bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int 
                 memcpy(o, palette[idx], 4);
             } else if (ctype == 0) {
                 unsigned v = sample(row, x, depth);
-                unsigned raw_v = depth == 16 ? (((unsigned)row[x * 2] << 8) | row[x * 2 + 1]) : v;
+                unsigned raw_v = depth == 16 ? (((unsigned)row[(size_t)x * 2] << 8) | row[(size_t)x * 2 + 1]) : v;
                 unsigned g = depth >= 8 ? v : v * 255u / ((1u << depth) - 1u);
                 o[0] = o[1] = o[2] = (uint8_t)g;
                 o[3] = (trns_gray && raw_v == trns_key[0]) ? 0 : 255;

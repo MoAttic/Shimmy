@@ -118,6 +118,7 @@ bool shimmy_portal_request_path(const char *unique_name, const char *token, char
 typedef struct {
     void *handle;
     char load_error[256];
+/* NOLINTNEXTLINE(bugprone-macro-parentheses): a field name takes no parentheses. */
 #define SHIMMY_DBUS_MEMBER(name) __typeof__(&name) name;
     SHIMMY_DBUS_SYMBOLS(SHIMMY_DBUS_MEMBER)
 #undef SHIMMY_DBUS_MEMBER

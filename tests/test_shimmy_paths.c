@@ -6,6 +6,7 @@
 
 #include "shimmy/desktop.h"
 #include "shimmy/paths.h"
+#include "memfs.h"
 #include "shimmy_fs.h"
 
 #include <stdio.h>
@@ -266,10 +267,6 @@ static void test_user_root_empty_and_unset(const char *scratch)
 
 #if !defined(_WIN32)
     /* The process environment feeds the launcher folder too. */
-    char saved[1024] = "";
-    const char *old = getenv("RECOMPLAUNCHER_DATA");
-    if (old)
-        snprintf(saved, sizeof saved, "%s", old);
     setenv("RECOMPLAUNCHER_DATA", "", 1);
     shimmy_paths_env_current(&env);
     check(shimmy_paths_resolve_user_with(&k_desc, dir, NULL, &env, &p, err, sizeof err),
@@ -282,8 +279,6 @@ static void test_user_root_empty_and_unset(const char *scratch)
     unsetenv("RECOMPLAUNCHER_DATA");
     shimmy_paths_env_current(&env);
     check(env.launcher_data == NULL, "unset process variable reads as NULL");
-    if (old)
-        setenv("RECOMPLAUNCHER_DATA", saved, 1);
 #endif
 }
 
@@ -302,10 +297,6 @@ static void test_launcher_managed(void)
     check(!shimmy_launcher_managed_with(&env), "environment with 0 is not managed");
     check(!shimmy_launcher_managed_with(NULL), "NULL environment is not managed");
 #if !defined(_WIN32)
-    char saved[64] = "";
-    const char *old = getenv("RECOMPLAUNCHER");
-    if (old)
-        snprintf(saved, sizeof saved, "%.63s", old);
     setenv("RECOMPLAUNCHER", "1", 1);
     check(shimmy_launcher_managed(), "process RECOMPLAUNCHER=1 is managed");
     setenv("RECOMPLAUNCHER", "0", 1);
@@ -314,8 +305,6 @@ static void test_launcher_managed(void)
     check(!shimmy_launcher_managed(), "process empty RECOMPLAUNCHER is not managed");
     unsetenv("RECOMPLAUNCHER");
     check(!shimmy_launcher_managed(), "process unset RECOMPLAUNCHER is not managed");
-    if (old)
-        setenv("RECOMPLAUNCHER", saved, 1);
 #endif
 }
 
@@ -331,17 +320,10 @@ static void test_binary_location(void)
     check(!shimmy_paths_binary_path(tiny, sizeof tiny), "tiny buffer is refused");
 }
 
-int main(int argc, char **argv)
+int main(void)
 {
-    if (argc < 2) {
-        fprintf(stderr, "usage: test_shimmy_paths <scratch folder>\n");
-        return 2;
-    }
-    const char *scratch = argv[1];
-    if (!shimmy_desktop_mkdir_p(scratch, NULL, 0)) {
-        fprintf(stderr, "cannot create %s\n", scratch);
-        return 2;
-    }
+    static const char scratch[] = MEMFS_ROOT;
+    memfs_start();
     test_mode_detection(scratch);
     test_portable_resolution(scratch);
     test_standard_resolution(scratch);
@@ -350,6 +332,7 @@ int main(int argc, char **argv)
     test_user_root_empty_and_unset(scratch);
     test_launcher_managed();
     test_binary_location();
+    memfs_stop();
     printf("test_shimmy_paths: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

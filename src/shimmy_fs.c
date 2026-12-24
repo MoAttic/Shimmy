@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
+/* Path helpers and the file work of the library on top of one ShimmyFsOps table. */
 
 #include "shimmy_fs.h"
 
@@ -10,17 +8,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#else
-#include <dirent.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
+static const ShimmyFsOps *g_ops = &shimmy_fs_system;
+
+void shimmy_fs_use(const ShimmyFsOps *ops)
+{
+    g_ops = ops;
+}
 
 static void set_err(char *err, size_t cap, const char *what, const char *path)
 {
@@ -96,202 +89,39 @@ bool shimmy_fs_path_within(const char *child, const char *parent)
     return next == '\0' || is_sep(next) || (plen > 0 && is_sep(parent[plen - 1]));
 }
 
-#if defined(_WIN32)
-
-static bool widen(const char *src, wchar_t *dst, int cap)
-{
-    return src && MultiByteToWideChar(CP_UTF8, 0, src, -1, dst, cap) > 0;
-}
-
-static bool narrow(const wchar_t *src, char *dst, int cap)
-{
-    return WideCharToMultiByte(CP_UTF8, 0, src, -1, dst, cap, NULL, NULL) > 0;
-}
-
 bool shimmy_fs_exists(const char *path)
 {
-    wchar_t w[MAX_PATH * 4];
-    return widen(path, w, MAX_PATH * 4) && GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES;
+    return path && g_ops->kind(path) != SHIMMY_FS_ABSENT;
 }
 
 bool shimmy_fs_is_dir(const char *path)
 {
-    wchar_t w[MAX_PATH * 4];
-    if (!widen(path, w, MAX_PATH * 4))
-        return false;
-    DWORD a = GetFileAttributesW(w);
-    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+    return path && g_ops->is_dir(path);
+}
+
+int shimmy_fs_make_dir(const char *path)
+{
+    return path ? g_ops->make_dir(path) : EINVAL;
 }
 
 bool shimmy_fs_remove_file(const char *path)
 {
-    wchar_t w[MAX_PATH * 4];
-    if (!widen(path, w, MAX_PATH * 4))
-        return false;
-    DWORD a = GetFileAttributesW(w);
-    if (a == INVALID_FILE_ATTRIBUTES)
-        return true;
-    if (a & FILE_ATTRIBUTE_READONLY)
-        SetFileAttributesW(w, a & ~(DWORD)FILE_ATTRIBUTE_READONLY);
-    /* A junction or folder link is a folder to Windows. This removes the link, never its target. */
-    if ((a & FILE_ATTRIBUTE_DIRECTORY) && (a & FILE_ATTRIBUTE_REPARSE_POINT))
-        return RemoveDirectoryW(w) || GetFileAttributesW(w) == INVALID_FILE_ATTRIBUTES;
-    return DeleteFileW(w) || GetFileAttributesW(w) == INVALID_FILE_ATTRIBUTES;
-}
-
-static bool is_link(const char *path)
-{
-    wchar_t w[MAX_PATH * 4];
-    if (!widen(path, w, MAX_PATH * 4))
-        return false;
-    DWORD a = GetFileAttributesW(w);
-    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT);
+    return path && g_ops->remove_file(path);
 }
 
 bool shimmy_fs_remove_empty_dir(const char *path)
 {
-    wchar_t w[MAX_PATH * 4];
-    if (!widen(path, w, MAX_PATH * 4))
-        return false;
-    return RemoveDirectoryW(w) || GetFileAttributesW(w) == INVALID_FILE_ATTRIBUTES;
-}
-
-bool shimmy_fs_list(const char *dir, ShimmyFsEntryFn fn, void *userdata)
-{
-    char pattern[MAX_PATH * 4];
-    wchar_t wpat[MAX_PATH * 4];
-    if (!shimmy_fs_join(pattern, sizeof pattern, dir, "*") || !widen(pattern, wpat, MAX_PATH * 4))
-        return false;
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(wpat, &fd);
-    if (h == INVALID_HANDLE_VALUE) {
-        DWORD cause = GetLastError();
-        return cause == ERROR_FILE_NOT_FOUND || cause == ERROR_PATH_NOT_FOUND;
-    }
-    bool ok = true;
-    bool stopped = false;
-    do {
-        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0)
-            continue;
-        char name[MAX_PATH * 4];
-        if (!narrow(fd.cFileName, name, (int)sizeof name)) {
-            ok = false;
-            stopped = true;
-            break;
-        }
-        /* A reparse point is listed as a file so a tree walk removes the link, never its target. */
-        bool is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
-                      !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
-        if (!fn(name, is_dir, userdata)) {
-            stopped = true;
-            break;
-        }
-    } while (FindNextFileW(h, &fd));
-    if (!stopped && GetLastError() != ERROR_NO_MORE_FILES)
-        ok = false;
-    FindClose(h);
-    return ok;
+    return path && g_ops->remove_dir(path);
 }
 
 bool shimmy_fs_rename(const char *src, const char *dst)
 {
-    wchar_t ws[MAX_PATH * 4];
-    wchar_t wd[MAX_PATH * 4];
-    return widen(src, ws, MAX_PATH * 4) && widen(dst, wd, MAX_PATH * 4) &&
-           MoveFileExW(ws, wd, MOVEFILE_REPLACE_EXISTING);
-}
-
-static FILE *open_file(const char *path, const wchar_t *mode)
-{
-    wchar_t w[MAX_PATH * 4];
-    if (!widen(path, w, MAX_PATH * 4))
-        return NULL;
-    return _wfopen(w, mode);
-}
-
-#else
-
-bool shimmy_fs_exists(const char *path)
-{
-    struct stat st;
-    return path && lstat(path, &st) == 0;
-}
-
-bool shimmy_fs_is_dir(const char *path)
-{
-    struct stat st;
-    return path && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
-}
-
-static bool is_link(const char *path)
-{
-    struct stat st;
-    return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
-}
-
-bool shimmy_fs_remove_file(const char *path)
-{
-    return unlink(path) == 0 || errno == ENOENT;
-}
-
-bool shimmy_fs_remove_empty_dir(const char *path)
-{
-    return rmdir(path) == 0 || errno == ENOENT;
+    return src && dst && g_ops->move(src, dst);
 }
 
 bool shimmy_fs_list(const char *dir, ShimmyFsEntryFn fn, void *userdata)
 {
-    DIR *d = opendir(dir);
-    if (!d)
-        return errno == ENOENT;
-    bool ok = true;
-    for (;;) {
-        errno = 0;
-        struct dirent *ent = readdir(d);
-        if (!ent) {
-            ok = errno == 0;
-            break;
-        }
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
-            continue;
-        char full[4096];
-        struct stat st;
-        if (!shimmy_fs_join(full, sizeof full, dir, ent->d_name)) {
-            ok = false;
-            break;
-        }
-        if (lstat(full, &st) != 0) {
-            if (errno == ENOENT)
-                continue; /* Removed since the folder was read. */
-            ok = false;
-            break;
-        }
-        if (!fn(ent->d_name, S_ISDIR(st.st_mode), userdata))
-            break;
-    }
-    closedir(d);
-    return ok;
-}
-
-bool shimmy_fs_rename(const char *src, const char *dst)
-{
-    return rename(src, dst) == 0;
-}
-
-static FILE *open_file(const char *path, const char *mode)
-{
-    return fopen(path, mode);
-}
-
-#endif
-
-FILE *shimmy_fs_open_read(const char *path)
-{
-#if defined(_WIN32)
-    return path ? open_file(path, L"rb") : NULL;
-#else
-    return path ? open_file(path, "rb") : NULL;
-#endif
+    return dir && g_ops->list(dir, fn, userdata);
 }
 
 typedef struct {
@@ -327,9 +157,10 @@ bool shimmy_fs_remove_tree(const char *path, char *err, size_t err_cap)
 {
     if (!path || !path[0])
         return false;
-    if (!shimmy_fs_exists(path))
+    ShimmyFsKind kind = g_ops->kind(path);
+    if (kind == SHIMMY_FS_ABSENT)
         return true;
-    if (is_link(path) || !shimmy_fs_is_dir(path)) {
+    if (kind != SHIMMY_FS_DIR) {
         if (shimmy_fs_remove_file(path))
             return true;
         set_err(err, err_cap, "cannot remove file", path);
@@ -349,31 +180,23 @@ bool shimmy_fs_remove_tree(const char *path, char *err, size_t err_cap)
     return true;
 }
 
-#if defined(_WIN32)
-#define MODE_RB L"rb"
-#define MODE_WB L"wb"
-#else
-#define MODE_RB "rb"
-#define MODE_WB "wb"
-#endif
-
-long shimmy_fs_read_text(const char *path, char *out, size_t cap)
+static long read_terminated(const char *path, bool tail, char *out, size_t cap)
 {
     if (!out || cap == 0)
         return -1;
-    out[0] = '\0';
-    FILE *f = open_file(path, MODE_RB);
-    if (!f)
-        return -1;
-    size_t n = fread(out, 1, cap - 1, f);
-    bool ok = !ferror(f);
-    fclose(f);
-    if (!ok) {
-        out[0] = '\0';
-        return -1;
-    }
-    out[n] = '\0';
-    return (long)n;
+    long n = path ? g_ops->read(path, tail, out, cap - 1) : -1;
+    out[n > 0 ? n : 0] = '\0';
+    return n;
+}
+
+long shimmy_fs_read_text(const char *path, char *out, size_t cap)
+{
+    return read_terminated(path, false, out, cap);
+}
+
+long shimmy_fs_read_tail(const char *path, char *out, size_t tail_cap)
+{
+    return read_terminated(path, true, out, tail_cap);
 }
 
 bool shimmy_fs_read_all(const char *path, size_t max_size, uint8_t **out, size_t *out_size)
@@ -384,20 +207,11 @@ bool shimmy_fs_read_all(const char *path, size_t max_size, uint8_t **out, size_t
         *out_size = 0;
     if (!path || !out || !out_size)
         return false;
-    FILE *f = open_file(path, MODE_RB);
-    if (!f)
+    long size = g_ops->size(path);
+    if (size <= 0 || (unsigned long)size > max_size)
         return false;
-    long size = -1;
-    if (fseek(f, 0, SEEK_END) == 0)
-        size = ftell(f);
-    if (size <= 0 || (unsigned long)size > max_size || fseek(f, 0, SEEK_SET) != 0) {
-        fclose(f);
-        return false;
-    }
     uint8_t *buf = (uint8_t *)malloc((size_t)size);
-    bool ok = buf && fread(buf, 1, (size_t)size, f) == (size_t)size;
-    fclose(f);
-    if (!ok) {
+    if (!buf || g_ops->read(path, false, buf, (size_t)size) != size) {
         free(buf);
         return false;
     }
@@ -406,42 +220,20 @@ bool shimmy_fs_read_all(const char *path, size_t max_size, uint8_t **out, size_t
     return true;
 }
 
-long shimmy_fs_read_tail(const char *path, char *out, size_t tail_cap)
+static bool write_file(const char *path, const void *data, size_t len, bool executable, char *err, size_t err_cap)
 {
-    if (!out || tail_cap == 0)
-        return -1;
-    out[0] = '\0';
-    FILE *f = open_file(path, MODE_RB);
-    if (!f)
-        return -1;
-    long want = (long)(tail_cap - 1);
-    long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
-    if (size < 0 || fseek(f, size > want ? size - want : 0, SEEK_SET) != 0) {
-        fclose(f);
-        return -1;
-    }
-    size_t n = fread(out, 1, tail_cap - 1, f);
-    bool ok = !ferror(f);
-    fclose(f);
-    if (!ok) {
-        out[0] = '\0';
-        return -1;
-    }
-    out[n] = '\0';
-    return (long)n;
+    if (path && g_ops->write(path, data, len, executable))
+        return true;
+    set_err(err, err_cap, "cannot write file", path);
+    return false;
 }
 
 bool shimmy_fs_write(const char *path, const void *data, size_t len, char *err, size_t err_cap)
 {
-    FILE *f = open_file(path, MODE_WB);
-    if (!f) {
-        set_err(err, err_cap, "cannot create file", path);
-        return false;
-    }
-    bool ok = fwrite(data, 1, len, f) == len;
-    if (fclose(f) != 0)
-        ok = false;
-    if (!ok)
-        set_err(err, err_cap, "cannot write file", path);
-    return ok;
+    return write_file(path, data, len, false, err, err_cap);
+}
+
+bool shimmy_fs_write_executable(const char *path, const void *data, size_t len, char *err, size_t err_cap)
+{
+    return write_file(path, data, len, true, err, err_cap);
 }

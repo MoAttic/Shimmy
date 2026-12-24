@@ -198,8 +198,10 @@ static bool hash_file(const char *path, char hex[65])
     unsigned char chunk[65536];
     size_t got;
     shimmy_sha256_init(&ctx);
-    while ((got = fread(chunk, 1, sizeof chunk, f)) > 0)
+    do {
+        got = fread(chunk, 1, sizeof chunk, f);
         shimmy_sha256_update(&ctx, chunk, got);
+    } while (got == sizeof chunk);
     bool ok = !ferror(f);
     fclose(f);
     if (ok)
@@ -215,20 +217,14 @@ static char *read_text(const char *path)
     size_t size = 0, cap = 4096;
     char *text = (char *)malloc(cap);
     while (text) {
-        size_t got = fread(text + size, 1, cap - size - 1, f);
-        size += got;
-        if (got == 0)
+        size += fread(text + size, 1, cap - size - 1, f);
+        if (size + 1 < cap)
             break;
-        if (size + 1 >= cap) {
-            cap *= 2;
-            char *grown = (char *)realloc(text, cap);
-            if (!grown) {
-                free(text);
-                text = NULL;
-                break;
-            }
-            text = grown;
-        }
+        cap *= 2;
+        char *grown = (char *)realloc(text, cap);
+        if (!grown)
+            free(text);
+        text = grown;
     }
     bool bad = ferror(f) != 0;
     fclose(f);

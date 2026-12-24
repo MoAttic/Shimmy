@@ -23,7 +23,6 @@
 #include <shobjidl.h>
 #else
 #include <fcntl.h>
-#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -176,35 +175,16 @@ bool shimmy_desktop_mkdir_p(const char *path, char *err, size_t err_cap)
         if (tmp[i] == '/' || tmp[i] == '\\') {
             char saved = tmp[i];
             tmp[i] = '\0';
-            if (tmp[0]) {
-#if defined(_WIN32)
-                CreateDirectoryA(tmp, NULL);
-#else
-                mkdir(tmp, 0755);
-#endif
-            }
+            if (tmp[0])
+                shimmy_fs_make_dir(tmp); /* The last call reports a parent that could not be made. */
             tmp[i] = saved;
         }
     }
-#if defined(_WIN32)
-    if (!CreateDirectoryA(tmp, NULL)) {
-        DWORD attrs = GetFileAttributesA(tmp);
-        if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
-            set_err(err, err_cap, "failed to create directory");
-            return false;
-        }
-    }
-#else
-    if (mkdir(tmp, 0755) != 0 && errno != EEXIST) {
-        set_err(err, err_cap, strerror(errno));
+    int cause = shimmy_fs_make_dir(tmp);
+    if (cause != 0) {
+        set_err(err, err_cap, strerror(cause));
         return false;
     }
-    struct stat st;
-    if (stat(tmp, &st) != 0 || !S_ISDIR(st.st_mode)) {
-        set_err(err, err_cap, "path exists and is not a directory");
-        return false;
-    }
-#endif
     return true;
 }
 
@@ -608,24 +588,41 @@ too_long:
     return false;
 }
 
-/* Writes a Desktop Entry string value with the spec string escapes. */
-static void write_desktop_string(FILE *f, const char *s)
+/* Appends s at out and answers the new end. */
+static char *put_text(char *out, const char *s)
 {
-    for (const char *p = s; *p; ++p) {
-        switch (*p) {
-        case '\\': fputs("\\\\", f); break;
-        case '\n': fputs("\\n", f); break;
-        case '\t': fputs("\\t", f); break;
-        case '\r': fputs("\\r", f); break;
-        case ' ':
-            if (p == s)
-                fputs("\\s", f);
-            else
-                fputc(' ', f);
-            break;
-        default: fputc(*p, f); break;
-        }
+    size_t len = strlen(s);
+    memcpy(out, s, len + 1);
+    return out + len;
+}
+
+/* The letter behind the backslash of a spec string escape, or NUL for a character that needs none. */
+static char desktop_escape(char c, bool first)
+{
+    switch (c) {
+    case '\\': return '\\';
+    case '\n': return 'n';
+    case '\t': return 't';
+    case '\r': return 'r';
+    case ' ': return first ? 's' : '\0';
+    default: return '\0';
     }
+}
+
+/* Appends one "Key=value" line of a Desktop Entry with the spec string escapes, which at most double
+ * the value. Answers the new end. */
+static char *put_desktop_line(char *out, const char *key, const char *value)
+{
+    out = put_text(out, key);
+    *out++ = '=';
+    for (const char *p = value; *p; ++p) {
+        char escape = desktop_escape(*p, p == value);
+        if (escape)
+            *out++ = '\\';
+        *out++ = escape ? escape : *p;
+    }
+    *out++ = '\n';
+    return out;
 }
 
 bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
@@ -657,44 +654,31 @@ bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
             return false;
     }
 
-    FILE *f = fopen(desktop_file_path, "wb");
-    if (!f) {
-        set_err(err, err_cap, "failed to open .desktop file for writing");
+    static const char head[] = "[Desktop Entry]\nVersion=1.0\nType=Application\n";
+    static const char foot[] = "Terminal=false\nCategories=Game;\n";
+    const char *folder = working_dir ? working_dir : "";
+    const char *icon = (icon_name_or_path && icon_name_or_path[0]) ? icon_name_or_path : desc->id ? desc->id : "";
+    /* Every escaped value at most doubles, and the keys and line ends of four lines fit in 64 bytes. */
+    size_t cap = sizeof head + sizeof foot + 64 + strlen(exec_value) +
+                 2 * (strlen(desc->title) + strlen(folder) + strlen(icon));
+    char *text = (char *)malloc(cap);
+    if (!text) {
+        set_err(err, err_cap, "out of memory writing the .desktop file");
         return false;
     }
-
-    /* Exec holds the one executable, quoted and escaped per the spec only when needed. */
-    fprintf(f, "[Desktop Entry]\n");
-    fprintf(f, "Version=1.0\n");
-    fprintf(f, "Type=Application\n");
-    fputs("Name=", f);
-    write_desktop_string(f, desc->title);
-    fputc('\n', f);
-    fprintf(f, "Exec=%s\n", exec_value);
-    if (working_dir && working_dir[0]) {
-        fputs("Path=", f);
-        write_desktop_string(f, working_dir);
-        fputc('\n', f);
-    }
-    const char *icon_value = (icon_name_or_path && icon_name_or_path[0]) ? icon_name_or_path
-                             : (desc->id && desc->id[0])                  ? desc->id
-                                                                          : NULL;
-    if (icon_value) {
-        fputs("Icon=", f);
-        write_desktop_string(f, icon_value);
-        fputc('\n', f);
-    }
-    fprintf(f, "Terminal=false\n");
-    fprintf(f, "Categories=Game;\n");
-
-    bool ok = !ferror(f);
-#if !defined(_WIN32)
-    ok = fchmod(fileno(f), 0755) == 0 && ok;
-#endif
-    if (fclose(f) != 0)
-        ok = false;
-    if (!ok)
-        set_err(err, err_cap, "failed to write .desktop file");
+    char *end = put_text(text, head);
+    end = put_desktop_line(end, "Name", desc->title);
+    /* Exec holds the one executable, already quoted and escaped per the spec where needed. */
+    end = put_text(end, "Exec=");
+    end = put_text(end, exec_value);
+    end = put_text(end, "\n");
+    if (folder[0])
+        end = put_desktop_line(end, "Path", folder);
+    if (icon[0])
+        end = put_desktop_line(end, "Icon", icon);
+    end = put_text(end, foot);
+    bool ok = shimmy_fs_write_executable(desktop_file_path, text, (size_t)(end - text), err, err_cap);
+    free(text);
     return ok;
 }
 
@@ -1263,7 +1247,12 @@ bool shimmy_write_png_ico(const char *path,
     }
 
     /* ICONDIR then one ICONDIRENTRY. A side of 256 or more is stored as 0. */
-    uint8_t head[22];
+    enum { ICO_HEAD = 22 };
+    uint8_t *head = (uint8_t *)malloc(ICO_HEAD + png_size);
+    if (!head) {
+        set_err(err, err_cap, "out of memory writing the icon");
+        return false;
+    }
     put_le16(head, 0);
     put_le16(head + 2, 1);
     put_le16(head + 4, 1);
@@ -1274,22 +1263,11 @@ bool shimmy_write_png_ico(const char *path,
     put_le16(head + 10, 1);
     put_le16(head + 12, 32);
     put_le32(head + 14, (uint32_t)png_size);
-    put_le32(head + 18, (uint32_t)sizeof head);
-
-    FILE *f = fopen(path, "wb");
-    if (!f) {
-        set_err(err, err_cap, "failed to open icon output file");
-        return false;
-    }
-    bool ok = fwrite(head, 1, sizeof head, f) == sizeof head &&
-              fwrite(png_bytes, 1, png_size, f) == png_size;
-    if (fclose(f) != 0)
-        ok = false;
-    if (!ok) {
-        set_err(err, err_cap, "failed writing icon file");
-        return false;
-    }
-    return true;
+    put_le32(head + 18, ICO_HEAD);
+    memcpy(head + ICO_HEAD, png_bytes, png_size);
+    bool ok = shimmy_fs_write(path, head, ICO_HEAD + png_size, err, err_cap);
+    free(head);
+    return ok;
 }
 
 bool shimmy_desktop_save_shortcut_icon(const char *install_dir,

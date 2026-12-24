@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-/* Crash report and uninstall dialog models with a fake host, the RGBA dialog layout, and on Linux
- * a full dialog session on a fake display backend. */
+/* Crash report and uninstall dialog models with a fake host. integration_dialog builds this file with
+ * SHIMMY_TEST_LINUX_GUI, which adds the RGBA dialog layout in the fonts of the system and a full
+ * dialog session on a fake display backend. */
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -11,6 +12,7 @@
 #include "shimmy/paths.h"
 #include "shimmy/render.h"
 #include "shimmy/uninstall.h"
+#include "memfs.h"
 #include "shimmy_crash_ui.h"
 #include "shimmy_fs.h"
 #include "shimmy_uninstall_ui.h"
@@ -356,10 +358,10 @@ static void test_render_layout(void)
     sample_bundle(&b);
     ShimmyCrashDialog *d = (ShimmyCrashDialog *)malloc(sizeof *d);
     ShimmyDialogModel m;
+    static const char line[] = "report line\n";
     char report[4096];
-    report[0] = '\0';
-    for (int i = 0; i < 60; ++i)
-        strcat(report, "report line\n");
+    for (size_t i = 0; i < 60; ++i)
+        memcpy(report + i * (sizeof line - 1), line, sizeof line);
     shimmy_crash_dialog_init(d, &m, &g_desc, &b, report);
 
     int w = SHIMMY_DEFAULT_WIDTH;
@@ -375,8 +377,8 @@ static void test_render_layout(void)
     check(layout.body_total_lines == 60, "body counts 60 lines");
     check(layout.body_visible_lines > 5 && layout.body_visible_lines < 60, "body shows part of the report");
     /* The crash dialog is plain: the left edge is the light content, never the dark installer pane. */
-    const uint8_t *left_top = rgba + (2 * w + 5) * 4;
-    const uint8_t *left_mid = rgba + ((h / 2) * w + 10) * 4;
+    const uint8_t *left_top = rgba + ((size_t)2 * (size_t)w + 5) * 4;
+    const uint8_t *left_mid = rgba + ((size_t)(h / 2) * (size_t)w + 10) * 4;
     check(left_top[0] == 0xF8 && left_top[1] == 0xFA && left_top[2] == 0xFC && left_mid[0] == 0xF8 &&
               left_mid[2] == 0xFC,
           "the crash dialog has no dark sidebar or accent stripe");
@@ -462,7 +464,7 @@ static void test_render_layout(void)
                 footer_ink++;
         }
     check(footer_ink == 0, "the sidebar footer shows no library name");
-    const uint8_t *icon_px = rgba + (70 * w + 26) * 4;
+    const uint8_t *icon_px = rgba + ((size_t)70 * (size_t)w + 26) * 4;
     check(icon_px[0] == 0xE1 && icon_px[1] == 0x1D, "no game icon keeps the accent square");
     ShimmyGameDescriptor iconic = g_desc;
     iconic.game_icon_png = k_png_teal_icon;
@@ -762,17 +764,10 @@ static void test_linux_session(const char *scratch)
 }
 #endif
 
-int main(int argc, char **argv)
+int main(void)
 {
-    if (argc < 2) {
-        fprintf(stderr, "usage: test_shimmy_dialog <scratch folder>\n");
-        return 2;
-    }
-    const char *scratch = argv[1];
-    if (!shimmy_desktop_mkdir_p(scratch, NULL, 0)) {
-        fprintf(stderr, "cannot create %s\n", scratch);
-        return 2;
-    }
+    static const char scratch[] = MEMFS_ROOT;
+    memfs_start();
     test_crash_dialog();
     test_uninstall_dialog(scratch);
     test_uninstall_dialog_icon(scratch);
@@ -780,6 +775,7 @@ int main(int argc, char **argv)
     test_render_layout();
     test_linux_session(scratch);
 #endif
-    printf("test_shimmy_dialog: %d checks, %d failures\n", g_checks, g_failures);
+    memfs_stop();
+    printf("test_shimmy_dialog:%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

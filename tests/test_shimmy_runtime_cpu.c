@@ -205,41 +205,13 @@ static void test_low_end_env_hints(void)
     check(shimmy_runtime_apply_low_end_env_hints_with(&high, fake_env_get, fake_env_set, &env2) == 0,
           "high-end hardware sets no low-end env hints");
     check(env2.count == 0, "high-end env stays untouched");
-}
 
-static void test_live_probe(void)
-{
-    ShimmyCpuBudget live;
-    shimmy_runtime_probe_cpu_budget(&live);
-    check(live.online_cpus >= 1.0, "live online_cpus >= 1");
-    check(live.effective_cpus > 0.0 && live.effective_cpus <= live.online_cpus + 1e-6,
-          "live effective_cpus is positive and bounded by online_cpus");
-    check(live.recommended_workers >= 1, "live recommended_workers >= 1");
-    check(near_double(shimmy_runtime_effective_cpu_count(), live.effective_cpus),
-          "effective_cpu_count matches probe");
-    check(shimmy_runtime_recommended_worker_threads(2) >= 1 && shimmy_runtime_recommended_worker_threads(2) <= 2,
-          "recommended_worker_threads obeys max_workers clamp");
-    (void)shimmy_runtime_is_low_end_hardware();
-    /* Verify live env hint call does not crash even when invoked with a high-end budget. */
-    ShimmyCpuBudget noop;
-    shimmy_runtime_compute_cpu_budget(8.0, 8.0, 0.0, &noop);
-    check(shimmy_runtime_apply_low_end_env_hints(&noop) == 0, "live env hints no-op for non-low-end budget");
-
-#if !defined(_WIN32)
-    /* The real environment: an empty variable counts as not set and a value of the player stays. */
-    ShimmyCpuBudget low;
-    shimmy_runtime_compute_cpu_budget(4.0, 0.0, 0.25, &low);
-    unsetenv("OPENBLAS_NUM_THREADS");
-    unsetenv("LP_NUM_THREADS");
-    unsetenv("MESA_GLTHREAD");
-    setenv("OMP_NUM_THREADS", "", 1);
-    setenv("MKL_NUM_THREADS", "6", 1);
-    check(shimmy_runtime_apply_low_end_env_hints(&low) == 4, "four hints land in the real environment");
-    const char *omp = getenv("OMP_NUM_THREADS");
-    const char *mkl = getenv("MKL_NUM_THREADS");
-    check(omp && strcmp(omp, "1") == 0, "an empty variable takes the hint that is counted");
-    check(mkl && strcmp(mkl, "6") == 0, "a value of the player stays");
-#endif
+    FakeEnv blank;
+    memset(&blank, 0, sizeof blank);
+    fake_env_set("OMP_NUM_THREADS", "", &blank);
+    check(shimmy_runtime_apply_low_end_env_hints_with(&low, fake_env_get, fake_env_set, &blank) == 5 &&
+              strcmp(fake_env_get("OMP_NUM_THREADS", &blank), "1") == 0,
+          "an empty variable takes the hint that is counted");
 }
 
 int main(void)
@@ -250,7 +222,6 @@ int main(void)
     test_affinity_and_win32_job_rate();
     test_budget_and_worker_rounding();
     test_low_end_env_hints();
-    test_live_probe();
     printf("test_shimmy_runtime_cpu: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

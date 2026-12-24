@@ -53,6 +53,7 @@
     F(XFreeCursor)
 
 typedef struct {
+/* NOLINTNEXTLINE(bugprone-macro-parentheses): a field name takes no parentheses. */
 #define SHIMMY_XLIB_FIELD(fn) __typeof__(fn) *fn;
     SHIMMY_XLIB_FUNCS(SHIMMY_XLIB_FIELD)
 #undef SHIMMY_XLIB_FIELD

@@ -14,7 +14,6 @@
 #include "shimmy_portal.h"
 #include "shimmy_wizard_internal.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -24,7 +23,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #define PICKER_MAX_ENTRIES 512
@@ -107,6 +105,23 @@ static int cmp_picker_entries(const void *a, const void *b)
     return strcmp(ea->name, eb->name);
 }
 
+/* Takes the folders that are not hidden, and links to folders. */
+static bool picker_add_entry(const char *name, bool is_dir, void *userdata)
+{
+    OverlayPicker *pk = (OverlayPicker *)userdata;
+    char full[SHIMMY_PATH_MAX];
+    if (name[0] == '.' || !shimmy_fs_join(full, sizeof full, pk->current_dir, name) ||
+        (!is_dir && !shimmy_fs_is_dir(full)))
+        return true;
+    if (pk->entry_count == PICKER_MAX_ENTRIES) {
+        pk->note = "This folder holds more than fits here. Type the path instead.";
+        return false;
+    }
+    snprintf(pk->entries[pk->entry_count].name, sizeof pk->entries[0].name, "%s", name);
+    pk->entry_count++;
+    return true;
+}
+
 static void picker_load_dir(OverlayPicker *pk, const char *dir_path)
 {
     if (!dir_path || !dir_path[0])
@@ -122,31 +137,8 @@ static void picker_load_dir(OverlayPicker *pk, const char *dir_path)
         snprintf(pk->entries[pk->entry_count].name, sizeof pk->entries[0].name, "..");
         pk->entry_count++;
     }
-    DIR *d = opendir(pk->current_dir);
-    if (!d) {
+    if (!shimmy_fs_is_dir(pk->current_dir) || !shimmy_fs_list(pk->current_dir, picker_add_entry, pk))
         pk->note = "This folder cannot be read.";
-        return;
-    }
-
-    struct dirent *ent;
-    while ((ent = readdir(d)) != NULL) {
-        if (ent->d_name[0] == '.')
-            continue;
-        char full[SHIMMY_PATH_MAX];
-        int n = snprintf(full, sizeof full, "%s/%s", pk->current_dir, ent->d_name);
-        if (n <= 0 || (size_t)n >= sizeof full)
-            continue;
-        struct stat st;
-        if (stat(full, &st) != 0 || !S_ISDIR(st.st_mode))
-            continue;
-        if (pk->entry_count == PICKER_MAX_ENTRIES) {
-            pk->note = "This folder holds more than fits here. Type the path instead.";
-            break;
-        }
-        snprintf(pk->entries[pk->entry_count].name, sizeof pk->entries[0].name, "%s", ent->d_name);
-        pk->entry_count++;
-    }
-    closedir(d);
 
     if (pk->entry_count > 1)
         qsort(pk->entries, (size_t)pk->entry_count, sizeof(PickerEntry), cmp_picker_entries);
@@ -171,13 +163,12 @@ static void picker_start_dir(const char *start_path, char *dir, size_t cap)
 {
     dir[0] = '\0';
     if (start_path && start_path[0]) {
-        struct stat st;
         snprintf(dir, cap, "%s", start_path);
-        if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        if (!shimmy_fs_is_dir(dir)) {
             char *slash = strrchr(dir, '/');
             if (slash && slash != dir) {
                 *slash = '\0';
-                if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode))
+                if (!shimmy_fs_is_dir(dir))
                     dir[0] = '\0';
             } else {
                 dir[0] = '\0';

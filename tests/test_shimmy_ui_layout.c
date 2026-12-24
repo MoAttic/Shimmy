@@ -83,6 +83,7 @@ static void test_anchors(void)
     check(rect_is(r, 0.7, 0.7, 0.2, 0.1), "bottom right");
     r = shimmy_ui_corner_anchor(area, SHIMMY_UI_CORNER_TOP_LEFT, 5.0, 5.0);
     check(rect_is(r, 0.1, 0.2, 0.8, 0.6), "oversize limited to area");
+    /* NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange): the test passes no corner on purpose. */
     r = shimmy_ui_corner_anchor(area, (ShimmyUiCorner)99, 0.2, 0.1);
     check(rect_is(r, 0.0, 0.0, 0.0, 0.0), "unknown corner is empty");
     r = shimmy_ui_corner_anchor(area, SHIMMY_UI_CORNER_TOP_LEFT, -1.0, 0.1);

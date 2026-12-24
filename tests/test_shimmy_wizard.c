@@ -7,18 +7,13 @@
 #include "shimmy/desktop.h"
 #include "shimmy/wizard.h"
 #include "shimmy/paths.h"
+#include "memfs.h"
 #include "shimmy_fs.h"
 #include "shimmy_wizard_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <unistd.h>
-#endif
 
 static void check(bool cond, const char *msg)
 {
@@ -49,14 +44,12 @@ static const uint8_t game_icon_png[] = {
 static void check_shortcut_icon(const char *icon_path)
 {
     size_t len = strlen(icon_path);
-    uint8_t head[30] = {0};
-    FILE *f = fopen(icon_path, "rb");
-    check(f != NULL, "shortcut icon file exists");
-    size_t n = fread(head, 1, sizeof head, f);
-    fclose(f);
+    uint8_t *head = NULL;
+    size_t n = 0;
+    check(shimmy_fs_read_all(icon_path, 4096, &head, &n), "shortcut icon file exists");
 #if defined(_WIN32)
     check(len > 4 && strcmp(icon_path + len - 4, ".ico") == 0, "Windows shortcut icon is an .ico");
-    check(n == sizeof head && head[0] == 0 && head[1] == 0 && head[2] == 1 && head[3] == 0 &&
+    check(n > 30 && head[0] == 0 && head[1] == 0 && head[2] == 1 && head[3] == 0 &&
               head[4] == 1 && head[5] == 0,
           "Windows shortcut icon has an ICONDIR with one image");
     check(head[22] == 137 && head[23] == 'P' && head[24] == 'N' && head[25] == 'G',
@@ -66,6 +59,7 @@ static void check_shortcut_icon(const char *icon_path)
     check(n >= 4 && head[0] == 137 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G',
           "Linux shortcut icon is PNG bytes");
 #endif
+    free(head);
 }
 
 static bool mock_install_bin(const ShimmyGameDescriptor *desc,
@@ -81,14 +75,7 @@ static bool mock_install_bin(const ShimmyGameDescriptor *desc,
         snprintf(err, err_cap, "bad binary path");
         return false;
     }
-    FILE *f = fopen(bin_path, "wb");
-    if (!f) {
-        snprintf(err, err_cap, "cannot create binary");
-        return false;
-    }
-    fputs("GAMEBIN", f);
-    fclose(f);
-    return true;
+    return shimmy_fs_write(bin_path, "GAMEBIN", 7, err, err_cap);
 }
 
 static bool mock_register_shortcuts(const ShimmyGameDescriptor *desc,
@@ -223,15 +210,6 @@ static void on_prog(int pct, const char *stage, void *userdata)
     (void)stage;
     MockCtx *ctx = (MockCtx *)userdata;
     ctx->last_progress = pct;
-}
-
-static bool file_exists(const char *path)
-{
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return false;
-    fclose(f);
-    return true;
 }
 
 static void join2(char *out, size_t cap, const char *a, const char *b)
@@ -394,7 +372,7 @@ static void test_installer_main(const char *tmp_root)
           "silent flags without --uninstall still uninstall");
     char marker[700];
     join2(marker, sizeof marker, dir, SHIMMY_PORTABLE_MARKER);
-    check(!file_exists(marker), "the portable install was removed");
+    check(!shimmy_fs_exists(marker),"the portable install was removed");
 
     check(shimmy_installer_main(NULL, 1, no_args) == 2, "NULL descriptor answers 2");
     shimmy_installer_set_gui_runner(NULL);
@@ -429,15 +407,8 @@ static void test_folder_field_and_publish(const char *tmp_root)
 
 int main(void)
 {
-    char tmp_root[512];
-#if defined(_WIN32)
-    char base[256];
-    GetTempPathA(sizeof base, base);
-    snprintf(tmp_root, sizeof tmp_root, "%sshimmy_wizard_test_%lu", base, (unsigned long)GetCurrentProcessId());
-#else
-    snprintf(tmp_root, sizeof tmp_root, "/tmp/shimmy_wizard_test_%lu", (unsigned long)getpid());
-#endif
-    shimmy_fs_remove_tree(tmp_root, NULL, 0);
+    static const char tmp_root[] = MEMFS_ROOT;
+    memfs_start();
 
     static const char *const preserved[] = {"saves", "settings.ini"};
 
@@ -468,10 +439,8 @@ int main(void)
     check(shimmy_desktop_mkdir_p(save_dir, err, sizeof err), "mkdir seeded saves");
     char save_file[700];
     snprintf(save_file, sizeof save_file, "%s/slot0.sav", save_dir);
-    FILE *sf = fopen(save_file, "wb");
-    check(sf != NULL, "seed save file");
-    fputs("PLAYER_PROGRESS_99", sf);
-    fclose(sf);
+    static const char progress[] = "PLAYER_PROGRESS_99";
+    check(shimmy_fs_write(save_file, progress, sizeof progress - 1, err, sizeof err), "seed save file");
 
     ShimmyWizardState st;
     shimmy_wizard_init(&st, &desc);
@@ -499,13 +468,9 @@ int main(void)
     check(shimmy_read_version_file(tmp_root, updated_ver, sizeof updated_ver), "read updated version.txt");
     check(strcmp(updated_ver, "2.0.0") == 0, "version.txt updated to 2.0.0");
 
-    char save_buf[64] = {0};
-    sf = fopen(save_file, "rb");
-    check(sf != NULL, "reopen preserved save file");
-    size_t n = fread(save_buf, 1, sizeof save_buf - 1, sf);
-    fclose(sf);
-    save_buf[n] = '\0';
-    check(strcmp(save_buf, "PLAYER_PROGRESS_99") == 0, "player save preserved during upgrade");
+    char save_buf[64];
+    check(shimmy_fs_read_text(save_file, save_buf, sizeof save_buf) > 0 && strcmp(save_buf, progress) == 0,
+          "player save preserved during upgrade");
 
     /* Verify launch callback */
     check(shimmy_wizard_launch_installed_game(&st), "launch installed game succeeds");
@@ -523,7 +488,7 @@ int main(void)
     test_folder_field_and_publish(tmp_root);
 
     shimmy_wizard_destroy(&st);
-    shimmy_fs_remove_tree(tmp_root, NULL, 0);
+    memfs_stop();
     puts("shimmy_wizard tests passed.");
     return 0;
 }

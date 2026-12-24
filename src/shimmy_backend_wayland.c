@@ -976,10 +976,13 @@ static ShimmyLinuxWindow *wl_open_window(const ShimmyLinuxWindowConfig *cfg, cha
     }
     w->registry = wl_display_get_registry(w->display);
     wl_registry_add_listener(w->registry, &registry_listener, w);
-    if (wl_display_roundtrip(w->display) < 0 || wl_display_roundtrip(w->display) < 0) {
-        snprintf(err, err_cap, "compositor closed the connection during setup");
-        wl_close_window(w);
-        return NULL;
+    /* The first pass names the globals and the second delivers their first events. */
+    for (int pass = 0; pass < 2; ++pass) {
+        if (wl_display_roundtrip(w->display) < 0) {
+            snprintf(err, err_cap, "compositor closed the connection during setup");
+            wl_close_window(w);
+            return NULL;
+        }
     }
     if (!w->compositor || !w->shm || !w->wm_base) {
         snprintf(err, err_cap, "compositor lacks %s", !w->compositor ? "wl_compositor"

@@ -147,11 +147,11 @@ size_t shimmy_release_name(const ShimmyReleaseName *spec, char *out, size_t cap,
         *error = SHIMMY_REL_ERR_ARGUMENT;
         return 0;
     }
-    if (!product_span_ok(spec->product, spec->product_len)) {
+    if (!spec->product || !product_span_ok(spec->product, spec->product_len)) {
         *error = SHIMMY_REL_ERR_PRODUCT;
         return 0;
     }
-    if (!version_span_ok(spec->version, spec->version_len)) {
+    if (!spec->version || !version_span_ok(spec->version, spec->version_len)) {
         *error = SHIMMY_REL_ERR_VERSION;
         return 0;
     }
@@ -444,7 +444,7 @@ static uint32_t rotr(uint32_t x, unsigned n)
 static void sha_block(ShimmySha256 *ctx, const uint8_t *p)
 {
     uint32_t w[64];
-    for (int i = 0; i < 16; ++i)
+    for (size_t i = 0; i < 16; ++i)
         w[i] = ((uint32_t)p[4 * i] << 24) | ((uint32_t)p[4 * i + 1] << 16) | ((uint32_t)p[4 * i + 2] << 8) |
                (uint32_t)p[4 * i + 3];
     for (int i = 16; i < 64; ++i) {

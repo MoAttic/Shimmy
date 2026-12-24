@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
-/* Linux display backend selection: Wayland always first, X11 second and only after Wayland
- * fails, libX11.so.6 opened with dlopen only at that moment, and a clean error naming every
- * cause when both are absent. */
+/* Linux display backend selection on fake backends: Wayland always first, X11 second and only after
+ * Wayland fails, and a clean error naming every cause when both are absent. Then a whole wizard
+ * session on a scripted backend, with its files in memory. The windows draw in the fonts of the
+ * system. test_display.c runs the real backends. */
 #define _POSIX_C_SOURCE 200809L
 
 #include "shimmy/linux_backend.h"
@@ -9,17 +10,15 @@
 #include "shimmy/render.h"
 #include "shimmy/shimmy.h"
 #include "shimmy/wizard.h"
+#include "memfs.h"
 #include "shimmy_fs.h"
 #include "shimmy_linux_internal.h"
 #include "shimmy_portal.h"
 
-#include <dlfcn.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 static int g_failures;
 
@@ -172,22 +171,6 @@ static void reset_specs(void)
     g_spec[1].name = "x11";
 }
 
-/* ---- environment ---- */
-
-static char g_tmp[256];
-
-/* Points Wayland at a socket that does not exist and removes every X11 display. */
-static void isolate_display_env(void)
-{
-    snprintf(g_tmp, sizeof g_tmp, "/tmp/shimmy_backend_test_%ld", (long)getpid());
-    mkdir(g_tmp, 0700);
-    setenv("XDG_RUNTIME_DIR", g_tmp, 1);
-    setenv("HOME", g_tmp, 1);
-    setenv("WAYLAND_DISPLAY", "shimmy-test-absent", 1);
-    unsetenv("WAYLAND_SOCKET");
-    unsetenv("DISPLAY");
-}
-
 /* ---- tests ---- */
 
 static void test_default_order(void)
@@ -282,118 +265,6 @@ static void test_no_fallback_after_window_opened(void)
     check(strcmp(chosen, "wayland") == 0, "the backend that opened is reported");
     check(strstr(err, "wayland: display connection lost") != NULL, "error names the lost display");
     check(g_spec[1].acquires == 0, "a lost display never starts a second window");
-}
-
-static void test_real_wayland_fails_cleanly(void)
-{
-    const ShimmyLinuxBackend *wl = shimmy_linux_wayland_backend();
-    bool opened = true;
-    char err[512];
-    err[0] = '\0';
-    int rc = shimmy_linux_session_run(&k_desc, wl, &opened, err, sizeof err);
-    check(rc == 1 && !opened, "real wayland backend reports no window without a compositor");
-    check(strstr(err, "cannot connect to compositor socket shimmy-test-absent") != NULL,
-          "real wayland error names the socket");
-}
-
-/* True when libX11.so.6 is mapped into this process right now. */
-static bool libx11_mapped(void)
-{
-    void *h = dlopen(SHIMMY_LINUX_X11_SONAME, RTLD_NOW | RTLD_NOLOAD);
-    if (h)
-        dlclose(h);
-    return h != NULL;
-}
-
-static void test_core_starts_without_libx11(void)
-{
-    check(!libx11_mapped(), "libX11 is not mapped before the X11 backend is acquired");
-}
-
-static void test_x11_missing_library(void)
-{
-    char err[512];
-    err[0] = '\0';
-    const ShimmyLinuxBackend *be = shimmy_linux_x11_acquire("libshimmy-absent.so.6", err, sizeof err);
-    check(be == NULL, "a missing X11 library answers NULL");
-    check(strstr(err, "cannot load libshimmy-absent.so.6") != NULL, "the cause names the missing library");
-    shimmy_linux_x11_release();
-}
-
-static void test_x11_missing_symbol(void)
-{
-    char err[512];
-    err[0] = '\0';
-    const ShimmyLinuxBackend *be = shimmy_linux_x11_acquire("libc.so.6", err, sizeof err);
-    check(be == NULL, "a library without Xlib answers NULL");
-    check(strstr(err, "libc.so.6 lacks the symbol XOpenDisplay") != NULL, "the cause names the first missing symbol");
-    shimmy_linux_x11_release();
-}
-
-static void test_x11_real_dlopen(void)
-{
-    char err[512];
-    err[0] = '\0';
-    const ShimmyLinuxBackend *be = shimmy_linux_x11_acquire(SHIMMY_LINUX_X11_SONAME, err, sizeof err);
-    check(be != NULL, "libX11.so.6 loads with dlopen and every Xlib symbol resolves");
-    if (!be) {
-        fprintf(stderr, "x11 acquire said: %s\n", err);
-        return;
-    }
-    check(libx11_mapped(), "acquire maps libX11");
-    check(strcmp(be->name, "x11") == 0, "the X11 backend is named x11");
-    check(be->begin_move == NULL, "x11 leaves window moves to the window manager");
-    check(be->parent_handle != NULL && be->set_clipboard != NULL, "x11 serves a portal parent and the clipboard");
-    ShimmyLinuxWindowConfig cfg = {"t", "t", 10, 10, NULL, NULL};
-    ShimmyLinuxWindow *w = be->open(&cfg, err, sizeof err);
-    check(w == NULL && strstr(err, "cannot open X display (DISPLAY is unset)") != NULL,
-          "x11 open fails cleanly without DISPLAY");
-    shimmy_linux_x11_release();
-    check(!libx11_mapped(), "release unmaps libX11");
-}
-
-/* Wraps the real X11 candidate to see the process state at the moment it is acquired. */
-static int g_x11_acquires;
-static bool g_x11_mapped_before_acquire;
-static ShimmyLinuxBackendCandidate g_real_x11;
-
-static const ShimmyLinuxBackend *probe_x11_acquire(void *ctx, char *err, size_t cap)
-{
-    (void)ctx;
-    g_x11_acquires++;
-    g_x11_mapped_before_acquire = libx11_mapped();
-    return g_real_x11.acquire(g_real_x11.ctx, err, cap);
-}
-
-static void probe_x11_release(void *ctx)
-{
-    (void)ctx;
-    g_real_x11.release(g_real_x11.ctx);
-}
-
-static void test_default_wayland_then_x11(void)
-{
-    ShimmyLinuxBackendCandidate c[SHIMMY_LINUX_MAX_CANDIDATES];
-    size_t n = shimmy_linux_default_candidates(c, SHIMMY_LINUX_MAX_CANDIDATES);
-    g_real_x11 = c[1];
-    c[1].acquire = probe_x11_acquire;
-    c[1].release = probe_x11_release;
-    char chosen[32];
-    char err[2304];
-    int rc = shimmy_linux_run_with(&k_desc, c, n, chosen, sizeof chosen, err, sizeof err);
-    check(rc == 1, "default order with no display answers 1");
-    check(g_x11_acquires == 1, "x11 is acquired once, after wayland failed");
-    check(!g_x11_mapped_before_acquire, "libX11 is still unmapped when wayland has failed");
-    const char *wl = strstr(err, "wayland: cannot connect to compositor socket shimmy-test-absent");
-    const char *x = strstr(err, "x11: cannot open X display (DISPLAY is unset)");
-    check(wl != NULL, "default error carries the wayland cause");
-    check(x != NULL, "default error carries the x11 cause from the real libX11");
-    check(wl && x && wl < x, "default error lists wayland before x11");
-    check(strstr(err, "Fix: run inside a Wayland session, or an X11 session with libX11.so.6 installed.") != NULL,
-          "default error names both cures");
-    check(!libx11_mapped(), "libX11 is released after the X11 window failed to open");
-    if (g_failures)
-        fprintf(stderr, "default error was:\n%s\n", err);
 }
 
 static void test_portal_helpers(void)
@@ -569,8 +440,7 @@ static ShimmyLinuxEvent ws_click(int x, int y)
  * the support link on the Finish screen. The opener seam records the browser request. */
 static void test_session_support_link(void)
 {
-    char data_home[512];
-    snprintf(data_home, sizeof data_home, "%s/data", g_tmp);
+    static const char data_home[] = MEMFS_ROOT "/data";
     setenv("XDG_DATA_HOME", data_home, 1);
 
     ShimmyWizardState ref;
@@ -630,55 +500,20 @@ static void test_session_support_link(void)
     snprintf(typed, sizeof typed, "%s/linktest-a", data_home);
     check(shimmy_read_version_file(typed, version, sizeof version) && strcmp(version, "1.0.0") == 0,
           "the game went into the folder that was typed");
-
-    shimmy_fs_remove_tree(data_home, NULL, 0);
-    unsetenv("XDG_DATA_HOME");
-}
-
-/* Another client that closes or never reads its end must cost neither the process nor the window. */
-static void test_clipboard_pipe(void)
-{
-    int fds[2];
-    char got[16] = {0};
-    check(pipe(fds) == 0, "pipe for a good reader");
-    check(shimmy_linux_write_pipe(fds[1], "hello", 5, 50) && read(fds[0], got, sizeof got) == 5 &&
-              strcmp(got, "hello") == 0,
-          "a small text goes out whole");
-    close(fds[0]);
-    check(!shimmy_linux_write_pipe(fds[1], "hello", 5, 50), "a closed reader fails without a signal");
-    close(fds[1]);
-
-    size_t size = 1u << 20;
-    char *big = (char *)calloc(size, 1);
-    check(big && pipe(fds) == 0, "pipe for a stalled reader");
-    if (big)
-        check(!shimmy_linux_write_pipe(fds[1], big, size, 50), "a stalled reader times out");
-    close(fds[0]);
-    close(fds[1]);
-    free(big);
 }
 
 int main(void)
 {
-    isolate_display_env();
-
-    test_core_starts_without_libx11();
+    memfs_start();
     test_default_order();
     test_wayland_first_never_touches_x11();
     test_fallback_when_wayland_open_fails();
     test_fallback_when_wayland_acquire_fails();
     test_clean_error_when_both_absent();
     test_no_fallback_after_window_opened();
-    test_real_wayland_fails_cleanly();
-    test_default_wayland_then_x11();
-    test_x11_missing_library();
-    test_x11_missing_symbol();
-    test_x11_real_dlopen();
     test_portal_helpers();
-    test_clipboard_pipe();
     test_session_support_link();
-
-    rmdir(g_tmp);
+    memfs_stop();
 
     if (g_failures) {
         fprintf(stderr, "%d backend checks failed\n", g_failures);

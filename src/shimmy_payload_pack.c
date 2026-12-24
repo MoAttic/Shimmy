@@ -93,7 +93,7 @@ static int dist_code_of(unsigned dist)
     if (dist <= 4)
         return (int)dist - 1;
     unsigned d = dist - 1;
-    int n = 0;
+    int n = 2; /* d is 4 or more, so its top bit is bit 2 or above. */
     while ((d >> (n + 1)) != 0)
         n++;
     return 2 * n + (int)((d >> (n - 1)) & 1u);

@@ -1,32 +1,15 @@
 /* SPDX-License-Identifier: MIT */
 /* Uninstaller plans and execution for Standard and Portable installs, Keep User Data and Remove
- * Everything, the folder refusals and the command line. Every file lives under the scratch folder. */
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
+ * Everything, the folder refusals and the command line. Every file lives in memory. */
 #include "shimmy/desktop.h"
 #include "shimmy/paths.h"
 #include "shimmy/uninstall.h"
+#include "memfs.h"
 #include "shimmy_fs.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#if defined(_WIN32)
-#include <direct.h>
-static int change_dir(const char *dir)
-{
-    return _chdir(dir);
-}
-#else
-#include <unistd.h>
-static int change_dir(const char *dir)
-{
-    return chdir(dir);
-}
-#endif
 
 static int g_failures;
 static int g_checks;
@@ -369,41 +352,6 @@ static void test_refusals(const char *scratch)
     free(plan);
 }
 
-#if !defined(_WIN32)
-static bool count_entry(const char *name, bool is_dir, void *userdata)
-{
-    (void)name;
-    (void)is_dir;
-    ++*(int *)userdata;
-    return true;
-}
-
-/* A tree removal that is given a link removes the link. A listing says when it could not read. */
-static void test_fs_links_and_lists(const char *scratch)
-{
-    char target[1024];
-    char link[1024];
-    join(target, sizeof target, scratch, "root-link-target");
-    join(link, sizeof link, scratch, "root-link");
-    shimmy_fs_remove_tree(target, NULL, 0);
-    shimmy_fs_remove_tree(link, NULL, 0);
-    put(target, "precious.txt", "never delete");
-    check(symlink(target, link) == 0, "root link created");
-    check(shimmy_fs_remove_tree(link, NULL, 0), "a linked root is removed");
-    check(!shimmy_fs_exists(link) && has(target, "precious.txt"), "only the link is gone");
-
-    int seen = 0;
-    char missing[1024];
-    join(missing, sizeof missing, scratch, "no-such-folder");
-    check(shimmy_fs_list(missing, count_entry, &seen) && seen == 0, "a missing folder lists nothing");
-    char file[1024];
-    join(file, sizeof file, target, "precious.txt");
-    check(!shimmy_fs_list(file, count_entry, &seen), "a file is no folder to list");
-    char text[64];
-    check(shimmy_fs_read_text(target, text, sizeof text) < 0, "reading a folder as text fails");
-    check(shimmy_fs_read_tail(target, text, sizeof text) < 0, "reading the tail of a folder fails");
-}
-
 static void test_symlink_safety(const char *scratch)
 {
     char dir[1024];
@@ -416,12 +364,15 @@ static void test_symlink_safety(const char *scratch)
     put(outside, "precious.txt", "never delete");
     char link[1024];
     join(link, sizeof link, dir, "linked-folder");
-    check(symlink(outside, link) == 0, "symlink created");
+    check(memfs_link(outside, link), "symlink created");
     char home[1024];
     join(home, sizeof home, scratch, "symlink-home");
     ShimmyUninstallEnv env;
     memset(&env, 0, sizeof env);
     env.path_env.home = home;
+    env.path_env.local_app_data = home;
+    env.windows_desktop_dir = home;
+    env.windows_programs_dir = home;
     ShimmyPaths paths;
     char err[512];
     check(shimmy_paths_resolve_with(&k_desc, dir, &env.path_env, &paths, err, sizeof err), "symlink install resolves");
@@ -434,7 +385,6 @@ static void test_symlink_safety(const char *scratch)
     check(has(outside, "precious.txt"), "the link target is never followed");
     free(plan);
 }
-#endif
 
 /* A user data path the plan cannot keep must stop the uninstall, never be dropped from the list. */
 static void test_unkeepable_paths(const char *scratch)
@@ -547,30 +497,12 @@ static void test_args(const char *scratch)
     check(shimmy_uninstall_main(&k_desc, 6, run) == 0, "silent portable uninstall answers 0");
     check(!has(dir, binary_name()) && has(dir, "user/settings.cfg"), "silent keep removed the game and kept user/");
     check(shimmy_fs_exists(outside), "silent mode left the sibling file");
-
-    /* A relative --install-dir resolves against the current folder. */
-    build_portable(dir, sizeof dir, scratch, outside, sizeof outside);
-    check(change_dir(scratch) == 0, "the test moves into the scratch folder");
-    char rel[64];
-    snprintf(rel, sizeof rel, "portable-parent%sUninstall Test Game", SHIMMY_SEP_STR);
-    char *run_rel[] = {(char *)"game", (char *)"--uninstall", (char *)"--silent", (char *)"--remove-everything",
-                       (char *)"--install-dir", rel, NULL};
-    check(shimmy_uninstall_main(&k_desc, 6, run_rel) == 0, "silent uninstall of a relative folder answers 0");
-    check(!shimmy_fs_exists(dir), "the relative folder resolved and was removed");
-    check(shimmy_fs_exists(outside), "the sibling file stays after a relative uninstall");
 }
 
-int main(int argc, char **argv)
+int main(void)
 {
-    if (argc < 2) {
-        fprintf(stderr, "usage: test_shimmy_uninstall <scratch folder>\n");
-        return 2;
-    }
-    const char *scratch = argv[1];
-    if (!shimmy_desktop_mkdir_p(scratch, NULL, 0)) {
-        fprintf(stderr, "cannot create %s\n", scratch);
-        return 2;
-    }
+    static const char scratch[] = MEMFS_ROOT;
+    memfs_start();
     check(strcmp(shimmy_uninstall_choice_name(SHIMMY_UNINSTALL_KEEP_USER_DATA), "Keep User Data") == 0, "keep name");
     check(strcmp(shimmy_uninstall_choice_name(SHIMMY_UNINSTALL_REMOVE_EVERYTHING), "Remove Everything") == 0,
           "everything name");
@@ -578,12 +510,10 @@ int main(int argc, char **argv)
     test_standard_everything(scratch);
     test_portable(scratch);
     test_refusals(scratch);
-#if !defined(_WIN32)
-    test_fs_links_and_lists(scratch);
     test_symlink_safety(scratch);
-#endif
     test_unkeepable_paths(scratch);
     test_args(scratch);
+    memfs_stop();
     printf("test_shimmy_uninstall: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

@@ -68,7 +68,7 @@ void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
         if (id && id == e->gaxis.which && e->gaxis.axis < SDL_GAMEPAD_AXIS_COUNT) {
-            input->axes[e->gaxis.axis] = e->gaxis.value / (e->gaxis.value < 0 ? 32768.f : 32767.f);
+            input->axes[e->gaxis.axis] = (float)e->gaxis.value / (e->gaxis.value < 0 ? 32768.f : 32767.f);
             if (SDL_abs(e->gaxis.value) > 8000)
                 input->prompt = family(input->pad);
         }
@@ -98,6 +98,8 @@ void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         memset(input->keys, 0, sizeof input->keys);
         input->mouse = 0;
+        break;
+    default:
         break;
     }
 }

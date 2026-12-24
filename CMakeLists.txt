@@ -17,7 +17,7 @@ function(shimmy_warnings target)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /D_CRT_SECURE_NO_WARNINGS)
     else()
-        target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
 endfunction()
 
@@ -72,7 +72,7 @@ if(EMSCRIPTEN)
     include(CTest)
     if(BUILD_TESTING)
         find_program(SHIMMY_NODE node HINTS "$ENV{EMSDK_NODE}")
-        add_executable(shimmy_smoke_node tests/web/smoke.c)
+        add_executable(shimmy_smoke_node integration/web/smoke.c)
         target_link_libraries(shimmy_smoke_node PRIVATE shimmy_runtime)
         set_target_properties(shimmy_smoke_node PROPERTIES SUFFIX ".js")
         target_link_options(shimmy_smoke_node PRIVATE -sWASMFS=1 -sFORCE_FILESYSTEM=1 -sNODERAWFS=0 -sEXIT_RUNTIME=0 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2)
@@ -83,7 +83,7 @@ if(EMSCRIPTEN)
             message(WARNING "node is not found, so the smoke test does not run. Set EMSDK_NODE or SHIMMY_NODE.")
         endif()
     endif()
-    add_executable(shimmy_smoke_web tests/web/smoke.c)
+    add_executable(shimmy_smoke_web integration/web/smoke.c)
     target_link_libraries(shimmy_smoke_web PRIVATE shimmy_runtime)
     shimmy_add_web_bundle(TARGET shimmy_smoke_web TITLE "Shimmy smoke" INBOX_ACCEPT ".bin")
     # emrun prints what the page prints and ends with its exit code.
@@ -100,6 +100,7 @@ set(SHIMMY_SOURCES
     src/shimmy_manifest.c
     src/shimmy_png.c
     src/shimmy_fs.c
+    src/shimmy_fs_system.c
     src/shimmy_paths.c
     src/shimmy_crash.c
     src/shimmy_crash_record.c
@@ -271,15 +272,42 @@ include(cmake/ShimmyPortableArchive.cmake)
 
 include(CTest)
 if(BUILD_TESTING)
-    function(shimmy_add_c_test test_name source_file)
-        add_executable(${test_name} ${source_file})
-        # The tests also reach the internal helpers.
-        target_include_directories(${test_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(${test_name} PRIVATE shimmy)
-        shimmy_warnings(${test_name})
-        add_test(NAME ${test_name} COMMAND ${test_name} ${ARGN})
+    # A unit test touches no disk, process or display, so a tenth of a second is plenty. A sanitizer
+    # makes a program many times slower, so there the limit of the test preset applies.
+    function(shimmy_unit_test test_name)
+        set_tests_properties(${test_name} PROPERTIES LABELS unit)
+        if(NOT CMAKE_C_FLAGS MATCHES "-fsanitize=")
+            set_tests_properties(${test_name} PROPERTIES TIMEOUT 0.1)
+        endif()
     endfunction()
 
+    # The files of the unit tests live in memory. The tests also reach the internal helpers.
+    add_library(shimmy_memfs STATIC tests/memfs.c)
+    target_include_directories(shimmy_memfs PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(shimmy_memfs PUBLIC shimmy)
+    shimmy_warnings(shimmy_memfs)
+
+    function(shimmy_add_c_test test_name source_file)
+        add_executable(${test_name} ${source_file})
+        target_link_libraries(${test_name} PRIVATE shimmy_memfs)
+        shimmy_warnings(${test_name})
+        add_test(NAME ${test_name} COMMAND ${test_name})
+        shimmy_unit_test(${test_name})
+    endfunction()
+
+    # An integration test runs the library on the real system: files, processes, displays and tools.
+    # Each one writes only under its own scratch folder in the build tree.
+    set(SHIMMY_TEST_SCRATCH "${CMAKE_CURRENT_BINARY_DIR}/test-scratch")
+    function(shimmy_add_integration_test test_name source_file)
+        add_executable(${test_name} ${source_file})
+        target_link_libraries(${test_name} PRIVATE shimmy_memfs)
+        shimmy_warnings(${test_name})
+        add_test(NAME ${test_name} COMMAND ${test_name} ${ARGN})
+        set_tests_properties(${test_name} PROPERTIES LABELS integration)
+    endfunction()
+
+    shimmy_add_c_test(test_shimmy_fs tests/test_shimmy_fs.c)
+    shimmy_add_integration_test(integration_files integration/test_files.c "${SHIMMY_TEST_SCRATCH}/files")
     shimmy_add_c_test(test_shimmy_version tests/test_shimmy_version.c)
     shimmy_add_c_test(test_shimmy_release tests/test_shimmy_release.c)
     # The release helper prints canonical names and globs, and refuses a desktop name with no moniker.
@@ -333,6 +361,9 @@ if(BUILD_TESTING)
     shimmy_add_c_test(test_shimmy_wizard tests/test_shimmy_wizard.c)
     shimmy_add_c_test(test_shimmy_png tests/test_shimmy_png.c)
     shimmy_add_c_test(test_shimmy_payload tests/test_shimmy_payload.c)
+    # The same checks on a megabyte and ten times the damaged streams take longer than a unit test may.
+    add_test(NAME integration_payload_soak COMMAND test_shimmy_payload 1048576 3000)
+    set_tests_properties(integration_payload_soak PROPERTIES LABELS integration)
     if(TARGET shimmy_payload)
         # The packer command line round trips a real file, and gzip itself accepts the stream.
         add_test(NAME test_shimmy_payload_cli COMMAND ${CMAKE_COMMAND}
@@ -341,8 +372,6 @@ if(BUILD_TESTING)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/shimmy_payload_cli_test.cmake")
     endif()
 
-    # Each engine test writes only under its own scratch folder in the build tree.
-    set(SHIMMY_TEST_SCRATCH "${CMAKE_CURRENT_BINARY_DIR}/test-scratch")
     # A port shaped consumer project checks SHIMMY_LINUX_DEB_RECOMMENDS in its scope and
     # shimmy_patch_sdl3_wayland on a stand in SDL3 target, then runs the patched lookup.
     if(NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_VERSION VERSION_LESS 3.18)
@@ -373,24 +402,36 @@ if(BUILD_TESTING)
         add_executable(test_shimmy_runtime tests/test_shimmy_runtime.c)
         target_link_libraries(test_shimmy_runtime PRIVATE shimmy_runtime)
         shimmy_warnings(test_shimmy_runtime)
-        file(MAKE_DIRECTORY "${SHIMMY_TEST_SCRATCH}/runtime")
         add_test(NAME test_shimmy_runtime COMMAND test_shimmy_runtime)
-        set_tests_properties(test_shimmy_runtime PROPERTIES
+        shimmy_unit_test(test_shimmy_runtime)
+        add_executable(integration_runtime integration/test_runtime.c)
+        target_link_libraries(integration_runtime PRIVATE shimmy_runtime)
+        shimmy_warnings(integration_runtime)
+        file(MAKE_DIRECTORY "${SHIMMY_TEST_SCRATCH}/runtime")
+        add_test(NAME integration_runtime COMMAND integration_runtime)
+        set_tests_properties(integration_runtime PROPERTIES
+            LABELS integration
             WORKING_DIRECTORY "${SHIMMY_TEST_SCRATCH}/runtime"
             ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
     endif()
-    if(SHIMMY_BUILD_RUNTIME)
-        add_executable(test_shimmy_runtime_cpu tests/test_shimmy_runtime_cpu.c)
-        target_link_libraries(test_shimmy_runtime_cpu PRIVATE shimmy_runtime)
-    else()
-        add_executable(test_shimmy_runtime_cpu tests/test_shimmy_runtime_cpu.c runtime/src/cpu_budget.c)
-        target_include_directories(test_shimmy_runtime_cpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-        if(WIN32)
-            target_compile_definitions(test_shimmy_runtime_cpu PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+    # The CPU budget needs no SDL, so its tests compile the source directly without the runtime.
+    add_executable(test_shimmy_runtime_cpu tests/test_shimmy_runtime_cpu.c)
+    add_executable(integration_cpu_probe integration/test_cpu_probe.c)
+    foreach(shimmy_cpu_test test_shimmy_runtime_cpu integration_cpu_probe)
+        if(SHIMMY_BUILD_RUNTIME)
+            target_link_libraries(${shimmy_cpu_test} PRIVATE shimmy_runtime)
+        else()
+            target_sources(${shimmy_cpu_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/cpu_budget.c")
+            target_include_directories(${shimmy_cpu_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+            if(WIN32)
+                target_compile_definitions(${shimmy_cpu_test} PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+            endif()
         endif()
-    endif()
-    shimmy_warnings(test_shimmy_runtime_cpu)
-    add_test(NAME test_shimmy_runtime_cpu COMMAND test_shimmy_runtime_cpu)
+        shimmy_warnings(${shimmy_cpu_test})
+        add_test(NAME ${shimmy_cpu_test} COMMAND ${shimmy_cpu_test})
+    endforeach()
+    shimmy_unit_test(test_shimmy_runtime_cpu)
+    set_tests_properties(integration_cpu_probe PROPERTIES LABELS integration)
     # The layout math is pure C11, so its test compiles the source directly with no SDL.
     add_executable(test_shimmy_ui_layout tests/test_shimmy_ui_layout.c runtime/src/ui_layout.c)
     target_include_directories(test_shimmy_ui_layout PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -399,25 +440,29 @@ if(BUILD_TESTING)
     endif()
     shimmy_warnings(test_shimmy_ui_layout)
     add_test(NAME test_shimmy_ui_layout COMMAND test_shimmy_ui_layout)
-    shimmy_add_c_test(test_shimmy_paths tests/test_shimmy_paths.c "${SHIMMY_TEST_SCRATCH}/paths")
+    shimmy_unit_test(test_shimmy_ui_layout)
+    shimmy_add_c_test(test_shimmy_paths tests/test_shimmy_paths.c)
     if(UNIX)
-        # These tests drive POSIX folders, environment and shell tools, so they run on Unix only.
-        shimmy_add_c_test(test_shimmy_manifest tests/test_shimmy_manifest.c "${SHIMMY_TEST_SCRATCH}/manifest")
-        shimmy_add_c_test(test_shimmy_portable_archive tests/test_shimmy_portable_archive.c
+        # The manifest test writes its paths with '/', and the archive test drives a shell.
+        shimmy_add_c_test(test_shimmy_manifest tests/test_shimmy_manifest.c)
+        shimmy_add_integration_test(integration_portable_archive integration/test_portable_archive.c
             "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyPortableArchive.cmake"
             "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${SHIMMY_TEST_SCRATCH}/portable-archive")
     endif()
-    shimmy_add_c_test(test_shimmy_crash tests/test_shimmy_crash.c "${SHIMMY_TEST_SCRATCH}/crash")
-    shimmy_add_c_test(test_shimmy_uninstall tests/test_shimmy_uninstall.c "${SHIMMY_TEST_SCRATCH}/uninstall")
-    shimmy_add_c_test(test_shimmy_dialog tests/test_shimmy_dialog.c "${SHIMMY_TEST_SCRATCH}/dialog")
+    shimmy_add_c_test(test_shimmy_crash tests/test_shimmy_crash.c)
+    shimmy_add_integration_test(integration_crash integration/test_crash.c "${SHIMMY_TEST_SCRATCH}/crash")
+    shimmy_add_c_test(test_shimmy_uninstall tests/test_shimmy_uninstall.c)
+    shimmy_add_c_test(test_shimmy_dialog tests/test_shimmy_dialog.c)
     if(SHIMMY_LINUX_GUI)
-        # The Linux renderer, the dialog session on a scripted backend, and backend selection.
-        shimmy_add_c_test(test_shimmy_render tests/test_shimmy_render.c)
-        target_compile_definitions(test_shimmy_dialog PRIVATE SHIMMY_TEST_LINUX_GUI=1)
-        shimmy_add_c_test(test_shimmy_linux_backend tests/test_shimmy_linux_backend.c)
+        # The Linux renderer, dialogs and wizard sessions draw in the fonts of the system.
+        shimmy_add_integration_test(integration_render integration/test_render.c)
+        shimmy_add_integration_test(integration_dialog tests/test_shimmy_dialog.c)
+        target_compile_definitions(integration_dialog PRIVATE SHIMMY_TEST_LINUX_GUI=1)
+        shimmy_add_integration_test(integration_linux_session integration/test_linux_session.c)
+        shimmy_add_integration_test(integration_display integration/test_display.c "${SHIMMY_TEST_SCRATCH}/display")
 
         # The core binaries must run on a system with zero X11 libraries installed.
-        set(SHIMMY_NO_X11_BINARIES $<TARGET_FILE:test_shimmy_linux_backend>)
+        set(SHIMMY_NO_X11_BINARIES $<TARGET_FILE:integration_linux_session>)
         add_test(NAME test_shimmy_core_links_no_x11
             COMMAND ${CMAKE_COMMAND}
                 "-DBINARIES=${SHIMMY_NO_X11_BINARIES}"
@@ -426,7 +471,8 @@ if(BUILD_TESTING)
     endif()
 
     if(TARGET shimmy_pack_run)
-        shimmy_add_c_test(test_shimmy_run_bundle tests/test_shimmy_run_bundle.c $<TARGET_FILE:shimmy_pack_run>)
+        shimmy_add_integration_test(integration_run_bundle integration/test_run_bundle.c
+            $<TARGET_FILE:shimmy_pack_run> "${SHIMMY_TEST_SCRATCH}/run-bundle")
     endif()
 
     if(SHIMMY_BUILD_ANDROID_TESTS AND NOT CMAKE_CROSSCOMPILING)

@@ -43,6 +43,8 @@ static bool read_file_str(const char *path, char *out, size_t cap)
 
 static int run_cmd(const char *cmd)
 {
+    /* A .run bundle is a shell script, so a shell runs it here too. */
+    /* NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c) */
     int rc = system(cmd);
     if (rc == -1)
         return -1;
@@ -75,12 +77,12 @@ static int pack(const char *packer, const char *out, const char *installer, cons
 
 int main(int argc, char **argv)
 {
-    check(argc >= 2, "expected path to shimmy_pack_run executable as argv[1]");
+    check(argc >= 3, "usage: integration_run_bundle <shimmy_pack_run> <scratch folder>");
     const char *packer = argv[1];
 
     char err[256] = {0};
     char tmp_root[512];
-    snprintf(tmp_root, sizeof tmp_root, "/tmp/shimmy_run_test_%lu", (unsigned long)getpid());
+    check(shimmy_fs_copy_path(tmp_root, sizeof tmp_root, argv[2]), "the scratch folder path fits");
     shimmy_fs_remove_tree(tmp_root, NULL, 0);
     check(shimmy_desktop_mkdir_p(tmp_root, err, sizeof err), "create tmp root");
 

@@ -82,7 +82,7 @@ static void test_decode(void)
     broken[1] = 'X';
     check(!shimmy_png_decode(broken, sizeof broken, &rgba, &w, &h), "a bad signature is refused");
     memcpy(broken, k_png_rgba_dynamic, sizeof broken);
-    for (size_t i = 60; i < 120 && i < sizeof broken; ++i)
+    for (size_t i = 60; i < 120; ++i)
         broken[i] ^= 0x5A;
     check(!shimmy_png_decode(broken, sizeof broken, &rgba, &w, &h), "damaged deflate data is refused");
     check(!shimmy_png_decode(NULL, 0, &rgba, &w, &h), "no data is refused");

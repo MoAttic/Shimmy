@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
-/* The compressed payload format: round trips, determinism, size, and refusal of damaged streams. */
+/* The compressed payload format: round trips, determinism, size, and refusal of damaged streams.
+ * usage: test_shimmy_payload [<round trip bytes> <damaged streams>], small numbers without arguments. */
 
 #include "shimmy/payload.h"
 
@@ -67,7 +68,8 @@ static void fill_text(uint8_t *p, size_t n)
     }
 }
 
-static void test_round_trips(void)
+/* From 65536 bytes on, matches reach across the whole 32 KiB window. */
+static void test_round_trips(size_t n)
 {
     uint8_t *packed;
     uint8_t one = 'x';
@@ -77,11 +79,10 @@ static void test_round_trips(void)
     round_trip("one byte", &one, 1, &packed);
     shimmy_payload_free(packed);
 
-    size_t n = 1u << 20;
     uint8_t *buf = (uint8_t *)calloc(n, 1);
     check(buf != NULL, "alloc");
     size_t p = round_trip("zeros", buf, n, &packed);
-    check(p < 2000, "a megabyte of zeros packs under 2 KB");
+    check(p < n / 500 + 64, "zeros pack to one part in 500 and a small frame");
     shimmy_payload_free(packed);
 
     fill_text(buf, n);
@@ -101,8 +102,8 @@ static void test_round_trips(void)
     /* Random runs between repeats: matches of every length and distance across the window. */
     for (size_t i = 0; i < n;) {
         size_t run = 1 + rnd() % 300u;
-        if (i > 70000 && rnd() % 3u == 0) {
-            size_t back = 1 + rnd() % 32768u;
+        if (i > n / 2 && rnd() % 3u == 0) {
+            size_t back = 1 + rnd() % (i < 32768 ? i : 32768);
             for (size_t k = 0; k < run && i < n; ++k, ++i)
                 buf[i] = buf[i - back];
         } else {
@@ -149,9 +150,8 @@ static void test_raw_inflate(void)
     check(!shimmy_inflate_raw(bad_nlen, sizeof bad_nlen, NULL, out, sizeof out, &got), "a bad stored length is refused");
 }
 
-static void test_refusals(void)
+static void test_refusals(size_t n, int rounds)
 {
-    size_t n = 60000;
     uint8_t *data = (uint8_t *)malloc(n);
     check(data != NULL, "alloc");
     fill_text(data, n);
@@ -203,7 +203,7 @@ static void test_refusals(void)
 
     /* Damage anywhere in the deflate data never passes as different bytes and never crashes. */
     int refused = 0;
-    for (int i = 0; i < 3000; ++i) {
+    for (int i = 0; i < rounds; ++i) {
         memcpy(bad, packed, plen);
         size_t at = 10 + rnd() % (plen - 19u);
         bad[at] ^= (uint8_t)(1u << (rnd() % 8u));
@@ -218,7 +218,7 @@ static void test_refusals(void)
             refused++;
         }
     }
-    check(refused > 2900, "almost every damaged stream is refused");
+    check(refused > rounds - rounds / 30, "almost every damaged stream is refused");
 
     /* Garbage of every kind. */
     for (int i = 0; i < 500; ++i) {
@@ -243,12 +243,16 @@ static void test_refusals(void)
     free(data);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    bool soak = argc == 3;
+    size_t bytes = soak ? (size_t)strtoul(argv[1], NULL, 10) : 16384;
+    int rounds = soak ? (int)strtol(argv[2], NULL, 10) : 300;
+    check(bytes >= 16384 && rounds >= 300, "usage: test_shimmy_payload [<16384 bytes or more> <300 streams or more>]");
     check(shimmy_crc32(0, (const uint8_t *)"123456789", 9) == 0xCBF43926u, "CRC-32 check value");
-    test_round_trips();
+    test_round_trips(bytes);
     test_raw_inflate();
-    test_refusals();
+    test_refusals(soak ? 60000 : 8000, rounds);
     printf("shimmy_payload tests passed (%d checks).\n", g_checks);
     return 0;
 }

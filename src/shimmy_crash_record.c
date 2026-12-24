@@ -102,7 +102,7 @@ static void put_hex(Out *o, uint64_t v, int digits)
     tmp[1] = 'x';
     for (int i = 0; i < digits; ++i)
         tmp[2 + i] = hex[(v >> (4 * (digits - 1 - i))) & 15u];
-    put_bytes(o, tmp, (size_t)(2 + digits));
+    put_bytes(o, tmp, (size_t)digits + 2);
 }
 
 static void put_hex_compact(Out *o, uint64_t v)

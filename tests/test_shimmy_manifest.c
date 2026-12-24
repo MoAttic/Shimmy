@@ -1,6 +1,4 @@
 /* SPDX-License-Identifier: MIT */
-#define _POSIX_C_SOURCE 200809L
-
 /* The install manifest and what an install may change: a fresh install, a repeat, an update,
  * Portable to Standard and back, a record that cannot be read, and data the install never touches. */
 
@@ -8,13 +6,13 @@
 #include "shimmy/manifest.h"
 #include "shimmy/paths.h"
 #include "shimmy/wizard.h"
+#include "memfs.h"
 #include "shimmy_fs.h"
 
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 static int g_checks;
 
@@ -26,8 +24,6 @@ static void check(bool cond, const char *msg)
         exit(1);
     }
 }
-
-static char g_scratch[512];
 
 static void path_in(char *out, size_t cap, const char *a, const char *b)
 {
@@ -57,7 +53,7 @@ static bool file_is(const char *path, const char *want)
 static void case_dir(char *out, size_t cap, const char *name)
 {
     char err[256];
-    path_in(out, cap, g_scratch, name);
+    path_in(out, cap, MEMFS_ROOT, name);
     shimmy_fs_remove_tree(out, err, sizeof err);
     check(shimmy_desktop_mkdir_p(out, err, sizeof err), "make the case folder");
 }
@@ -303,22 +299,14 @@ static void test_unreadable_record_is_refused(void)
     }
 }
 
-int main(int argc, char **argv)
+int main(void)
 {
-    if (argc > 1)
-        snprintf(g_scratch, sizeof g_scratch, "%s", argv[1]);
-    else
-        snprintf(g_scratch, sizeof g_scratch, "/tmp/shimmy_manifest_test_%lu", (unsigned long)getpid());
-    char data_home[700];
-    snprintf(data_home, sizeof data_home, "%s/xdg", g_scratch);
-    setenv("XDG_DATA_HOME", data_home, 1);
-
+    memfs_start();
     test_roundtrip_and_refusals();
     test_fresh_repeat_and_update();
     test_portable_to_standard();
     test_unreadable_record_is_refused();
-
-    shimmy_fs_remove_tree(g_scratch, NULL, 0);
+    memfs_stop();
     printf("shimmy_manifest tests passed (%d checks).\n", g_checks);
     return 0;
 }

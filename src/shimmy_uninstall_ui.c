@@ -74,7 +74,7 @@ static ShimmyDialogAfter uninstall_on_button(ShimmyDialogModel *m, int id, Shimm
 }
 
 /* The largest installed icon the sidebar reads. A 256 by 256 RGBA PNG is far smaller. */
-#define SHIMMY_INSTALLED_ICON_MAX (8u * 1024u * 1024u)
+#define SHIMMY_INSTALLED_ICON_MAX ((size_t)8 * 1024 * 1024)
 
 /* Points the sidebar brand at <install_dir>/<id>.png when the install saved one. */
 static void load_installed_icon(ShimmyUninstallDialog *d)

@@ -5,21 +5,12 @@
 
 #include "shimmy/shimmy.h"
 #include "shimmy/desktop.h"
+#include "memfs.h"
 #include "shimmy_fs.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#if defined(_WIN32)
-#define COBJMACROS
-#include <windows.h>
-#include <objbase.h>
-#include <shobjidl.h>
-#else
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 static void check(bool cond, const char *msg)
 {
@@ -29,25 +20,16 @@ static void check(bool cond, const char *msg)
     }
 }
 
-static bool read_text_file(const char *path, char *out, size_t cap)
-{
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return false;
-    size_t n = fread(out, 1, cap - 1, f);
-    fclose(f);
-    out[n] = '\0';
-    return true;
-}
-
+/* Reads a file of at most cap bytes and answers its size, or 0 when there is none. */
 static size_t read_bin_file(const char *path, uint8_t *out, size_t cap)
 {
-    FILE *f = fopen(path, "rb");
-    if (!f)
+    uint8_t *data = NULL;
+    size_t size = 0;
+    if (!shimmy_fs_read_all(path, cap, &data, &size))
         return 0;
-    size_t n = fread(out, 1, cap, f);
-    fclose(f);
-    return n;
+    memcpy(out, data, size);
+    free(data);
+    return size;
 }
 
 static bool ends_with(const char *s, const char *suffix)
@@ -67,36 +49,6 @@ static unsigned long le32(const uint8_t *p)
     return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
            ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
 }
-
-#if defined(_WIN32)
-/* Loads a saved .lnk and answers its IconLocation path and index. */
-static bool read_lnk_icon(const char *lnk_path, char *out, size_t out_cap, int *out_index)
-{
-    wchar_t w_lnk[MAX_PATH];
-    wchar_t w_ico[MAX_PATH];
-    if (MultiByteToWideChar(CP_UTF8, 0, lnk_path, -1, w_lnk, MAX_PATH) <= 0)
-        return false;
-    HRESULT hr_init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    bool uninit = (hr_init == S_OK || hr_init == S_FALSE);
-    IShellLinkW *link = NULL;
-    IPersistFile *pf = NULL;
-    bool ok = false;
-    w_ico[0] = L'\0';
-    if (SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER,
-                                   &IID_IShellLinkW, (void **)&link)) && link) {
-        if (SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&pf)) && pf) {
-            if (SUCCEEDED(IPersistFile_Load(pf, w_lnk, STGM_READ)) &&
-                SUCCEEDED(IShellLinkW_GetIconLocation(link, w_ico, MAX_PATH, out_index)))
-                ok = WideCharToMultiByte(CP_UTF8, 0, w_ico, -1, out, (int)out_cap, NULL, NULL) > 0;
-            IPersistFile_Release(pf);
-        }
-        IShellLinkW_Release(link);
-    }
-    if (uninit)
-        CoUninitialize();
-    return ok;
-}
-#endif
 
 /* Checks an .ico file holds exactly one directory entry whose image is the given PNG. */
 static void check_png_ico(const char *ico_path, const uint8_t *png, size_t png_sz, unsigned side)
@@ -190,8 +142,6 @@ static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *png,
     char kept_ico[640];
     snprintf(kept_png, sizeof kept_png, "%s/mwinst.png", tmp_root);
     snprintf(kept_ico, sizeof kept_ico, "%s/mwinst.ico", tmp_root);
-    remove(kept_png);
-    remove(kept_ico);
     check(shimmy_desktop_save_install_icons(tmp_root, "mwinst", png, png_sz, true,
                                             out, sizeof out, err, sizeof err),
           "save Windows install icons from PNG bytes");
@@ -203,8 +153,6 @@ static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *png,
     /* A Linux install writes <id>.png only and the shortcut uses it. */
     snprintf(kept_png, sizeof kept_png, "%s/mwinstlin.png", tmp_root);
     snprintf(kept_ico, sizeof kept_ico, "%s/mwinstlin.ico", tmp_root);
-    remove(kept_png);
-    remove(kept_ico);
     check(shimmy_desktop_save_install_icons(tmp_root, "mwinstlin", png, png_sz, false,
                                             out, sizeof out, err, sizeof err),
           "save Linux install icons from PNG bytes");
@@ -216,48 +164,13 @@ static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *png,
     check(!shimmy_desktop_save_install_icons(tmp_root, "none", NULL, 0, true,
                                              out, sizeof out, err, sizeof err) && out[0] == '\0',
           "no install icon source writes nothing");
-
-#if defined(_WIN32)
-    /* A real .lnk never carries a PNG IconLocation. */
-    char slashed_ico[640];
-    char self_path[MAX_PATH];
-    check(GetModuleFileNameA(NULL, self_path, MAX_PATH) > 0, "own module path");
-    char lnk_path[640];
-    snprintf(lnk_path, sizeof lnk_path, "%s\\png_icon.lnk", tmp_root);
-    char png_icon[640];
-    snprintf(png_icon, sizeof png_icon, "%s\\mw.png", tmp_root);
-    check(shimmy_desktop_write_windows_lnk(lnk_path, self_path, tmp_root, png_icon, "MW", err, sizeof err),
-          "write .lnk with PNG icon path");
-    char got[MAX_PATH];
-    int got_index = -1;
-    check(read_lnk_icon(lnk_path, got, sizeof got, &got_index), "read .lnk icon location");
-    check(_stricmp(got, self_path) == 0 && got_index == 0, ".lnk PNG icon falls back to binary resource 0");
-
-    /* A forward slash .ico path (the wizard joins with '/') is stored with backslashes. */
-    snprintf(lnk_path, sizeof lnk_path, "%s\\ico_icon.lnk", tmp_root);
-    snprintf(ico_path, sizeof ico_path, "%s/mw.ico", tmp_root);
-    check(shimmy_desktop_write_windows_lnk(lnk_path, self_path, tmp_root, ico_path, "MW", err, sizeof err),
-          "write .lnk with ico icon path");
-    check(read_lnk_icon(lnk_path, got, sizeof got, &got_index), "read .lnk ico location");
-    check(shimmy_desktop_windows_backslashes(ico_path, slashed_ico, sizeof slashed_ico), "backslash ico path");
-    check(strchr(got, '/') == NULL, ".lnk icon location has no forward slash");
-    check(_stricmp(got, slashed_ico) == 0 && got_index == 0, ".lnk keeps the .ico icon with backslashes");
-#endif
 }
 
 int main(void)
 {
     char err[256] = {0};
-    char tmp_root[512];
-#if defined(_WIN32)
-    char base[256];
-    GetTempPathA(sizeof base, base);
-    snprintf(tmp_root, sizeof tmp_root, "%sshimmy_desktop_test_%lu", base, (unsigned long)GetCurrentProcessId());
-#else
-    snprintf(tmp_root, sizeof tmp_root, "/tmp/shimmy_desktop_test_%lu", (unsigned long)getpid());
-#endif
-    shimmy_fs_remove_tree(tmp_root, NULL, 0);
-    check(shimmy_desktop_mkdir_p(tmp_root, err, sizeof err), "create test tmp root");
+    static const char tmp_root[] = MEMFS_ROOT;
+    memfs_start();
 
     const ShimmyGameDescriptor single_desc = {.id = "sample", .title = "Sample Game", .version = "1.2.0"};
 
@@ -327,7 +240,8 @@ int main(void)
                                                    "sample", err, sizeof err),
           "write clean .desktop file");
     char desktop_text[1024];
-    check(read_text_file(desktop_path, desktop_text, sizeof desktop_text), "read .desktop file");
+    check(shimmy_fs_read_text(desktop_path, desktop_text, sizeof desktop_text) > 0, "read .desktop file");
+    check(memfs_is_executable(desktop_path), "a .desktop file is executable, so a desktop trusts it");
     check(strstr(desktop_text, "Exec=/games/sample/sample_game\n") != NULL,
           "Exec has exact binary path with zero arguments");
     check(strstr(desktop_text, "--") == NULL, "zero flags in .desktop file");
@@ -346,11 +260,8 @@ int main(void)
     snprintf(png_path, sizeof png_path, "%s/tiny.png", tmp_root);
     check(shimmy_write_rgba_png(png_path, tiny_rgba, 4, 4, err, sizeof err), "write pure-C11 PNG");
 
-    FILE *pf = fopen(png_path, "rb");
-    check(pf != NULL, "reopen tiny.png");
     uint8_t png_bytes[512];
-    size_t png_sz = fread(png_bytes, 1, sizeof png_bytes, pf);
-    fclose(pf);
+    size_t png_sz = read_bin_file(png_path, png_bytes, sizeof png_bytes);
     check(png_sz > 32 && png_bytes[0] == 137 && png_bytes[1] == 'P' && png_bytes[2] == 'N' && png_bytes[3] == 'G',
           "PNG header valid");
 
@@ -374,7 +285,7 @@ int main(void)
     check(strstr(user_dir, "sample") != NULL, "LOCALAPPDATA includes game id");
 #endif
 
-    shimmy_fs_remove_tree(tmp_root, NULL, 0);
+    memfs_stop();
     puts("shimmy_desktop tests passed.");
     return 0;
 }

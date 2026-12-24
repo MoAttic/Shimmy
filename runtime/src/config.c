@@ -17,10 +17,8 @@ static bool parse(ShimmySetting *s, const char *text) {
     errno = 0;
     switch (s->type) {
     case SHIMMY_BOOL:
-        if (strcmp(text, "true") && strcmp(text, "false"))
-            return false;
-        s->value.boolean = !strcmp(text, "true");
-        return true;
+        s->value.boolean = strcmp(text, "true") == 0;
+        return s->value.boolean || strcmp(text, "false") == 0;
     case SHIMMY_INT: {
         long v = strtol(text, &end, 10);
         if (errno || end == text || *end || v < INT_MIN || v > INT_MAX)
@@ -32,11 +30,13 @@ static bool parse(ShimmySetting *s, const char *text) {
         s->value.number = strtof(text, &end);
         return end != text && !*end && isfinite(s->value.number) &&
                !(errno && s->value.number == 0);
-    case SHIMMY_STRING:
-        if (strlen(text) >= sizeof s->value.string)
+    case SHIMMY_STRING: {
+        size_t len = strlen(text);
+        if (len >= sizeof s->value.string)
             return false;
-        strcpy(s->value.string, text);
+        memcpy(s->value.string, text, len + 1);
         return true;
+    }
     }
     return false;
 }

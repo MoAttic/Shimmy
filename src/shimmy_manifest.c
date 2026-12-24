@@ -13,7 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MANIFEST_MAX_BYTES (64u * 1024u * 1024u)
+#define MANIFEST_MAX_BYTES ((size_t)64 * 1024 * 1024)
 #define JSON_MAX_DEPTH 16
 
 static void set_err(char *err, size_t cap, const char *what, const char *detail)
