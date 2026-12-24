@@ -6,6 +6,8 @@
 
 #include "shimmy/payload.h"
 
+#include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,17 +58,38 @@ static int write_all(const char *path, const uint8_t *data, size_t len)
     int ok = len == 0 || fwrite(data, 1, len, f) == len;
     if (fclose(f) != 0)
         ok = 0;
-    if (!ok)
+    if (!ok) {
         fprintf(stderr, "shimmy_payload: write failed for '%s'\n", path);
+        remove(path);
+    }
     return ok;
+}
+
+/* Reads a whole decimal byte count above zero. */
+static int read_max(const char *text, size_t *out)
+{
+    char *end = NULL;
+    errno = 0;
+    unsigned long long v = strtoull(text, &end, 10);
+    *out = (size_t)v;
+    if (!isdigit((unsigned char)text[0]) || *end || errno || v == 0 || *out != v) {
+        fprintf(stderr, "shimmy_payload: max-bytes must be a whole number above zero, not '%s'\n", text);
+        return 0;
+    }
+    return 1;
 }
 
 int main(int argc, char **argv)
 {
-    if (argc < 4 || (strcmp(argv[1], "pack") != 0 && strcmp(argv[1], "unpack") != 0)) {
+    int pack = argc == 4 && strcmp(argv[1], "pack") == 0;
+    int unpack = (argc == 4 || argc == 5) && strcmp(argv[1], "unpack") == 0;
+    if (!pack && !unpack) {
         fprintf(stderr, "Usage: shimmy_payload pack <in> <out.gz> | unpack <in.gz> <out> [max-bytes]\n");
         return 2;
     }
+    size_t max = (size_t)0x7FFFFFFFu;
+    if (argc == 5 && !read_max(argv[4], &max))
+        return 2;
     uint8_t *in = NULL;
     size_t in_len = 0;
     if (!read_all(argv[2], &in, &in_len))
@@ -74,19 +97,17 @@ int main(int argc, char **argv)
     uint8_t *out = NULL;
     size_t out_len = 0;
     ShimmyPayloadStatus st;
-    if (strcmp(argv[1], "pack") == 0) {
+    if (pack)
         st = shimmy_payload_compress(in, in_len, &out, &out_len);
-    } else {
-        size_t max = argc > 4 ? (size_t)strtoull(argv[4], NULL, 10) : (size_t)0x7FFFFFFFu;
+    else
         st = shimmy_payload_decompress(in, in_len, max, &out, &out_len);
-    }
     free(in);
     if (st != SHIMMY_PAYLOAD_OK) {
         fprintf(stderr, "shimmy_payload: %s: %s\n", argv[1], shimmy_payload_status_string(st));
         return 1;
     }
     int ok = write_all(argv[3], out, out_len);
-    if (ok && strcmp(argv[1], "pack") == 0)
+    if (ok && pack)
         printf("shimmy_payload: %zu bytes -> %zu bytes\n", in_len, out_len);
     shimmy_payload_free(out);
     return ok ? 0 : 1;
