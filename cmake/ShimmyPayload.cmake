@@ -6,18 +6,20 @@
 #       Build rule that packs <file> into <file.gz>. It runs the packer on the build machine, also
 #       when the targets are cross compiled (a Linux host building a MinGW installer).
 #
-#   shimmy_embed_payload(TARGET <t> INPUT <file> NAME <name> [SECTION <sec>] [FORMAT <bfd>] [ARCH <arch>])
+#   shimmy_embed_payload(TARGET <t> INPUT <file> NAME <name> FORMAT <bfd> [SECTION <sec>] [ARCH <arch>])
 #       Packs <file> and links the stream into <t> with objcopy as the section <sec> (default
 #       .rodata). FORMAT is the objcopy output format (pe-x86-64, elf64-x86-64) and ARCH its
-#       architecture (default i386:x86-64). The stream is named after NAME with .gz appended, and
-#       the linker defines _binary_<NAME with . and - as _>_gz_start, _end and _size. The runtime
+#       architecture (i386:x86-64 for an x86-64 FORMAT, required for any other). The stream is named
+#       after NAME with .gz appended, and the linker defines _binary_<NAME with . and - as _>_gz_start, _end and _size. The runtime
 #       calls shimmy_payload_decompress on the bytes between _start and _end.
 
 include_guard(GLOBAL)
 include(CMakeParseArguments)
 
-set(_SHIMMY_PAYLOAD_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
-get_filename_component(_SHIMMY_PAYLOAD_ROOT "${_SHIMMY_PAYLOAD_ROOT}" ABSOLUTE)
+# A global property, since a port that adds Shimmy as a subdirectory sees the functions but no variable.
+get_filename_component(_shimmy_payload_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+set_property(GLOBAL PROPERTY SHIMMY_PAYLOAD_ROOT "${_shimmy_payload_root}")
+unset(_shimmy_payload_root)
 
 # Answers the command that runs the packer and the target that builds it.
 function(_shimmy_payload_packer out_command out_target)
@@ -32,7 +34,7 @@ function(_shimmy_payload_packer out_command out_target)
             message(FATAL_ERROR "shimmy_compress_payload: a cross build needs a host C compiler (cc, gcc or clang)."
                 " Set SHIMMY_HOST_CC.")
         endif()
-        set(root "${_SHIMMY_PAYLOAD_ROOT}")
+        get_property(root GLOBAL PROPERTY SHIMMY_PAYLOAD_ROOT)
         set(exe "${CMAKE_BINARY_DIR}/shimmy-host/shimmy_payload")
         add_custom_command(
             OUTPUT "${exe}"
@@ -55,8 +57,8 @@ endfunction()
 
 function(shimmy_compress_payload)
     cmake_parse_arguments(P "" "INPUT;OUTPUT" "" ${ARGN})
-    if(NOT P_INPUT OR NOT P_OUTPUT)
-        message(FATAL_ERROR "shimmy_compress_payload requires INPUT and OUTPUT")
+    if(NOT P_INPUT OR NOT P_OUTPUT OR P_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "shimmy_compress_payload takes INPUT and OUTPUT, got: ${ARGN}")
     endif()
     _shimmy_payload_packer(packer packer_target)
     add_custom_command(
@@ -70,13 +72,16 @@ endfunction()
 
 function(shimmy_embed_payload)
     cmake_parse_arguments(E "" "TARGET;INPUT;NAME;SECTION;FORMAT;ARCH" "" ${ARGN})
-    if(NOT E_TARGET OR NOT E_INPUT OR NOT E_NAME OR NOT E_FORMAT)
-        message(FATAL_ERROR "shimmy_embed_payload requires TARGET, INPUT, NAME and FORMAT")
+    if(NOT E_TARGET OR NOT E_INPUT OR NOT E_NAME OR NOT E_FORMAT OR E_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "shimmy_embed_payload requires TARGET, INPUT, NAME and FORMAT, got: ${ARGN}")
     endif()
     if(NOT E_SECTION)
         set(E_SECTION .rodata)
     endif()
     if(NOT E_ARCH)
+        if(NOT E_FORMAT MATCHES "x86-64$")
+            message(FATAL_ERROR "shimmy_embed_payload: FORMAT ${E_FORMAT} needs ARCH, the objcopy architecture")
+        endif()
         set(E_ARCH i386:x86-64)
     endif()
     set(gz "${CMAKE_CURRENT_BINARY_DIR}/${E_NAME}.gz")

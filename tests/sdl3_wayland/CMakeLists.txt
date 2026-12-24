@@ -31,6 +31,12 @@ if(NOT COMMAND shimmy_patch_sdl3_wayland)
     message(FATAL_ERROR "${failure} shimmy_patch_sdl3_wayland is not callable from the port.")
 endif()
 
+# The payload packer of a cross build finds its sources from the port scope.
+get_property(payload_root GLOBAL PROPERTY SHIMMY_PAYLOAD_ROOT)
+if(NOT EXISTS "${payload_root}/tools/shimmy_payload.c")
+    message(FATAL_ERROR "${failure} the payload packer sources are not under '${payload_root}'.")
+endif()
+
 set(fixture_sdl "${CMAKE_CURRENT_SOURCE_DIR}/sdl")
 set(original "${fixture_sdl}/src/video/wayland/SDL_waylandevents.c")
 
