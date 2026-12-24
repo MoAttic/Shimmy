@@ -133,9 +133,28 @@
     $("pick").onchange = function (e) { receive(e.target.files); };
   }
 
-  /* Streams each file into the persistent inbox with File.slice, one chunk at a time, so a large
-   * file never sits whole in JavaScript memory. */
+  /* Writes one file with File.slice, one chunk at a time, so a large file never sits whole in
+   * JavaScript memory. A file that is not complete is removed: the next visit would take it for
+   * a finished one. */
+  async function store(FS, file, path, fill) {
+    var stream = FS.open(path, "w");
+    var done = 0;
+    try {
+      while (done < file.size) {
+        var bytes = new Uint8Array(await file.slice(done, done + chunkBytes).arrayBuffer());
+        if (!bytes.length || FS.write(stream, bytes, 0, bytes.length, done) !== bytes.length)
+          throw new Error("Cannot store " + file.name + ". The browser may be out of space.");
+        done += bytes.length;
+        fill.style.width = Math.floor((done / file.size) * 100) + "%";
+      }
+    } finally {
+      FS.close(stream);
+      if (done < file.size) FS.unlink(path);
+    }
+  }
+
   async function receive(files) {
+    if (!files.length) return;
     var FS = Module.FS;
     var bar = $("bar");
     var fill = bar.firstElementChild;
@@ -145,17 +164,7 @@
       var name = file.name.replace(/[\\/:]/g, "_");
       var path = persistDir + "/inbox/" + name;
       $("dropStatus").textContent = "Adding " + name;
-      var stream = FS.open(path, "w");
-      try {
-        for (var offset = 0; offset < file.size; offset += chunkBytes) {
-          var buffer = await file.slice(offset, offset + chunkBytes).arrayBuffer();
-          var bytes = new Uint8Array(buffer);
-          FS.write(stream, bytes, 0, bytes.length, offset);
-          fill.style.width = Math.floor(((offset + bytes.length) / Math.max(file.size, 1)) * 100) + "%";
-        }
-      } finally {
-        FS.close(stream);
-      }
+      await store(FS, file, path, fill);
       Module.ccall("shimmy_files_upload_done", null, ["string", "number"], [path, BigInt(file.size)]);
       remember("Added " + path + " (" + file.size + " bytes)");
     }
