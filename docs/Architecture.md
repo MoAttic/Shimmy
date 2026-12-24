@@ -1,0 +1,31 @@
+# Architecture
+
+A port keeps its game code and one adapter. The kit holds everything the ports share.
+
+## Parts
+
+![Kit architecture](diagrams/architecture.svg)
+
+Source: [architecture.d2](diagrams/architecture.d2)
+
+- The installer and uninstaller serve Windows and Linux. See [InstallersAndPortable](InstallersAndPortable).
+- The crash reporter shows a native dialog on Windows and Linux, an Activity on Android and a card in the browser.
+- The shared runtime covers video, audio, input, clock, files and config on SDL3.
+- The runtime looks for a file in mods, then user, then base.
+- Settings are written to a temporary file, then renamed over the old one.
+- Android packaging builds the APK with the kit's own Activities.
+- The web bundle carries the page shell. See [Browser](Browser).
+
+## Port boundary
+
+- A port reaches the kit through its adapter.
+- A port repository MUST NOT hold Java, JavaScript or `HTML`. The kit owns those files.
+
+## Build flow
+
+![Build flow](diagrams/build-flow.svg)
+
+Source: [build-flow.d2](diagrams/build-flow.d2)
+
+- A port fetches the kit at a pinned commit.
+- One CMake project drives the native, Android and Emscripten builds.

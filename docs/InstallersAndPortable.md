@@ -46,5 +46,4 @@ A desktop name without Installer or Portable MUST be refused. The code is `inclu
 
 ## Browser
 
-- A port adds a web bundle with `shimmy_add_web_bundle` from `cmake/ShimmyWebBundle.cmake`.
-- Threads and `OPFS` need cross-origin isolation. Serve the bundle with `serve.py`.
+- The browser release is a web bundle. See [Browser](Browser) for its build and its server.
