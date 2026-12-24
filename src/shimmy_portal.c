@@ -329,21 +329,40 @@ static ShimmyPortalResult parse_response(DBusMessage *msg, char *out_path, size_
     return SHIMMY_PORTAL_CANCELLED;
 }
 
-static bool add_response_match(DBusConnection *conn, const char *path)
+static bool add_match(DBusConnection *conn, const char *rule)
 {
     const DBusLib *L = &g_dbus;
-    char rule[512];
-    int n = snprintf(rule, sizeof rule,
-                     "type='signal',interface='org.freedesktop.portal.Request',member='Response',path='%s'",
-                     path);
-    if (n <= 0 || (size_t)n >= sizeof rule)
-        return false;
     DBusError e;
     L->dbus_error_init(&e);
     L->dbus_bus_add_match(conn, rule, &e);
     bool ok = !L->dbus_error_is_set(&e);
     L->dbus_error_free(&e);
     return ok;
+}
+
+/* True when msg says that the portal left the bus. */
+static bool portal_gone(DBusMessage *msg)
+{
+    const DBusLib *L = &g_dbus;
+    if (!L->dbus_message_is_signal(msg, "org.freedesktop.DBus", "NameOwnerChanged"))
+        return false;
+    const char *text[3] = {NULL, NULL, NULL}; /* name, old owner, new owner */
+    DBusMessageIter it;
+    bool more = L->dbus_message_iter_init(msg, &it);
+    for (int i = 0; i < 3 && more && L->dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_STRING; ++i) {
+        L->dbus_message_iter_get_basic(&it, &text[i]);
+        more = L->dbus_message_iter_next(&it);
+    }
+    return text[0] && text[2] && strcmp(text[0], k_portal_bus) == 0 && text[2][0] == '\0';
+}
+
+static bool add_response_match(DBusConnection *conn, const char *path)
+{
+    char rule[512];
+    int n = snprintf(rule, sizeof rule,
+                     "type='signal',interface='org.freedesktop.portal.Request',member='Response',path='%s'",
+                     path);
+    return n > 0 && (size_t)n < sizeof rule && add_match(conn, rule);
 }
 
 static DBusMessage *build_open_file(const ShimmyPortalRequest *req, const char *token)
@@ -424,7 +443,9 @@ ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
 
     const char *unique = L->dbus_bus_get_unique_name(conn);
     if (!unique || !shimmy_portal_request_path(unique, token, expected, sizeof expected) ||
-        !add_response_match(conn, expected)) {
+        !add_response_match(conn, expected) ||
+        !add_match(conn, "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
+                         "member='NameOwnerChanged',arg0='org.freedesktop.portal.Desktop'")) {
         snprintf(err, err_cap, "portal: cannot watch the request path");
         goto done;
     }
@@ -445,8 +466,11 @@ ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
         const char *handle = NULL;
         L->dbus_message_iter_get_basic(&rit, &handle);
         if (handle && strcmp(handle, expected) != 0) {
-            snprintf(returned, sizeof returned, "%s", handle);
-            add_response_match(conn, returned);
+            int hn = snprintf(returned, sizeof returned, "%s", handle);
+            if (hn < 0 || (size_t)hn >= sizeof returned || !add_response_match(conn, returned)) {
+                snprintf(err, err_cap, "portal: cannot watch the returned request path");
+                goto done;
+            }
         }
     }
 
@@ -466,8 +490,11 @@ ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
         }
         if (mine)
             result = parse_response(msg, out_path, out_cap, err, err_cap);
+        bool gone = !mine && portal_gone(msg);
+        if (gone)
+            snprintf(err, err_cap, "portal: the desktop portal stopped before the answer");
         L->dbus_message_unref(msg);
-        if (mine)
+        if (mine || gone)
             break;
     }
 

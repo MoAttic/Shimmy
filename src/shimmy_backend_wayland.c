@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 
 #include "shimmy/linux_backend.h"
+#include "shimmy_linux_internal.h"
 
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-foreign-unstable-v2-client-protocol.h"
@@ -12,6 +13,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +23,7 @@
 #include <sys/epoll.h>
 #include <sys/mman.h>
 #include <sys/timerfd.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <wayland-cursor.h>
@@ -27,6 +32,7 @@
 #define WL_BUFFER_COUNT 2
 #define WL_CURSOR_SIZE 24
 #define WL_SCROLL_STEP 10.0
+#define WL_CLIP_TIMEOUT_MS 2000
 
 typedef struct {
     struct wl_buffer *buffer;
@@ -124,7 +130,7 @@ static void rgba_to_xrgb(const uint8_t *rgba, uint8_t *dst, int w, int h)
     }
 }
 
-static bool commit_frame(ShimmyLinuxWindow *w, const uint8_t *rgba)
+static void commit_frame(ShimmyLinuxWindow *w, const uint8_t *rgba)
 {
     ShmBuffer *free_buf = NULL;
     for (int i = 0; i < WL_BUFFER_COUNT; ++i) {
@@ -135,7 +141,7 @@ static bool commit_frame(ShimmyLinuxWindow *w, const uint8_t *rgba)
     }
     if (!free_buf) {
         w->pending_rgba = rgba;
-        return true;
+        return;
     }
     w->pending_rgba = NULL;
     rgba_to_xrgb(rgba, free_buf->pixels, w->width, w->height);
@@ -146,7 +152,6 @@ static bool commit_frame(ShimmyLinuxWindow *w, const uint8_t *rgba)
         wl_surface_damage(w->surface, 0, 0, w->width, w->height);
     wl_surface_commit(w->surface);
     free_buf->busy = true;
-    return true;
 }
 
 static void buffer_release(void *data, struct wl_buffer *buffer)
@@ -164,6 +169,10 @@ static const struct wl_buffer_listener buffer_listener = {buffer_release};
 
 static bool create_buffers(ShimmyLinuxWindow *w, char *err, size_t err_cap)
 {
+    if (w->width <= 0 || w->height <= 0 || w->width > 16384 || w->height > 16384 / WL_BUFFER_COUNT) {
+        snprintf(err, err_cap, "cannot show a window of %d by %d pixels", w->width, w->height);
+        return false;
+    }
     size_t stride = (size_t)w->width * 4u;
     size_t one = stride * (size_t)w->height;
     w->shm_size = one * WL_BUFFER_COUNT;
@@ -250,7 +259,9 @@ static void exported_handle(void *data, struct zxdg_exported_v2 *exported, const
 {
     (void)exported;
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
-    snprintf(w->export_handle, sizeof w->export_handle, "wayland:%s", handle ? handle : "");
+    int n = snprintf(w->export_handle, sizeof w->export_handle, "wayland:%s", handle);
+    if (n < 0 || (size_t)n >= sizeof w->export_handle)
+        w->export_handle[0] = '\0'; /* A cut handle names no window. */
 }
 
 static const struct zxdg_exported_v2_listener exported_listener = {exported_handle};
@@ -501,8 +512,8 @@ static void keyboard_keymap(void *data, struct wl_keyboard *k, uint32_t format, 
     close(fd);
     if (map == MAP_FAILED)
         return;
-    struct xkb_keymap *keymap =
-        xkb_keymap_new_from_string(w->xkb, map, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    struct xkb_keymap *keymap = xkb_keymap_new_from_buffer(w->xkb, map, strnlen(map, size), XKB_KEYMAP_FORMAT_TEXT_V1,
+                                                           XKB_KEYMAP_COMPILE_NO_FLAGS);
     munmap(map, size);
     if (!keymap)
         return;
@@ -684,28 +695,60 @@ static void source_target(void *data, struct wl_data_source *s, const char *mime
     (void)mime;
 }
 
-/* The receiving client reads the text from fd. The write blocks only until that client drains it. */
+static int64_t now_ms(void)
+{
+    struct timespec ts = {0, 0};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+bool shimmy_linux_write_pipe(int fd, const char *text, size_t size, int timeout_ms)
+{
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0)
+        return false;
+    sigset_t pipe_only;
+    sigset_t before;
+    sigemptyset(&pipe_only);
+    sigaddset(&pipe_only, SIGPIPE);
+    if (pthread_sigmask(SIG_BLOCK, &pipe_only, &before) != 0)
+        return false;
+    int64_t deadline = now_ms() + timeout_ms;
+    int cause = 0;
+    while (size > 0 && cause == 0) {
+        ssize_t n = write(fd, text, size);
+        if (n >= 0) {
+            text += n;
+            size -= (size_t)n;
+        } else if (errno == EAGAIN) {
+            int64_t left = deadline - now_ms();
+            struct pollfd wait = {fd, POLLOUT, 0};
+            int ready = left > 0 ? poll(&wait, 1, (int)left) : 0;
+            if (ready == 0)
+                cause = ETIMEDOUT;
+            else if (ready < 0 && errno != EINTR)
+                cause = errno;
+        } else if (errno != EINTR) {
+            cause = errno;
+        }
+    }
+    if (cause == EPIPE) {
+        /* Takes the signal this write raised, so unblocking does not deliver it. */
+        struct timespec none = {0, 0};
+        while (sigtimedwait(&pipe_only, NULL, &none) < 0 && errno == EINTR) {
+        }
+    }
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
+    return size == 0;
+}
+
 static void source_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd)
 {
     (void)mime;
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
-    if (s == w->clip_source && w->clip_text) {
-        int flags = fcntl(fd, F_GETFL);
-        if (flags >= 0)
-            fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
-        const char *p = w->clip_text;
-        size_t left = w->clip_len;
-        while (left > 0) {
-            ssize_t n = write(fd, p, left);
-            if (n < 0) {
-                if (errno == EINTR)
-                    continue;
-                break;
-            }
-            p += n;
-            left -= (size_t)n;
-        }
-    }
+    if (s == w->clip_source && w->clip_text &&
+        !shimmy_linux_write_pipe(fd, w->clip_text, w->clip_len, WL_CLIP_TIMEOUT_MS))
+        fprintf(stderr, "clipboard: the receiving program did not read all of the text\n");
     close(fd);
 }
 
@@ -916,6 +959,13 @@ static ShimmyLinuxWindow *wl_open_window(const ShimmyLinuxWindowConfig *cfg, cha
     w->repeat_rate = 25;
     w->repeat_delay = 600;
 
+    /* The keymap can arrive with the first events, so the keyboard context is ready before them. */
+    w->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    if (!w->xkb) {
+        snprintf(err, err_cap, "xkbcommon did not start");
+        wl_close_window(w);
+        return NULL;
+    }
     w->display = wl_display_connect(NULL);
     if (!w->display) {
         const char *name = getenv("WAYLAND_DISPLAY");
@@ -939,22 +989,22 @@ static ShimmyLinuxWindow *wl_open_window(const ShimmyLinuxWindowConfig *cfg, cha
         return NULL;
     }
 
-    w->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     w->timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     w->epoll_fd = epoll_create1(EPOLL_CLOEXEC);
-    if (w->epoll_fd < 0) {
-        snprintf(err, err_cap, "epoll_create1 failed: %s", strerror(errno));
+    struct epoll_event on_display;
+    struct epoll_event on_timer;
+    memset(&on_display, 0, sizeof on_display);
+    memset(&on_timer, 0, sizeof on_timer);
+    on_display.events = EPOLLIN;
+    on_display.data.u32 = 0;
+    on_timer.events = EPOLLIN;
+    on_timer.data.u32 = 1;
+    if (w->timer_fd < 0 || w->epoll_fd < 0 ||
+        epoll_ctl(w->epoll_fd, EPOLL_CTL_ADD, wl_display_get_fd(w->display), &on_display) != 0 ||
+        epoll_ctl(w->epoll_fd, EPOLL_CTL_ADD, w->timer_fd, &on_timer) != 0) {
+        snprintf(err, err_cap, "cannot wait for window events: %s", strerror(errno));
         wl_close_window(w);
         return NULL;
-    }
-    struct epoll_event ee;
-    memset(&ee, 0, sizeof ee);
-    ee.events = EPOLLIN;
-    ee.data.u32 = 0;
-    epoll_ctl(w->epoll_fd, EPOLL_CTL_ADD, wl_display_get_fd(w->display), &ee);
-    if (w->timer_fd >= 0) {
-        ee.data.u32 = 1;
-        epoll_ctl(w->epoll_fd, EPOLL_CTL_ADD, w->timer_fd, &ee);
     }
 
     w->cursor_theme = wl_cursor_theme_load(NULL, WL_CURSOR_SIZE, w->shm);
@@ -1068,7 +1118,8 @@ static bool wl_present(ShimmyLinuxWindow *w, const uint8_t *rgba, int width, int
 {
     if (width != w->width || height != w->height)
         return false;
-    return commit_frame(w, rgba);
+    commit_frame(w, rgba);
+    return true;
 }
 
 static void wl_begin_move(ShimmyLinuxWindow *w)
@@ -1081,8 +1132,8 @@ static bool wl_parent_handle(ShimmyLinuxWindow *w, char *out, size_t out_cap)
 {
     if (!w->export_handle[0])
         return false;
-    snprintf(out, out_cap, "%s", w->export_handle);
-    return true;
+    int n = snprintf(out, out_cap, "%s", w->export_handle);
+    return n > 0 && (size_t)n < out_cap;
 }
 
 static const ShimmyLinuxBackend g_wayland_backend = {

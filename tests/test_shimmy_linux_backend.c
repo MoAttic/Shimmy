@@ -660,6 +660,29 @@ static void test_session_support_link(void)
     unsetenv("XDG_DATA_HOME");
 }
 
+/* Another client that closes or never reads its end must cost neither the process nor the window. */
+static void test_clipboard_pipe(void)
+{
+    int fds[2];
+    char got[16] = {0};
+    check(pipe(fds) == 0, "pipe for a good reader");
+    check(shimmy_linux_write_pipe(fds[1], "hello", 5, 50) && read(fds[0], got, sizeof got) == 5 &&
+              strcmp(got, "hello") == 0,
+          "a small text goes out whole");
+    close(fds[0]);
+    check(!shimmy_linux_write_pipe(fds[1], "hello", 5, 50), "a closed reader fails without a signal");
+    close(fds[1]);
+
+    size_t size = 1u << 20;
+    char *big = (char *)calloc(size, 1);
+    check(big && pipe(fds) == 0, "pipe for a stalled reader");
+    if (big)
+        check(!shimmy_linux_write_pipe(fds[1], big, size, 50), "a stalled reader times out");
+    close(fds[0]);
+    close(fds[1]);
+    free(big);
+}
+
 int main(void)
 {
     isolate_display_env();
@@ -677,6 +700,7 @@ int main(void)
     test_x11_missing_symbol();
     test_x11_real_dlopen();
     test_portal_helpers();
+    test_clipboard_pipe();
     test_session_support_link();
 
     rmdir(g_tmp);

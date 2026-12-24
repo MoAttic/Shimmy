@@ -57,4 +57,8 @@ bool shimmy_linux_open(const char *parent_handle, const char *target, bool folde
 typedef bool (*ShimmyLinuxOpenFn)(const char *parent_handle, const char *target, bool folder, char *err, size_t err_cap);
 void shimmy_linux_set_opener(ShimmyLinuxOpenFn opener);
 
+/* Writes text to the pipe of another client and closes nothing. A reader that went away never raises
+ * SIGPIPE here and a reader that stalls costs at most timeout_ms. Answers whether all of it went out. */
+bool shimmy_linux_write_pipe(int fd, const char *text, size_t size, int timeout_ms);
+
 #endif
