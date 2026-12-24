@@ -1,4 +1,5 @@
-# WebAssembly runtime and bundle, node smoke test, then a headless Chromium boot check, in a Debian container.
+# WebAssembly runtime and bundle, the tests under node and headless Chromium, then a boot check with emrun, in a
+# Debian container.
 # The Debian emscripten package is the first choice. The build uses --use-port=sdl3, which the package release
 # in this suite does not carry, so the emsdk pinned below is installed inside the container instead.
 # requires: base wasm
@@ -24,13 +25,13 @@
           git -C "$RUNNER_TEMP/emsdk" checkout 99c1928d46a29232be300eb18ebe8b3a8069b414
           "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
           "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
-      - name: Build the WebAssembly runtime and bundle, run the smoke test under node
+      - name: Build the WebAssembly runtime and bundle, test them under node and headless Chromium
         shell: bash
         run: |
           . "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-          emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-wasm --parallel
-          ctest --test-dir build-wasm --output-on-failure
+          cmake --preset wasm
+          cmake --build --preset wasm --parallel
+          ctest --preset wasm
       - name: Boot the web bundle in headless Chromium
         shell: bash
         run: |

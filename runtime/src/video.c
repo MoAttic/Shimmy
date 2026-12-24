@@ -5,12 +5,27 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 
-EM_JS(int, shimmy_js_has_webgpu, (void), { return typeof navigator !== "undefined" && !!navigator.gpu ? 1 : 0; });
+/* The page host opened the device before the program started. navigator.gpu alone proves no adapter. */
+EM_JS(int, shimmy_js_host_webgpu, (void), { return Module["shimmyGraphics"] === "webgpu" ? 1 : 0; })
 
-bool shimmy_video_webgpu_available(void) { return shimmy_js_has_webgpu() != 0; }
+bool shimmy_video_webgpu_available(void) { return shimmy_js_host_webgpu() != 0; }
+
+EMSCRIPTEN_KEEPALIVE
+void shimmy_video_host_resized(int w, int h) {
+    int count = 0;
+    SDL_Window **windows = SDL_GetWindows(&count);
+    /* A page has one canvas, so one window. SDL sizes a fullscreen window itself. */
+    if (windows && count > 0 && !(SDL_GetWindowFlags(windows[0]) & SDL_WINDOW_FULLSCREEN))
+        SDL_SetWindowSize(windows[0], w, h);
+    SDL_free(windows);
+}
 #else
 bool shimmy_video_webgpu_available(void) { return false; }
 #endif
+
+ShimmyVideoApi shimmy_video_best_api(void) {
+    return shimmy_video_webgpu_available() ? SHIMMY_VIDEO_WEBGPU : SHIMMY_VIDEO_WEBGL2;
+}
 
 SDL_Window *shimmy_video_open_api(const char *title, int w, int h, ShimmyVideoApi api) {
     if (api == SHIMMY_VIDEO_WEBGPU && !shimmy_video_webgpu_available()) {
@@ -29,9 +44,9 @@ SDL_Window *shimmy_video_open_api(const char *title, int w, int h, ShimmyVideoAp
              SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3) &&
              SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0) &&
              SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true);
-#ifdef SDL_PROP_WINDOW_CREATE_EMSCRIPTEN_FILL_DOCUMENT_BOOLEAN
-    /* The shell page gives the canvas the whole viewport. */
-    ok = ok && SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_EMSCRIPTEN_FILL_DOCUMENT_BOOLEAN, true);
+#ifdef __EMSCRIPTEN__
+    /* The page host sizes the canvas with CSS. SDL then gives it one pixel for each device pixel. */
+    ok = ok && SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
 #endif
     SDL_Window *window = ok ? SDL_CreateWindowWithProperties(props) : NULL;
     SDL_DestroyProperties(props);

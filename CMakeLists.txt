@@ -68,26 +68,45 @@ endif()
 include(cmake/ShimmyWebBundle.cmake)
 if(EMSCRIPTEN)
     # Only the runtime and the web bundle exist in a browser. Everything below is a desktop or
-    # Android target. The smoke program runs under node, and as a bundle in a headless browser.
-    include(CTest)
-    if(BUILD_TESTING)
-        find_program(SHIMMY_NODE node HINTS "$ENV{EMSDK_NODE}")
-        add_executable(shimmy_smoke_node integration/web/smoke.c)
-        target_link_libraries(shimmy_smoke_node PRIVATE shimmy_runtime)
-        set_target_properties(shimmy_smoke_node PROPERTIES SUFFIX ".js")
-        target_link_options(shimmy_smoke_node PRIVATE -sWASMFS=1 -sFORCE_FILESYSTEM=1 -sNODERAWFS=0 -sEXIT_RUNTIME=0 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2)
-        if(SHIMMY_NODE)
-            add_test(NAME shimmy_smoke_node COMMAND "${SHIMMY_NODE}" "$<TARGET_FILE:shimmy_smoke_node>")
-            set_tests_properties(shimmy_smoke_node PROPERTIES PASS_REGULAR_EXPRESSION "SMOKE PASS")
-        else()
-            message(WARNING "node is not found, so the smoke test does not run. Set EMSDK_NODE or SHIMMY_NODE.")
-        endif()
-    endif()
+    # Android target.
     add_executable(shimmy_smoke_web integration/web/smoke.c)
     target_link_libraries(shimmy_smoke_web PRIVATE shimmy_runtime)
+    shimmy_warnings(shimmy_smoke_web)
     shimmy_add_web_bundle(TARGET shimmy_smoke_web TITLE "Shimmy smoke" INBOX_ACCEPT ".bin")
     # emrun prints what the page prints and ends with its exit code.
     target_link_options(shimmy_smoke_web PRIVATE --emrun -sEXIT_RUNTIME=1)
+
+    include(CTest)
+    if(BUILD_TESTING)
+        # The Emscripten SDK brings its own node.
+        if(DEFINED ENV{EMSDK_NODE})
+            set(SHIMMY_NODE "$ENV{EMSDK_NODE}" CACHE FILEPATH "Node.js that runs the web tests")
+        endif()
+        find_program(SHIMMY_NODE node REQUIRED)
+        find_program(SHIMMY_CHROMIUM NAMES chromium chromium-browser google-chrome REQUIRED)
+
+        foreach(shimmy_node_test shimmy_smoke_node:integration/web/smoke.c test_shimmy_runtime:tests/test_shimmy_runtime.c)
+            string(REPLACE ":" ";" shimmy_node_parts "${shimmy_node_test}")
+            list(GET shimmy_node_parts 0 shimmy_node_name)
+            list(GET shimmy_node_parts 1 shimmy_node_source)
+            add_executable(${shimmy_node_name} ${shimmy_node_source})
+            target_link_libraries(${shimmy_node_name} PRIVATE shimmy_runtime)
+            shimmy_warnings(${shimmy_node_name})
+            set_target_properties(${shimmy_node_name} PROPERTIES SUFFIX ".js")
+            target_link_options(${shimmy_node_name} PRIVATE -sWASMFS=1 -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=0
+                                -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2)
+            add_test(NAME ${shimmy_node_name} COMMAND "${SHIMMY_NODE}" "$<TARGET_FILE:${shimmy_node_name}>")
+        endforeach()
+        set_tests_properties(shimmy_smoke_node PROPERTIES PASS_REGULAR_EXPRESSION "SMOKE PASS")
+
+        # The host module alone on fakes, then the real bundle in a headless browser.
+        add_test(NAME test_shimmy_host
+                 COMMAND "${SHIMMY_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/test_shimmy_host.mjs")
+        add_test(NAME integration_web_page
+                 COMMAND "${SHIMMY_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/web/page_test.mjs"
+                         "${SHIMMY_CHROMIUM}" "$<TARGET_FILE_DIR:shimmy_smoke_web>")
+        set_tests_properties(integration_web_page PROPERTIES LABELS integration TIMEOUT 180)
+    endif()
     return()
 endif()
 

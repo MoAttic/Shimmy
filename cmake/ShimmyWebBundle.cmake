@@ -1,23 +1,23 @@
 # SPDX-License-Identifier: MIT
 #
 # A browser bundle for a port built with Emscripten. The port keeps its tree free of JavaScript
-# and HTML: this file owns the generic shell page (drop zone, plain crash card, audio unlock).
+# and HTML: this file owns the page and the host module web/shimmy-host.mjs.
 # Threads and OPFS need a cross-origin isolated server. emrun of the Emscripten SDK is one.
 #
 #   shimmy_add_web_bundle(TARGET game
-#       [TITLE "Game"]            page title
-#       [PERSIST_DIR /persist]    where the port mounts OPFS with shimmy_files_persist_mount
-#       [INBOX_ACCEPT ".sav,.zip"] file types the drop zone offers; leave out for no drop zone
-#       [CHUNK_MIB 4]             File.slice chunk size
+#       [TITLE "Game"]             page title
+#       [GRAPHICS webgpu webgl2]   the APIs the port can draw with, best first
+#       [INBOX_ACCEPT ".sav,.zip"] file types the drop zone takes; leave out for no drop zone
+#       [CHUNK_MIB 4]              File.slice chunk size
 #       [INITIAL_MEMORY_MIB 256]
-#       [PRELOAD_DIR dir])        a folder packed into /data with --preload-file
+#       [PRELOAD_DIR dir])         a folder packed into /data with --preload-file
 #
-# The bundle lands in <build>/web/<TARGET>/ as index.html, index.js and index.wasm.
+# The bundle lands in <build>/web/<TARGET>/ as index.html, shimmy-host.mjs, <TARGET>.mjs and <TARGET>.wasm.
 
 # A global property, since a port that adds Shimmy as a subdirectory sees the function but no variable.
-set_property(GLOBAL PROPERTY SHIMMY_WEB_SHELL "${CMAKE_CURRENT_LIST_DIR}/web/shell.html.in")
+set_property(GLOBAL PROPERTY SHIMMY_WEB_DIR "${CMAKE_CURRENT_LIST_DIR}/web")
 function(shimmy_add_web_bundle)
-    cmake_parse_arguments(WB "" "TARGET;TITLE;PERSIST_DIR;INBOX_ACCEPT;CHUNK_MIB;INITIAL_MEMORY_MIB;PRELOAD_DIR" "" ${ARGN})
+    cmake_parse_arguments(WB "" "TARGET;TITLE;INBOX_ACCEPT;CHUNK_MIB;INITIAL_MEMORY_MIB;PRELOAD_DIR" "GRAPHICS" ${ARGN})
     if(NOT EMSCRIPTEN)
         message(FATAL_ERROR "shimmy_add_web_bundle needs an Emscripten toolchain")
     endif()
@@ -30,45 +30,50 @@ function(shimmy_add_web_bundle)
     if(NOT WB_TITLE)
         set(WB_TITLE "${WB_TARGET}")
     endif()
-    if(NOT WB_PERSIST_DIR)
-        set(WB_PERSIST_DIR "/persist")
+    if(NOT WB_GRAPHICS)
+        set(WB_GRAPHICS webgpu webgl2)
     endif()
+    foreach(api IN LISTS WB_GRAPHICS)
+        if(NOT api MATCHES "^(webgpu|webgl2)$")
+            message(FATAL_ERROR "shimmy_add_web_bundle: GRAPHICS takes webgpu and webgl2, not ${api}")
+        endif()
+    endforeach()
     if(NOT WB_CHUNK_MIB)
         set(WB_CHUNK_MIB 4)
     endif()
     if(NOT WB_INITIAL_MEMORY_MIB)
         set(WB_INITIAL_MEMORY_MIB 256)
     endif()
-    math(EXPR SHIMMY_WEB_CHUNK_BYTES "${WB_CHUNK_MIB} * 1024 * 1024")
 
     string(REPLACE "&" "&amp;" SHIMMY_WEB_TITLE "${WB_TITLE}")
     string(REPLACE "<" "&lt;" SHIMMY_WEB_TITLE "${SHIMMY_WEB_TITLE}")
-    set(SHIMMY_WEB_PERSIST_DIR "${WB_PERSIST_DIR}")
+    string(REPLACE ";" "\", \"" SHIMMY_WEB_GRAPHICS "${WB_GRAPHICS}")
+    set(SHIMMY_WEB_GRAPHICS "[\"${SHIMMY_WEB_GRAPHICS}\"]")
+    set(SHIMMY_WEB_INBOX "null")
     if(WB_INBOX_ACCEPT)
-        set(SHIMMY_WEB_HAS_INBOX "true")
-        set(SHIMMY_WEB_ACCEPT "${WB_INBOX_ACCEPT}")
-        string(REPLACE "," ", " SHIMMY_WEB_ACCEPT_TEXT "${WB_INBOX_ACCEPT}")
-        set(SHIMMY_WEB_ACCEPT_TEXT "your ${SHIMMY_WEB_ACCEPT_TEXT} files")
-    else()
-        set(SHIMMY_WEB_HAS_INBOX "false")
-        set(SHIMMY_WEB_ACCEPT "")
-        set(SHIMMY_WEB_ACCEPT_TEXT "files")
+        if(NOT WB_INBOX_ACCEPT MATCHES "^[.][A-Za-z0-9]+(,[.][A-Za-z0-9]+)*$")
+            message(FATAL_ERROR "shimmy_add_web_bundle: INBOX_ACCEPT is a list such as .sav,.zip")
+        endif()
+        math(EXPR chunk_bytes "${WB_CHUNK_MIB} * 1024 * 1024")
+        set(SHIMMY_WEB_INBOX "{ accept: \"${WB_INBOX_ACCEPT}\", chunkBytes: ${chunk_bytes} }")
     endif()
 
-    set(shell "${CMAKE_CURRENT_BINARY_DIR}/shimmy-web/${WB_TARGET}/shell.html")
-    get_property(shell_source GLOBAL PROPERTY SHIMMY_WEB_SHELL)
-    configure_file("${shell_source}" "${shell}" @ONLY)
+    get_property(web_dir GLOBAL PROPERTY SHIMMY_WEB_DIR)
     set(bundle_dir "${CMAKE_BINARY_DIR}/web/${WB_TARGET}")
+    configure_file("${web_dir}/shell.html.in" "${bundle_dir}/index.html" @ONLY)
+    configure_file("${web_dir}/shimmy-host.mjs" "${bundle_dir}/shimmy-host.mjs" COPYONLY)
 
     set_target_properties(${WB_TARGET} PROPERTIES
-        OUTPUT_NAME index
-        SUFFIX ".html"
-        RUNTIME_OUTPUT_DIRECTORY "${bundle_dir}"
-        LINK_DEPENDS "${shell}")
+        OUTPUT_NAME ${WB_TARGET}
+        SUFFIX ".mjs"
+        RUNTIME_OUTPUT_DIRECTORY "${bundle_dir}")
     # Threads are what the OPFS backend of WASMFS runs on, so every object builds with them.
     target_compile_options(${WB_TARGET} PRIVATE -pthread)
     target_link_options(${WB_TARGET} PRIVATE
         -pthread
+        -sENVIRONMENT=web,worker
+        -sMODULARIZE=1
+        -sEXPORT_ES6=1
         -sWASMFS=1
         -sFORCE_FILESYSTEM=1
         -sPTHREAD_POOL_SIZE=4
@@ -76,9 +81,8 @@ function(shimmy_add_web_bundle)
         -sINITIAL_MEMORY=${WB_INITIAL_MEMORY_MIB}MB
         -sMIN_WEBGL_VERSION=2
         -sMAX_WEBGL_VERSION=2
-        "-sEXPORTED_RUNTIME_METHODS=['FS','ccall','cwrap']"
-        "-sEXPORTED_FUNCTIONS=['_main','_shimmy_files_upload_done']"
-        --shell-file "${shell}")
+        "-sEXPORTED_RUNTIME_METHODS=['ENV','FS','ccall']"
+        "-sEXPORTED_FUNCTIONS=['_main','_shimmy_files_upload_done','_shimmy_video_host_resized']")
     if(WB_PRELOAD_DIR)
         target_link_options(${WB_TARGET} PRIVATE --preload-file "${WB_PRELOAD_DIR}@/data")
     endif()

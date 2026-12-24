@@ -1,24 +1,32 @@
 direction: down
 
-page: Browser page {
-  shell: Generic shell
+page: Standalone or outer page
+
+host: Page host module {
+  check: Isolation check
+  graphics: WebGPU, then WebGL2
   drop: Drop zone
-  card: Plain crash card
-  shell -> drop
-  shell -> card: error or abort
+  card: Crash card
+  check -> graphics
+  check -> card: missing header
 }
 
 stream: File.slice stream
 opfs: OPFS through WASMFS
 game: Game on the Shimmy runtime {
   loop: Frame callback
-  video: Canvas and viewport
+  video: Canvas in device pixels
   audio: Audio after first gesture
+  input: Pointer Lock, gamepad, touch
   loop -> video
   loop -> audio
+  loop -> input
 }
 
-page.drop -> stream: dropped files
+page -> host.check: mountShimmy
+host.graphics -> game.loop: device
+host.drop -> stream: dropped files
 stream -> opfs: one chunk at a time
 opfs -> game.loop: inbox and settings
-game.loop -> page.card: abort
+opfs -> host.card: save export
+game.loop -> host.card: abort

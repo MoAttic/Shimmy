@@ -14,10 +14,18 @@ SDL_Window *shimmy_video_open(const char *title, int w, int h);
 
 /* Which graphics API the window is created for. SOFTWARE keeps shimmy_video_present usable.
  * WEBGL2 asks for an OpenGL ES 3.0 context (WebGL2 in a browser). WEBGPU creates a plain canvas
- * for a WebGPU swap chain and needs shimmy_video_webgpu_available (browser builds only). */
+ * for a WebGPU swap chain and needs shimmy_video_webgpu_available (browser builds only). The page host
+ * has already opened the device, and emscripten_webgpu_get_device returns it. */
 typedef enum { SHIMMY_VIDEO_SOFTWARE, SHIMMY_VIDEO_WEBGL2, SHIMMY_VIDEO_WEBGPU } ShimmyVideoApi;
 SDL_Window *shimmy_video_open_api(const char *title, int w, int h, ShimmyVideoApi api);
 bool shimmy_video_webgpu_available(void);
+/* WEBGPU when the page host opened a device, WEBGL2 everywhere else. */
+ShimmyVideoApi shimmy_video_best_api(void);
+#ifdef __EMSCRIPTEN__
+/* The page host calls this with the new size of the canvas in CSS pixels. The game gets the usual
+ * window events of SDL. */
+void shimmy_video_host_resized(int w, int h);
+#endif
 
 /* The largest centered rectangle of the logical aspect ratio inside the window in pixels.
  * Use it for glViewport or a WebGPU viewport after every resize. */

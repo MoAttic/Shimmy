@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* WebAssembly smoke program. It runs under node (no window, no OPFS) and in a headless browser
- * through the web bundle. It prints "SMOKE PASS" and sets document.title to it when every check
- * that its environment can run has passed. In a browser it then exits, which emrun reports. */
+ * through the web bundle. It prints "SMOKE PASS" when every check that its environment can run has
+ * passed. In a browser it then exits, which emrun reports. With ?stay in the page address it keeps
+ * running and prints what reaches it, which page_test.mjs reads. */
 #include "shimmy/runtime.h"
 #include <emscripten.h>
 #include <GLES3/gl3.h>
@@ -11,6 +12,9 @@
 static int failures;
 static int frames;
 static int uploaded;
+static SDL_Window *window;
+static ShimmyAudio audio;
+static ShimmyInput input;
 
 #define CHECK(expr)                                                                                \
     do {                                                                                           \
@@ -20,16 +24,75 @@ static int uploaded;
         }                                                                                          \
     } while (0)
 
-EM_JS(int, in_browser, (void), { return typeof window !== "undefined" ? 1 : 0; });
-EM_JS(void, set_title, (const char *text), { if (typeof document !== "undefined") document.title = UTF8ToString(text); });
+EM_JS(int, in_browser, (void), { return typeof window !== "undefined" ? 1 : 0; })
+EM_JS(int, page_asks_for, (const char *word), {
+    return typeof location !== "undefined" && location.search.includes(UTF8ToString(word)) ? 1 : 0;
+})
 
-EM_JS(int, abort_requested, (void), { return typeof location !== "undefined" && location.search.indexOf("abort") >= 0 ? 1 : 0; });
+/* A game does this through emscripten_webgpu_get_device. The smoke program links no WebGPU port. */
+EM_JS(int, clear_webgpu, (void), {
+    var device = Module["preinitializedWebGPUDevice"];
+    var context = Module["canvas"].getContext("webgpu");
+    if (!device || !context)
+        return 0;
+    context.configure({device : device, format : navigator.gpu.getPreferredCanvasFormat()});
+    var encoder = device.createCommandEncoder();
+    var target = {view : context.getCurrentTexture().createView(), loadOp : "clear", storeOp : "store"};
+    target.clearValue = {r : 0.96, g : 0.45, b : 0.45, a : 1};
+    encoder.beginRenderPass({colorAttachments : [target]}).end();
+    device.queue.submit([encoder.finish()]);
+    return 1;
+})
 
 static void on_upload(void *arg, const char *path, uint64_t size) {
     (void)arg;
     /* The smoke program simulates sample.bin itself. A file dropped on the page arrives here too. */
-    CHECK(!strncmp(path, "/persist/inbox/", 15) && size > 0);
+    FILE *f = fopen(path, "rb");
+    CHECK(!strncmp(path, "/persist/inbox/", 15) && f && !fseek(f, 0, SEEK_END) && (uint64_t)ftell(f) == size);
+    if (f)
+        fclose(f);
+    printf("upload %s %llu\n", path, (unsigned long long)size);
     uploaded++;
+}
+
+/* A dark border, then the logical 4:3 area in coral inside the viewport. */
+static void draw(void) {
+    if (shimmy_video_best_api() == SHIMMY_VIDEO_WEBGPU) {
+        CHECK(clear_webgpu());
+        return;
+    }
+    ShimmyViewport vp;
+    CHECK(shimmy_video_viewport(window, 4, 3, &vp));
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0.05f, 0.05f, 0.07f, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(vp.x, vp.y, vp.w, vp.h);
+    glClearColor(0.96f, 0.45f, 0.45f, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    CHECK(SDL_GL_SwapWindow(window));
+}
+
+/* One frame of the page that stays: prints each change of size, audio, keys, pointer and touches. */
+static void report(void) {
+    static bool unlocked;
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+        shimmy_input_event(&input, &e);
+        if (e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)
+            printf("pixels %dx%d\n", (int)e.window.data1, (int)e.window.data2);
+        if (e.type == SDL_EVENT_KEY_DOWN)
+            printf("key %s\n", SDL_GetScancodeName(e.key.scancode));
+        if (e.type == SDL_EVENT_FINGER_DOWN)
+            printf("touches %d\n", input.touch_count);
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT)
+            printf("capture %d\n", shimmy_input_capture(window, true));
+        if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_S)
+            CHECK(shimmy_files_export_saves());
+    }
+    if (audio.unlocked != unlocked)
+        printf("audio unlocked\n");
+    unlocked = audio.unlocked;
 }
 
 static bool frame(void *arg, uint64_t now_ns) {
@@ -38,18 +101,21 @@ static bool frame(void *arg, uint64_t now_ns) {
     CHECK(now_ns >= last);
     last = now_ns;
     frames++;
-    if (frames < 5)
+    if (window) {
+        draw();
+        report();
+    }
+    if (frames != 5)
         return true;
-    CHECK(frames == 5);
     printf("SMOKE frames=%d failures=%d\n", frames, failures);
-    const char *verdict = failures ? "SMOKE FAIL" : "SMOKE PASS";
-    printf("%s\n", verdict);
-    set_title(verdict);
+    printf("%s\n", failures ? "SMOKE FAIL" : "SMOKE PASS");
     /* Open the page with ?abort to see the crash card on an intentional abort. */
-    if (abort_requested()) {
+    if (page_asks_for("abort")) {
         printf("Intentional abort requested by the page address\n");
         abort();
     }
+    if (page_asks_for("stay"))
+        return true;
     if (in_browser())
         emscripten_force_exit(failures ? 1 : 0);
     return false;
@@ -82,33 +148,25 @@ int main(void) {
         CHECK(uploaded == 1);
     }
 
-    CHECK(shimmy_video_webgpu_available() == (browser && emscripten_run_script_int("!!navigator.gpu")));
-    if (browser && SDL_Init(SDL_INIT_VIDEO)) {
-        SDL_Window *w = shimmy_video_open_api("smoke", 640, 480, SHIMMY_VIDEO_WEBGL2);
-        CHECK(w);
-        ShimmyViewport vp;
-        CHECK(w && shimmy_video_viewport(w, 4, 3, &vp));
-        SDL_GLContext gl = w ? SDL_GL_CreateContext(w) : NULL;
-        CHECK(gl);
-        if (gl) {
-            /* Dark border, then the logical 4:3 area in the Ko-fi coral inside the viewport. */
-            glClearColor(0.05f, 0.05f, 0.07f, 1);
-            glClear(GL_COLOR_BUFFER_BIT);
-            glEnable(GL_SCISSOR_TEST);
-            glScissor(vp.x, vp.y, vp.w, vp.h);
-            glClearColor(0.96f, 0.45f, 0.45f, 1);
-            glClear(GL_COLOR_BUFFER_BIT);
-            glDisable(GL_SCISSOR_TEST);
-            CHECK(SDL_GL_SwapWindow(w));
+    CHECK(browser || !shimmy_video_webgpu_available());
+    CHECK(browser || !shimmy_files_export_saves());
+    if (browser) {
+        CHECK(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD));
+        ShimmyVideoApi api = shimmy_video_best_api();
+        window = shimmy_video_open_api("Shimmy smoke", 640, 480, api);
+        CHECK(window);
+        if (window && api == SHIMMY_VIDEO_WEBGL2) {
+            CHECK(SDL_GL_CreateContext(window));
             printf("GL: %s\n", (const char *)glGetString(GL_VERSION));
         }
-        if (w) {
-            int pw, ph;
-            SDL_GetWindowSizeInPixels(w, &pw, &ph);
-            printf("viewport %d,%d %dx%d in %dx%d\n", vp.x, vp.y, vp.w, vp.h, pw, ph);
-            CHECK(vp.w * 3 == vp.h * 4 || vp.w * 3 + 3 > vp.h * 4);
-            CHECK(vp.x * 2 + vp.w <= pw + 1 && vp.y * 2 + vp.h <= ph + 1);
-        }
+        ShimmyViewport vp = {0};
+        int pw = 0, ph = 0;
+        CHECK(window && shimmy_video_viewport(window, 4, 3, &vp) && SDL_GetWindowSizeInPixels(window, &pw, &ph));
+        printf("viewport %d,%d %dx%d in %dx%d\n", vp.x, vp.y, vp.w, vp.h, pw, ph);
+        CHECK(vp.w * 3 == vp.h * 4 || vp.w * 3 + 3 > vp.h * 4);
+        CHECK(vp.x * 2 + vp.w <= pw + 1 && vp.y * 2 + vp.h <= ph + 1);
+        CHECK(shimmy_audio_open(&audio, (SDL_AudioSpec){SDL_AUDIO_F32, 2, 48000}));
+        shimmy_input_open(&input);
     }
     ShimmyClock clock = {10, 0};
     CHECK(shimmy_clock_advance(&clock, 25) == 2);

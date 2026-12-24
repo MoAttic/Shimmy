@@ -51,6 +51,49 @@ static void input(void) {
     CHECK(!shimmy_input_down(&in, jump));
 }
 
+static void motion(void) {
+    ShimmyInput in = {0};
+    SDL_Event e = {0};
+    e.type = SDL_EVENT_MOUSE_MOTION;
+    e.motion.xrel = 3;
+    e.motion.yrel = -2;
+    shimmy_input_event(&in, &e);
+    shimmy_input_event(&in, &e);
+    float dx = 0, dy = 0;
+    shimmy_input_take_motion(&in, &dx, &dy);
+    CHECK(dx == 6 && dy == -4);
+    shimmy_input_take_motion(&in, &dx, &dy);
+    CHECK(dx == 0 && dy == 0);
+}
+
+static void finger(ShimmyInput *in, Uint32 type, SDL_FingerID id, float x) {
+    SDL_Event e = {0};
+    e.type = type;
+    e.tfinger.fingerID = id;
+    e.tfinger.x = x;
+    shimmy_input_event(in, &e);
+}
+
+static void touches(void) {
+    ShimmyInput in = {0};
+    for (SDL_FingerID id = 1; id <= SHIMMY_TOUCH_MAX + 1; id++)
+        finger(&in, SDL_EVENT_FINGER_DOWN, id, 0.1f);
+    CHECK(in.touch_count == SHIMMY_TOUCH_MAX);
+    finger(&in, SDL_EVENT_FINGER_MOTION, 2, 0.5f);
+    CHECK(in.touches[1].id == 2 && in.touches[1].x == 0.5f && in.touch_count == SHIMMY_TOUCH_MAX);
+    finger(&in, SDL_EVENT_FINGER_UP, 1, 0);
+    CHECK(in.touch_count == SHIMMY_TOUCH_MAX - 1 && in.touches[0].id == 2);
+    finger(&in, SDL_EVENT_FINGER_CANCELED, SHIMMY_TOUCH_MAX, 0);
+    CHECK(in.touch_count == SHIMMY_TOUCH_MAX - 2);
+    /* A finger that is not down changes nothing. */
+    finger(&in, SDL_EVENT_FINGER_UP, 99, 0);
+    CHECK(in.touch_count == SHIMMY_TOUCH_MAX - 2);
+    SDL_Event lost = {0};
+    lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    shimmy_input_event(&in, &lost);
+    CHECK(in.touch_count == 0);
+}
+
 #if !defined(_WIN32)
 static bool load(const char *text, ShimmySetting *settings, size_t count) {
     char copy[256];
@@ -90,6 +133,8 @@ static void config(void) {
 int main(void) {
     timing();
     input();
+    motion();
+    touches();
 #if !defined(_WIN32)
     config();
 #endif

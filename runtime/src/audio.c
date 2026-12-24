@@ -27,18 +27,17 @@ static bool connect_output(ShimmyAudio *audio) {
 #include <emscripten.h>
 #include <emscripten/html5.h>
 
-/* The shell page records every AudioContext the page makes in Module.shimmyAudioContexts. */
+/* Resumes the context SDL plays through. The browser allows that once the player used the page. Some
+ * keys, such as Escape, do not count. */
 EM_JS(int, shimmy_js_resume_audio, (void), {
-    var list = (typeof Module !== "undefined" && Module.shimmyAudioContexts) || [];
-    var running = list.length > 0;
-    for (var i = 0; i < list.length; i++) {
-        if (list[i].state !== "running") {
-            list[i].resume();
-            running = running && list[i].state === "running";
-        }
-    }
-    return running ? 1 : 0;
-});
+    var context = Module["SDL3"].audioContext;
+    if (context.state === "running")
+        return 1;
+    if (!navigator.userActivation.hasBeenActive)
+        return 0;
+    context.resume();
+    return 1;
+})
 
 static ShimmyAudio *gesture_target;
 
@@ -51,11 +50,10 @@ static void disarm_gesture(void) {
 
 static bool on_gesture(void *user) {
     ShimmyAudio *audio = user;
-    if (audio != gesture_target)
+    /* A stream that lost its device has no context to resume. */
+    if (audio != gesture_target || !audio->stream || !shimmy_js_resume_audio())
         return false;
-    shimmy_js_resume_audio();
-    if (audio->stream)
-        SDL_ResumeAudioStreamDevice(audio->stream);
+    SDL_ResumeAudioStreamDevice(audio->stream);
     audio->unlocked = true;
     /* Returning false lets the page see the gesture too. The listeners stay until the unlock. */
     disarm_gesture();

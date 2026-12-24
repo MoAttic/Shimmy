@@ -14,7 +14,7 @@ Source: [architecture.d2](diagrams/architecture.d2)
 - The runtime looks for a file in mods, then user, then base.
 - Settings are written to a temporary file, then renamed over the old one.
 - Android packaging builds the APK with the kit's own Activities.
-- The web bundle carries the page shell. See [Browser](Browser).
+- The web bundle carries the page and its host module. See [Browser](Browser).
 
 ## Port boundary
 
@@ -30,3 +30,13 @@ Source: [build-flow.d2](diagrams/build-flow.d2)
 
 - A port fetches the kit at a pinned commit.
 - One CMake project drives the native, Android and Emscripten builds.
+
+The native build and its tests:
+
+```sh
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+The WebAssembly build uses the `wasm` preset. See [Browser](Browser).

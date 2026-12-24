@@ -106,7 +106,20 @@ EM_JS(int, shimmy_js_opfs_ready, (void), {
                    typeof SharedArrayBuffer !== "undefined" && (typeof crossOriginIsolated === "undefined" || crossOriginIsolated)
                ? 1
                : 0;
-});
+})
+
+/* The page host then knows where to put dropped files. Only a page has these hooks. */
+EM_JS(void, shimmy_js_persist_mounted, (const char *path), {
+    if (Module["shimmyPersistMounted"])
+        Module["shimmyPersistMounted"](UTF8ToString(path));
+})
+
+EM_JS(int, shimmy_js_export_saves, (void), {
+    if (!Module["shimmyExportSaves"])
+        return 0;
+    Module["shimmyExportSaves"]();
+    return 1;
+})
 #endif
 
 /* Creates a folder, or accepts the one that is there. A file of that name is a failure. */
@@ -137,7 +150,20 @@ bool shimmy_files_persist_mount(const char *mount_path) {
 #else
     bool mounted = make_folder(mount_path);
 #endif
-    return mounted && make_folder(inbox);
+    if (!mounted || !make_folder(inbox))
+        return false;
+#ifdef __EMSCRIPTEN__
+    shimmy_js_persist_mounted(mount_path);
+#endif
+    return true;
+}
+
+bool shimmy_files_export_saves(void) {
+#ifdef __EMSCRIPTEN__
+    return shimmy_js_export_saves() != 0;
+#else
+    return false;
+#endif
 }
 
 static ShimmyFileReady upload_ready;

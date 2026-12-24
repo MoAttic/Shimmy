@@ -42,6 +42,36 @@ void shimmy_input_close(ShimmyInput *input) {
     *input = (ShimmyInput){0};
 }
 
+static void touch(ShimmyInput *input, const SDL_TouchFingerEvent *finger, bool down) {
+    int i = 0;
+    while (i < input->touch_count && input->touches[i].id != finger->fingerID)
+        i++;
+    if (!down) {
+        /* The later fingers move up, so the order stays the order of arrival. */
+        if (i < input->touch_count) {
+            input->touch_count--;
+            memmove(&input->touches[i], &input->touches[i + 1],
+                    (size_t)(input->touch_count - i) * sizeof input->touches[0]);
+        }
+        return;
+    }
+    if (i == SHIMMY_TOUCH_MAX)
+        return;
+    if (i == input->touch_count)
+        input->touch_count++;
+    input->touches[i] = (ShimmyTouch){finger->fingerID, finger->x, finger->y};
+}
+
+bool shimmy_input_capture(SDL_Window *window, bool enable) {
+    return SDL_SetWindowRelativeMouseMode(window, enable);
+}
+
+void shimmy_input_take_motion(ShimmyInput *input, float *dx, float *dy) {
+    *dx = input->dx;
+    *dy = input->dy;
+    input->dx = input->dy = 0;
+}
+
 void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
     SDL_JoystickID id = input->pad ? SDL_GetGamepadID(input->pad) : 0;
     switch (e->type) {
@@ -93,11 +123,22 @@ void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
     case SDL_EVENT_MOUSE_MOTION:
         input->x = e->motion.x;
         input->y = e->motion.y;
+        input->dx += e->motion.xrel;
+        input->dy += e->motion.yrel;
         input->prompt = SHIMMY_KEYBOARD;
+        break;
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_MOTION:
+        touch(input, &e->tfinger, true);
+        break;
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_CANCELED:
+        touch(input, &e->tfinger, false);
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         memset(input->keys, 0, sizeof input->keys);
         input->mouse = 0;
+        input->touch_count = 0;
         break;
     default:
         break;

@@ -7,15 +7,16 @@
 </p>
 
 <!-- SPDX-License-Identifier: MIT -->
-The shared installer, uninstaller, crash reporter and runtime for our game ports on Windows, Linux, Android and the browser.
+The shared installer, crash reporter and runtime for our game ports.
 
 ## Features
 
-- One setup wizard for Windows and Linux, [installed or portable](docs/InstallersAndPortable.md).
-- Android game Activities and APK packaging.
-- Crash reports on Windows, Linux, Android and in the browser.
+- **Platforms**: **Linux**, **Windows**, **Android**, and **WebAssembly**.
+- One setup wizard, [installed or portable](docs/InstallersAndPortable.md).
+- Crash reports on every platform.
 - Video, audio, input, clock, files and settings on SDL3.
-- WebAssembly bundle with a drop zone and [saved files](docs/Browser.md).
+- Android game Activities and APK packaging.
+- [Web page host](docs/Browser.md) with WebGPU, WebGL2, a drop zone and saved files.
 
 ## Tenets
 
@@ -25,16 +26,6 @@ The shared installer, uninstaller, crash reporter and runtime for our game ports
 - **Installed or portable**: Each desktop release comes both ways, and its file name says which one it is ([Installers and Portable](docs/InstallersAndPortable.md)).
 - **Ports stay plain**: The kit holds the Java, JavaScript and HTML so a port does not have to ([Architecture](docs/Architecture.md)).
 - **Small downloads**: Game files are compressed, unused code is dropped and native libraries are stripped ([Lean Builds](docs/LeanBuilds.md)).
-
-## Build
-
-```sh
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-```
-
-The WebAssembly build has its own steps in [Browser](docs/Browser.md).
 
 ## Documentation
 

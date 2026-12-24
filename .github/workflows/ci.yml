@@ -1,6 +1,6 @@
 # ci-blocks: generator Shimmy ci/render@1cdf3e0db304  assembly ci/Assembly@fdac21faac2d
-# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@567e0f19c881 Sanitize@5800b255990d Android@1b6d95842042 Wasm@f4d9cd46bf98
-# ci-blocks: body sha256 86d2b3d7b415  edit ci/Assembly or the block, never this file
+# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@567e0f19c881 Sanitize@5800b255990d Android@1b6d95842042 Wasm@0731b22b5874
+# ci-blocks: body sha256 600bb5fbb99c  edit ci/Assembly or the block, never this file
 name: CI
 
 on:
@@ -207,13 +207,13 @@ jobs:
           git -C "$RUNNER_TEMP/emsdk" checkout 99c1928d46a29232be300eb18ebe8b3a8069b414
           "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
           "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
-      - name: Build the WebAssembly runtime and bundle, run the smoke test under node
+      - name: Build the WebAssembly runtime and bundle, test them under node and headless Chromium
         shell: bash
         run: |
           . "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-          emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-wasm --parallel
-          ctest --test-dir build-wasm --output-on-failure
+          cmake --preset wasm
+          cmake --build --preset wasm --parallel
+          ctest --preset wasm
       - name: Boot the web bundle in headless Chromium
         shell: bash
         run: |

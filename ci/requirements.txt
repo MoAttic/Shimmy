@@ -41,7 +41,7 @@ android apt unzip
 android apt llvm # llvm-strip, the APK takes only stripped libraries
 android apt openjdk-21-jdk-headless
 
-# The browser runtime, the node smoke test and the headless boot check. Emscripten brings its own compiler and node.
+# The browser runtime, its node and browser tests and the headless boot check. Emscripten brings its own compiler and node.
 wasm toolchain emsdk=7.0.5
 wasm apt cmake
 wasm apt ninja-build
