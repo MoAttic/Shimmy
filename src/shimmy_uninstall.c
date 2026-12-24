@@ -224,8 +224,11 @@ static bool plan_shortcuts(const ShimmyGameDescriptor *desc, const ShimmyUninsta
 #if defined(_WIN32)
     char desktop[SHIMMY_PATHS_MAX];
     char programs[SHIMMY_PATHS_MAX];
-    char lnk[300];
-    snprintf(lnk, sizeof lnk, "%s.lnk", has_text(desc->title) ? desc->title : desc->id);
+    char stem[250];
+    char lnk[256];
+    if (!shimmy_desktop_shortcut_stem(has_text(desc->title) ? desc->title : desc->id, stem, sizeof stem))
+        return false;
+    snprintf(lnk, sizeof lnk, "%s.lnk", stem);
     if (has_text(env->windows_desktop_dir))
         snprintf(desktop, sizeof desktop, "%s", env->windows_desktop_dir);
     else if (!known_folder(CSIDL_DESKTOPDIRECTORY, desktop, sizeof desktop))

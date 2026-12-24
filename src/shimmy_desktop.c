@@ -4,6 +4,7 @@
 #endif
 
 #include "shimmy/desktop.h"
+#include "shimmy_fs.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -21,9 +22,10 @@
 #include <objbase.h>
 #include <shobjidl.h>
 #else
-#include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -31,38 +33,6 @@ static void set_err(char *err, size_t err_cap, const char *msg)
 {
     if (err && err_cap > 0)
         snprintf(err, err_cap, "%s", msg ? msg : "unknown error");
-}
-
-static void strip_trailing_seps(char *path)
-{
-    if (!path)
-        return;
-    size_t len = strlen(path);
-    while (len > 1 && (path[len - 1] == '/' || path[len - 1] == '\\')) {
-#if defined(_WIN32)
-        if (len == 3 && path[1] == ':')
-            break;
-#endif
-        path[--len] = '\0';
-    }
-}
-
-static bool join_path(const char *base, const char *leaf, char *out, size_t out_cap)
-{
-    if (!base || !base[0] || !leaf || !leaf[0] || !out || out_cap == 0)
-        return false;
-    char clean_base[1024];
-    snprintf(clean_base, sizeof clean_base, "%s", base);
-    strip_trailing_seps(clean_base);
-    while (*leaf == '/' || *leaf == '\\')
-        ++leaf;
-#if defined(_WIN32)
-    const char sep = '\\';
-#else
-    const char sep = '/';
-#endif
-    int n = snprintf(out, out_cap, "%s%c%s", clean_base, sep, leaf);
-    return n > 0 && (size_t)n < out_cap;
 }
 
 /* Forward slashes, no leading "./" and no doubled or trailing slash. False when out is too small. */
@@ -167,11 +137,11 @@ static bool build_version_path(const char *install_dir,
         return false;
     if (edition_key && edition_key[0]) {
         char sub[1024];
-        if (!join_path(install_dir, edition_key, sub, sizeof sub))
+        if (!shimmy_fs_join(sub, sizeof sub, install_dir, edition_key))
             return false;
-        return join_path(sub, "version.txt", out_path, out_cap);
+        return shimmy_fs_join(out_path, out_cap, sub, "version.txt");
     }
-    return join_path(install_dir, "version.txt", out_path, out_cap);
+    return shimmy_fs_join(out_path, out_cap, install_dir, "version.txt");
 }
 
 bool shimmy_read_version_file(const char *install_dir,
@@ -186,13 +156,9 @@ bool shimmy_read_version_file(const char *install_dir,
     char path[1024];
     if (!build_version_path(install_dir, edition_key, path, sizeof path))
         return false;
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return false;
     char buf[256];
-    size_t n = fread(buf, 1, sizeof buf - 1, f);
-    fclose(f);
-    buf[n] = '\0';
+    if (shimmy_fs_read_text(path, buf, sizeof buf) < 0)
+        return false;
 
     char *start = buf;
     while (*start && isspace((unsigned char)*start))
@@ -202,8 +168,7 @@ bool shimmy_read_version_file(const char *install_dir,
         *--end = '\0';
     if (!start[0])
         return false;
-    snprintf(out_version, out_cap, "%s", start);
-    return true;
+    return shimmy_fs_copy_path(out_version, out_cap, start);
 }
 
 bool shimmy_desktop_mkdir_p(const char *path, char *err, size_t err_cap)
@@ -213,8 +178,11 @@ bool shimmy_desktop_mkdir_p(const char *path, char *err, size_t err_cap)
         return false;
     }
     char tmp[1024];
-    snprintf(tmp, sizeof tmp, "%s", path);
-    strip_trailing_seps(tmp);
+    if (!shimmy_fs_copy_path(tmp, sizeof tmp, path)) {
+        set_err(err, err_cap, "directory path too long");
+        return false;
+    }
+    shimmy_fs_strip_seps(tmp);
 
     size_t start = 0;
 #if defined(_WIN32)
@@ -268,31 +236,25 @@ bool shimmy_write_version_file(const char *install_dir,
         return false;
     }
     char dir[1024];
-    if (edition_key && edition_key[0]) {
-        if (!join_path(install_dir, edition_key, dir, sizeof dir)) {
-            set_err(err, err_cap, "edition path too long");
-            return false;
-        }
-    } else {
-        snprintf(dir, sizeof dir, "%s", install_dir);
+    if (!((edition_key && edition_key[0]) ? shimmy_fs_join(dir, sizeof dir, install_dir, edition_key)
+                                          : shimmy_fs_copy_path(dir, sizeof dir, install_dir))) {
+        set_err(err, err_cap, "version.txt path too long");
+        return false;
     }
     if (!shimmy_desktop_mkdir_p(dir, err, err_cap))
         return false;
     char path[1024];
-    if (!join_path(dir, "version.txt", path, sizeof path)) {
+    if (!shimmy_fs_join(path, sizeof path, dir, "version.txt")) {
         set_err(err, err_cap, "version.txt path too long");
         return false;
     }
-    FILE *f = fopen(path, "wb");
-    if (!f) {
-        set_err(err, err_cap, "failed to open version.txt for writing");
+    char line[300];
+    int n = snprintf(line, sizeof line, "%s\n", version);
+    if (n < 0 || (size_t)n >= sizeof line) {
+        set_err(err, err_cap, "version is too long");
         return false;
     }
-    if (fprintf(f, "%s\n", version) < 0 || fclose(f) != 0) {
-        set_err(err, err_cap, "failed to write version.txt");
-        return false;
-    }
-    return true;
+    return shimmy_fs_write(path, line, (size_t)n, err, err_cap);
 }
 
 bool shimmy_desktop_user_data_dir(const char *game_id, char *out_path, size_t out_cap)
@@ -308,28 +270,26 @@ bool shimmy_desktop_user_data_dir(const char *game_id, char *out_path, size_t ou
             if (len == 0 || len >= sizeof base)
                 return false;
             char appdata[1024];
-            if (!join_path(base, "AppData\\Local", appdata, sizeof appdata))
+            if (!shimmy_fs_join(appdata, sizeof appdata, base, "AppData\\Local"))
                 return false;
-            snprintf(base, sizeof base, "%s", appdata);
+            if (!shimmy_fs_copy_path(base, sizeof base, appdata))
+                return false;
         }
     }
-    strip_trailing_seps(base);
-    return join_path(base, game_id, out_path, out_cap);
+    shimmy_fs_strip_seps(base);
+    return shimmy_fs_join(out_path, out_cap, base, game_id);
 #else
     const char *xdg = getenv("XDG_DATA_HOME");
     if (xdg && xdg[0]) {
-        char base[1024];
-        snprintf(base, sizeof base, "%s", xdg);
-        strip_trailing_seps(base);
-        return join_path(base, game_id, out_path, out_cap);
+        return shimmy_fs_join(out_path, out_cap, xdg, game_id);
     }
     const char *home = getenv("HOME");
     if (!home || !home[0])
         return false;
     char local_share[1024];
-    if (!join_path(home, ".local/share", local_share, sizeof local_share))
+    if (!shimmy_fs_join(local_share, sizeof local_share, home, ".local/share"))
         return false;
-    return join_path(local_share, game_id, out_path, out_cap);
+    return shimmy_fs_join(out_path, out_cap, local_share, game_id);
 #endif
 }
 
@@ -344,11 +304,11 @@ bool shimmy_desktop_default_install_dir(const char *game_id, char *out_path, siz
         if (FAILED(SHGetFolderPathA(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, base)))
             return false;
     }
-    strip_trailing_seps(base);
+    shimmy_fs_strip_seps(base);
     char programs[1024];
-    if (!join_path(base, "Programs", programs, sizeof programs))
+    if (!shimmy_fs_join(programs, sizeof programs, base, "Programs"))
         return false;
-    return join_path(programs, game_id, out_path, out_cap);
+    return shimmy_fs_join(out_path, out_cap, programs, game_id);
 #else
     return shimmy_desktop_user_data_dir(game_id, out_path, out_cap);
 #endif
@@ -376,191 +336,66 @@ bool shimmy_desktop_clean_binary_path(const ShimmyGameDescriptor *desc,
     } else {
         snprintf(exe_name, sizeof exe_name, "%s.exe", exe);
     }
-    return join_path(install_dir, exe_name, out_path, out_cap);
+    return shimmy_fs_join(out_path, out_cap, install_dir, exe_name);
 #else
-    return join_path(install_dir, exe, out_path, out_cap);
+    return shimmy_fs_join(out_path, out_cap, install_dir, exe);
 #endif
 }
 
-static bool path_exists(const char *path)
-{
-#if defined(_WIN32)
-    return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
-#else
-    struct stat st;
-    return lstat(path, &st) == 0;
-#endif
-}
+typedef struct {
+    const char *src_dir;
+    const char *dst_dir;
+    const char *rel;
+    const char *const *preserved_paths;
+    size_t preserved_count;
+    char *err;
+    size_t err_cap;
+    bool ok;
+} CopyWalk;
 
-static bool copy_single_file(const char *src, const char *dst, char *err, size_t err_cap)
-{
-#if defined(_WIN32)
-    if (!CopyFileA(src, dst, FALSE)) {
-        set_err(err, err_cap, "failed to copy file");
-        return false;
-    }
-    return true;
-#else
-    struct stat st;
-    if (stat(src, &st) != 0) {
-        set_err(err, err_cap, strerror(errno));
-        return false;
-    }
-    FILE *in = fopen(src, "rb");
-    if (!in) {
-        set_err(err, err_cap, "failed to open staged source file");
-        return false;
-    }
-    FILE *out = fopen(dst, "wb");
-    if (!out) {
-        fclose(in);
-        set_err(err, err_cap, "failed to open destination file");
-        return false;
-    }
-    uint8_t buf[16384];
-    size_t n;
-    bool ok = true;
-    while ((n = fread(buf, 1, sizeof buf, in)) > 0) {
-        if (fwrite(buf, 1, n, out) != n) {
-            ok = false;
-            break;
-        }
-    }
-    if (ferror(in))
-        ok = false;
-    if (fclose(out) != 0)
-        ok = false;
-    fclose(in);
-    if (!ok) {
-        set_err(err, err_cap, "I/O error copying staged file");
-        return false;
-    }
-    chmod(dst, st.st_mode & 0777);
-    return true;
-#endif
-}
+static bool copy_tree(const CopyWalk *walk);
 
-static bool copy_staged_recursive(const char *stage_root,
-                                  const char *target_root,
-                                  const char *rel_prefix,
-                                  const char *const *preserved_paths,
-                                  size_t preserved_count,
-                                  char *err,
-                                  size_t err_cap)
+static bool copy_entry(const char *name, bool is_dir, void *userdata)
 {
-    char src_dir[1024];
-    char dst_dir[1024];
-    if (rel_prefix && rel_prefix[0]) {
-        if (!join_path(stage_root, rel_prefix, src_dir, sizeof src_dir) ||
-            !join_path(target_root, rel_prefix, dst_dir, sizeof dst_dir)) {
-            set_err(err, err_cap, "path too long");
-            return false;
-        }
+    CopyWalk *w = (CopyWalk *)userdata;
+    char src[1024];
+    char dst[1024];
+    char rel[1024];
+    int n = snprintf(rel, sizeof rel, "%s%s%s", w->rel, w->rel[0] ? "/" : "", name);
+    w->ok = false;
+    if (n < 0 || (size_t)n >= sizeof rel || !shimmy_fs_join(src, sizeof src, w->src_dir, name) ||
+        !shimmy_fs_join(dst, sizeof dst, w->dst_dir, name)) {
+        set_err(w->err, w->err_cap, "staged path too long");
+        return false;
+    }
+    if (is_dir) {
+        CopyWalk child = *w;
+        child.src_dir = src;
+        child.dst_dir = dst;
+        child.rel = rel;
+        w->ok = copy_tree(&child);
     } else {
-        snprintf(src_dir, sizeof src_dir, "%s", stage_root);
-        snprintf(dst_dir, sizeof dst_dir, "%s", target_root);
+        w->ok = (shimmy_path_is_preserved(rel, w->preserved_paths, w->preserved_count) && shimmy_fs_exists(dst)) ||
+                shimmy_fs_copy_file(src, dst, w->err, w->err_cap);
     }
+    return w->ok;
+}
 
-    if (!shimmy_desktop_mkdir_p(dst_dir, err, err_cap))
-        return false;
-
-#if defined(_WIN32)
-    char pattern[1024];
-    if (!join_path(src_dir, "*", pattern, sizeof pattern)) {
-        set_err(err, err_cap, "pattern path too long");
-        return false;
-    }
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern, &fd);
-    if (h == INVALID_HANDLE_VALUE)
-        return true;
-    bool ok = true;
-    do {
-        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0)
-            continue;
-        char child_rel[1024];
-        if (rel_prefix && rel_prefix[0])
-            snprintf(child_rel, sizeof child_rel, "%s/%s", rel_prefix, fd.cFileName);
-        else
-            snprintf(child_rel, sizeof child_rel, "%s", fd.cFileName);
-
-        char child_src[1024];
-        char child_dst[1024];
-        if (!join_path(src_dir, fd.cFileName, child_src, sizeof child_src) ||
-            !join_path(dst_dir, fd.cFileName, child_dst, sizeof child_dst)) {
-            set_err(err, err_cap, "child path too long");
-            ok = false;
-            break;
-        }
-
-        bool preserved = shimmy_path_is_preserved(child_rel, preserved_paths, preserved_count);
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            if (!copy_staged_recursive(stage_root, target_root, child_rel,
-                                       preserved_paths, preserved_count, err, err_cap)) {
-                ok = false;
-                break;
-            }
-        } else {
-            if (preserved && path_exists(child_dst))
-                continue;
-            if (!copy_single_file(child_src, child_dst, err, err_cap)) {
-                ok = false;
-                break;
-            }
-        }
-    } while (FindNextFileA(h, &fd));
-    FindClose(h);
-    return ok;
-#else
-    DIR *d = opendir(src_dir);
-    if (!d) {
-        set_err(err, err_cap, strerror(errno));
+static bool copy_tree(const CopyWalk *walk)
+{
+    if (!shimmy_fs_is_dir(walk->src_dir)) {
+        set_err(walk->err, walk->err_cap, "staged folder is missing");
         return false;
     }
-    struct dirent *ent;
-    bool ok = true;
-    while ((ent = readdir(d)) != NULL) {
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
-            continue;
-        char child_rel[1024];
-        if (rel_prefix && rel_prefix[0])
-            snprintf(child_rel, sizeof child_rel, "%s/%s", rel_prefix, ent->d_name);
-        else
-            snprintf(child_rel, sizeof child_rel, "%s", ent->d_name);
-
-        char child_src[1024];
-        char child_dst[1024];
-        if (!join_path(src_dir, ent->d_name, child_src, sizeof child_src) ||
-            !join_path(dst_dir, ent->d_name, child_dst, sizeof child_dst)) {
-            set_err(err, err_cap, "child path too long");
-            ok = false;
-            break;
-        }
-        struct stat st;
-        if (lstat(child_src, &st) != 0) {
-            set_err(err, err_cap, strerror(errno));
-            ok = false;
-            break;
-        }
-        bool preserved = shimmy_path_is_preserved(child_rel, preserved_paths, preserved_count);
-        if (S_ISDIR(st.st_mode)) {
-            if (!copy_staged_recursive(stage_root, target_root, child_rel,
-                                       preserved_paths, preserved_count, err, err_cap)) {
-                ok = false;
-                break;
-            }
-        } else {
-            if (preserved && path_exists(child_dst))
-                continue;
-            if (!copy_single_file(child_src, child_dst, err, err_cap)) {
-                ok = false;
-                break;
-            }
-        }
+    if (!shimmy_desktop_mkdir_p(walk->dst_dir, walk->err, walk->err_cap))
+        return false;
+    CopyWalk w = *walk;
+    w.ok = true;
+    if (!shimmy_fs_list(w.src_dir, copy_entry, &w)) {
+        set_err(w.err, w.err_cap, "cannot list a staged folder");
+        return false;
     }
-    closedir(d);
-    return ok;
-#endif
+    return w.ok;
 }
 
 bool shimmy_desktop_install_staged(const char *stage_dir,
@@ -574,7 +409,8 @@ bool shimmy_desktop_install_staged(const char *stage_dir,
         set_err(err, err_cap, "invalid stage or target directory");
         return false;
     }
-    return copy_staged_recursive(stage_dir, target_dir, "", preserved_paths, preserved_count, err, err_cap);
+    CopyWalk walk = {stage_dir, target_dir, "", preserved_paths, preserved_count, err, err_cap, true};
+    return copy_tree(&walk);
 }
 
 /* --- Desktop Entry Exec quoting (freedesktop Desktop Entry Specification, "The Exec key") ---
@@ -905,7 +741,10 @@ bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
 
     /* Ensure parent directory exists. */
     char parent[1024];
-    snprintf(parent, sizeof parent, "%s", desktop_file_path);
+    if (!shimmy_fs_copy_path(parent, sizeof parent, desktop_file_path)) {
+        set_err(err, err_cap, ".desktop path too long");
+        return false;
+    }
     char *slash = strrchr(parent, '/');
     if (slash && slash != parent) {
         *slash = '\0';
@@ -943,14 +782,15 @@ bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
     fprintf(f, "Terminal=false\n");
     fprintf(f, "Categories=Game;\n");
 
-    if (fclose(f) != 0) {
-        set_err(err, err_cap, "failed to flush .desktop file");
-        return false;
-    }
+    bool ok = !ferror(f);
 #if !defined(_WIN32)
-    chmod(desktop_file_path, 0755);
+    ok = fchmod(fileno(f), 0755) == 0 && ok;
 #endif
-    return true;
+    if (fclose(f) != 0)
+        ok = false;
+    if (!ok)
+        set_err(err, err_cap, "failed to write .desktop file");
+    return ok;
 }
 
 bool shimmy_desktop_write_hicolor_icon(const char *xdg_data_home,
@@ -983,18 +823,8 @@ bool shimmy_desktop_write_hicolor_icon(const char *xdg_data_home,
         set_err(err, err_cap, "icon file path too long");
         return false;
     }
-    FILE *f = fopen(file_path, "wb");
-    if (!f) {
-        set_err(err, err_cap, "failed to open hicolor icon file");
+    if (!shimmy_fs_write(file_path, png_bytes, png_size, err, err_cap))
         return false;
-    }
-    bool ok = fwrite(png_bytes, 1, png_size, f) == png_size;
-    if (fclose(f) != 0)
-        ok = false;
-    if (!ok) {
-        set_err(err, err_cap, "failed to write hicolor icon file");
-        return false;
-    }
     if (out_path && out_cap > 0)
         snprintf(out_path, out_cap, "%s", file_path);
     return true;
@@ -1032,25 +862,18 @@ bool shimmy_desktop_write_windows_lnk(const char *lnk_path,
     wchar_t w_ico[MAX_PATH];
     wchar_t w_desc[256];
 
-    if (!utf8_to_wide(lnk_path, w_lnk, MAX_PATH) ||
-        !utf8_to_wide(binary_path, w_bin, MAX_PATH)) {
-        set_err(err, err_cap, "UTF-8 conversion failed");
-        return false;
-    }
-    w_dir[0] = L'\0';
-    w_ico[0] = L'\0';
-    w_desc[0] = L'\0';
-    if (working_dir && working_dir[0])
-        utf8_to_wide(working_dir, w_dir, MAX_PATH);
     /* Explorer draws a blank page for a PNG IconLocation or a forward slash path, so a .png
      * falls back to the binary's resource 0 and the chosen path gets backslashes. */
     int icon_index = 0;
     const char *icon_location = shimmy_desktop_windows_icon_location(icon_path, binary_path, &icon_index);
     char icon_backslashed[SHIMMY_EXEC_TEXT_MAX];
-    if (shimmy_desktop_windows_backslashes(icon_location, icon_backslashed, sizeof icon_backslashed))
-        utf8_to_wide(icon_backslashed, w_ico, MAX_PATH);
-    if (description && description[0])
-        utf8_to_wide(description, w_desc, 256);
+    if (!utf8_to_wide(lnk_path, w_lnk, MAX_PATH) || !utf8_to_wide(binary_path, w_bin, MAX_PATH) ||
+        !utf8_to_wide(working_dir ? working_dir : "", w_dir, MAX_PATH) ||
+        !shimmy_desktop_windows_backslashes(icon_location, icon_backslashed, sizeof icon_backslashed) ||
+        !utf8_to_wide(icon_backslashed, w_ico, MAX_PATH) || !utf8_to_wide(description ? description : "", w_desc, 256)) {
+        set_err(err, err_cap, "a shortcut path or text is too long or is not UTF-8");
+        return false;
+    }
 
     HRESULT hr_init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     bool should_uninit = (hr_init == S_OK || hr_init == S_FALSE);
@@ -1065,17 +888,19 @@ bool shimmy_desktop_write_windows_lnk(const char *lnk_path,
         return false;
     }
 
-    IShellLinkW_SetPath(link, w_bin);
-    IShellLinkW_SetArguments(link, L"");
-    if (w_dir[0])
-        IShellLinkW_SetWorkingDirectory(link, w_dir);
-    if (w_ico[0])
-        IShellLinkW_SetIconLocation(link, w_ico, icon_index);
-    if (w_desc[0])
-        IShellLinkW_SetDescription(link, w_desc);
+    hr = IShellLinkW_SetPath(link, w_bin);
+    if (SUCCEEDED(hr))
+        hr = IShellLinkW_SetArguments(link, L"");
+    if (SUCCEEDED(hr) && w_dir[0])
+        hr = IShellLinkW_SetWorkingDirectory(link, w_dir);
+    if (SUCCEEDED(hr))
+        hr = IShellLinkW_SetIconLocation(link, w_ico, icon_index);
+    if (SUCCEEDED(hr) && w_desc[0])
+        hr = IShellLinkW_SetDescription(link, w_desc);
 
     IPersistFile *pf = NULL;
-    hr = IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&pf);
+    if (SUCCEEDED(hr))
+        hr = IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&pf);
     bool ok = false;
     if (SUCCEEDED(hr) && pf) {
         ok = SUCCEEDED(IPersistFile_Save(pf, w_lnk, TRUE));
@@ -1090,6 +915,38 @@ bool shimmy_desktop_write_windows_lnk(const char *lnk_path,
         return false;
     }
     return true;
+}
+#endif
+
+bool shimmy_desktop_shortcut_stem(const char *title, char *out, size_t out_cap)
+{
+    if (!title || !title[0] || !shimmy_fs_copy_path(out, out_cap, title))
+        return false;
+    for (char *p = out; *p; ++p) {
+        if ((unsigned char)*p < 0x20 || strchr("<>:\"/\\|?*", *p))
+            *p = '-';
+    }
+    return true;
+}
+
+#if defined(_WIN32)
+static bool write_known_folder_lnk(int csidl,
+                                   const char *lnk_name,
+                                   const ShimmyGameDescriptor *desc,
+                                   const char *binary_path,
+                                   const char *install_dir,
+                                   const char *icon_path,
+                                   char *err,
+                                   size_t err_cap)
+{
+    char folder[MAX_PATH];
+    char lnk_path[1024];
+    if (FAILED(SHGetFolderPathA(NULL, csidl, NULL, 0, folder)) ||
+        !shimmy_fs_join(lnk_path, sizeof lnk_path, folder, lnk_name)) {
+        set_err(err, err_cap, "cannot find the folder for a shortcut");
+        return false;
+    }
+    return shimmy_desktop_write_windows_lnk(lnk_path, binary_path, install_dir, icon_path, desc->title, err, err_cap);
 }
 #endif
 
@@ -1112,39 +969,30 @@ bool shimmy_desktop_register_shortcuts(const ShimmyGameDescriptor *desc,
         return false;
 
 #if defined(_WIN32)
-    char folder[MAX_PATH];
-    char lnk_path[1024];
+    char stem[250];
     char lnk_name[256];
-    snprintf(lnk_name, sizeof lnk_name, "%s.lnk", desc->title);
-
-    if (create_desktop_shortcut) {
-        if (SUCCEEDED(SHGetFolderPathA(NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, folder))) {
-            if (join_path(folder, lnk_name, lnk_path, sizeof lnk_path)) {
-                if (!shimmy_desktop_write_windows_lnk(lnk_path, binary_path, install_dir,
-                                                      icon_path, desc->title, err, err_cap))
-                    return false;
-            }
-        }
+    if (!shimmy_desktop_shortcut_stem(desc->title, stem, sizeof stem)) {
+        set_err(err, err_cap, "the game title cannot name a shortcut");
+        return false;
     }
-    if (create_menu_shortcut) {
-        if (SUCCEEDED(SHGetFolderPathA(NULL, CSIDL_PROGRAMS, NULL, 0, folder))) {
-            if (join_path(folder, lnk_name, lnk_path, sizeof lnk_path)) {
-                if (!shimmy_desktop_write_windows_lnk(lnk_path, binary_path, install_dir,
-                                                      icon_path, desc->title, err, err_cap))
-                    return false;
-            }
-        }
-    }
-    return true;
+    snprintf(lnk_name, sizeof lnk_name, "%s.lnk", stem);
+    if (create_desktop_shortcut && !write_known_folder_lnk(CSIDL_DESKTOPDIRECTORY, lnk_name, desc, binary_path,
+                                                           install_dir, icon_path, err, err_cap))
+        return false;
+    return !create_menu_shortcut ||
+           write_known_folder_lnk(CSIDL_PROGRAMS, lnk_name, desc, binary_path, install_dir, icon_path, err, err_cap);
 #else
     char xdg_base[1024];
     const char *xdg = getenv("XDG_DATA_HOME");
     const char *home = getenv("HOME");
     if (xdg && xdg[0]) {
-        snprintf(xdg_base, sizeof xdg_base, "%s", xdg);
-        strip_trailing_seps(xdg_base);
+        if (!shimmy_fs_copy_path(xdg_base, sizeof xdg_base, xdg)) {
+            set_err(err, err_cap, "XDG_DATA_HOME path too long");
+            return false;
+        }
+        shimmy_fs_strip_seps(xdg_base);
     } else if (home && home[0]) {
-        if (!join_path(home, ".local/share", xdg_base, sizeof xdg_base)) {
+        if (!shimmy_fs_join(xdg_base, sizeof xdg_base, home, ".local/share")) {
             set_err(err, err_cap, "XDG_DATA_HOME path too long");
             return false;
         }
@@ -1156,11 +1004,9 @@ bool shimmy_desktop_register_shortcuts(const ShimmyGameDescriptor *desc,
     const char *icon_ref = (icon_path && icon_path[0]) ? icon_path : desc->id;
     if (desc->game_icon_png && desc->game_icon_png_size >= 8 && (!icon_path || !icon_path[0])) {
         char written_icon[1024];
-        if (shimmy_desktop_write_hicolor_icon(xdg_base, desc->id,
-                                              desc->game_icon_png, desc->game_icon_png_size,
-                                              256, written_icon, sizeof written_icon, err, err_cap)) {
-            icon_ref = desc->id;
-        }
+        if (!shimmy_desktop_write_hicolor_icon(xdg_base, desc->id, desc->game_icon_png, desc->game_icon_png_size,
+                                               256, written_icon, sizeof written_icon, err, err_cap))
+            return false;
     }
 
     char desktop_file[1024];
@@ -1174,20 +1020,34 @@ bool shimmy_desktop_register_shortcuts(const ShimmyGameDescriptor *desc,
                                                       install_dir, icon_ref, err, err_cap))
             return false;
     }
+    /* A session without a Desktop folder shows no desktop icons, so there is none to make. */
+    char desktop_dir[1024];
     if (create_desktop_shortcut && home && home[0]) {
-        int n = snprintf(desktop_file, sizeof desktop_file, "%s/Desktop/%s.desktop", home, desc->id);
-        if (n > 0 && (size_t)n < sizeof desktop_file) {
-            char desktop_dir[1024];
-            if (join_path(home, "Desktop", desktop_dir, sizeof desktop_dir) && path_exists(desktop_dir)) {
-                if (!shimmy_desktop_write_linux_desktop_entry(desktop_file, desc, binary_path,
-                                                              install_dir, icon_ref, err, err_cap))
-                    return false;
-            }
+        char leaf[300];
+        int n = snprintf(leaf, sizeof leaf, "%s.desktop", desc->id);
+        if (n <= 0 || (size_t)n >= sizeof leaf || !shimmy_fs_join(desktop_dir, sizeof desktop_dir, home, "Desktop") ||
+            !shimmy_fs_join(desktop_file, sizeof desktop_file, desktop_dir, leaf)) {
+            set_err(err, err_cap, "desktop shortcut path too long");
+            return false;
         }
+        if (shimmy_fs_is_dir(desktop_dir) &&
+            !shimmy_desktop_write_linux_desktop_entry(desktop_file, desc, binary_path, install_dir, icon_ref, err,
+                                                      err_cap))
+            return false;
     }
     return true;
 #endif
 }
+
+#if !defined(_WIN32)
+/* Runs in the forked child: tells the parent why the start failed and ends. */
+static void launch_failed(int report_fd)
+{
+    int cause = errno;
+    ssize_t sent = write(report_fd, &cause, sizeof cause);
+    _exit(sent == (ssize_t)sizeof cause ? 127 : 126);
+}
+#endif
 
 bool shimmy_desktop_launch_binary(const char *binary_path,
                                   const char *working_dir,
@@ -1206,8 +1066,13 @@ bool shimmy_desktop_launch_binary(const char *binary_path,
         return false;
     }
     const wchar_t *dir_ptr = NULL;
-    if (working_dir && working_dir[0] && utf8_to_wide(working_dir, w_dir, MAX_PATH))
+    if (working_dir && working_dir[0]) {
+        if (!utf8_to_wide(working_dir, w_dir, MAX_PATH)) {
+            set_err(err, err_cap, "the working folder path is too long or is not UTF-8");
+            return false;
+        }
         dir_ptr = w_dir;
+    }
 
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
@@ -1222,23 +1087,47 @@ bool shimmy_desktop_launch_binary(const char *binary_path,
     CloseHandle(pi.hProcess);
     return true;
 #else
-    pid_t pid = fork();
-    if (pid < 0) {
+    /* The game is a grandchild, so nobody has to reap it. Its end of the pipe closes on a successful
+     * exec, so the parent reads either the cause of a failure or nothing. */
+    int report[2];
+    if (pipe(report) != 0) {
         set_err(err, err_cap, strerror(errno));
         return false;
     }
-    if (pid == 0) {
-        if (working_dir && working_dir[0]) {
-            if (chdir(working_dir) != 0)
-                _exit(127);
-        }
-        char *argv[2];
-        argv[0] = (char *)binary_path;
-        argv[1] = NULL;
-        execv(binary_path, argv);
-        _exit(127);
+    pid_t pid = -1;
+    if (fcntl(report[0], F_SETFD, FD_CLOEXEC) == 0 && fcntl(report[1], F_SETFD, FD_CLOEXEC) == 0)
+        pid = fork();
+    if (pid < 0) {
+        set_err(err, err_cap, strerror(errno));
+        close(report[0]);
+        close(report[1]);
+        return false;
     }
-    return true;
+    if (pid == 0) {
+        pid_t game = fork();
+        if (game < 0)
+            launch_failed(report[1]);
+        if (game > 0)
+            _exit(0);
+        if (working_dir && working_dir[0] && chdir(working_dir) != 0)
+            launch_failed(report[1]);
+        char *argv[2] = {(char *)binary_path, NULL};
+        execv(binary_path, argv);
+        launch_failed(report[1]);
+    }
+    close(report[1]);
+    int cause = 0;
+    ssize_t got;
+    do {
+        got = read(report[0], &cause, sizeof cause);
+    } while (got < 0 && errno == EINTR);
+    close(report[0]);
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
+    }
+    if (got == 0)
+        return true;
+    set_err(err, err_cap, got == (ssize_t)sizeof cause ? strerror(cause) : "the game did not start");
+    return false;
 #endif
 }
 
@@ -1281,17 +1170,6 @@ static size_t put_png_chunk(uint8_t *dst, const char type[4], const uint8_t *dat
     return 12 + len;
 }
 
-static bool write_whole_file(const char *path, const uint8_t *data, size_t size)
-{
-    FILE *f = fopen(path, "wb");
-    if (!f)
-        return false;
-    bool ok = fwrite(data, 1, size, f) == size;
-    if (fclose(f) != 0)
-        ok = false;
-    return ok;
-}
-
 /* Encodes RGBA8888 pixels into a malloc'd PNG the caller frees. */
 static uint8_t *encode_rgba_png(const uint8_t *rgba,
                                 int width,
@@ -1301,7 +1179,8 @@ static uint8_t *encode_rgba_png(const uint8_t *rgba,
                                 size_t err_cap)
 {
     *out_size = 0;
-    if (!rgba || width <= 0 || height <= 0) {
+    /* The bound keeps every size below in 32 bits. */
+    if (!rgba || width <= 0 || height <= 0 || width > 16384 || height > 16384) {
         set_err(err, err_cap, "invalid PNG image parameters");
         return NULL;
     }
@@ -1397,13 +1276,9 @@ bool shimmy_write_rgba_png(const char *path,
     uint8_t *png = encode_rgba_png(rgba, width, height, &png_size, err, err_cap);
     if (!png)
         return false;
-    bool ok = write_whole_file(path, png, png_size);
+    bool ok = shimmy_fs_write(path, png, png_size, err, err_cap);
     free(png);
-    if (!ok) {
-        set_err(err, err_cap, "failed writing PNG file");
-        return false;
-    }
-    return true;
+    return ok;
 }
 
 /* --- Windows .ico holding one PNG image, and the shortcut icon choice --- */
@@ -1545,9 +1420,7 @@ bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
     if (windows_ico) {
         ok = shimmy_write_png_ico(path, png_bytes, png_size, err, err_cap);
     } else {
-        ok = write_whole_file(path, png_bytes, png_size);
-        if (!ok)
-            set_err(err, err_cap, "failed writing shortcut icon file");
+        ok = shimmy_fs_write(path, png_bytes, png_size, err, err_cap);
     }
     if (!ok)
         return false;

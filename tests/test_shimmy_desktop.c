@@ -359,6 +359,26 @@ int main(void)
     check(read_text_file(pbuf, content, sizeof content) && strcmp(content, "NEW_PAK_V2") == 0,
           "managed game.pak updated by in-place upgrade");
 
+    /* A path that does not fit is refused, never cut to the name of another folder. */
+    char deep[1100];
+    int deep_n = snprintf(deep, sizeof deep, "%s/", tmp_root);
+    memset(deep + deep_n, 'd', sizeof deep - (size_t)deep_n - 1);
+    deep[sizeof deep - 1] = '\0';
+    check(!shimmy_desktop_mkdir_p(deep, err, sizeof err), "an overlong folder is refused");
+    check(!shimmy_write_version_file(deep, NULL, "1.0", err, sizeof err), "an overlong install folder is refused");
+    check(!shimmy_desktop_install_staged(deep, target_dir, NULL, 0, err, sizeof err), "an overlong stage is refused");
+    snprintf(pbuf, sizeof pbuf, "%s/no-stage", tmp_root);
+    check(!shimmy_desktop_install_staged(pbuf, target_dir, NULL, 0, err, sizeof err), "a missing stage is refused");
+    char small[4];
+    check(!shimmy_read_version_file(target_dir, NULL, small, sizeof small), "no version file yet");
+    check(shimmy_write_version_file(target_dir, NULL, "10.20.30", err, sizeof err), "write a longer version");
+    check(!shimmy_read_version_file(target_dir, NULL, small, sizeof small), "a version that does not fit is refused");
+
+    char stem[64];
+    check(shimmy_desktop_shortcut_stem("Quest: Part 2?", stem, sizeof stem) && strcmp(stem, "Quest- Part 2-") == 0,
+          "a shortcut name drops characters Windows refuses");
+    check(!shimmy_desktop_shortcut_stem("", stem, sizeof stem), "an empty title names no shortcut");
+
     /* 4. Argument-free shortcut validation and .desktop generation */
     check(shimmy_desktop_validate_clean_exec("/opt/games/sample/sample_game", err, sizeof err),
           "clean binary path accepted");

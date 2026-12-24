@@ -65,6 +65,19 @@ bool shimmy_fs_join(char *out, size_t cap, const char *base, const char *leaf)
     return n > 0 && (size_t)n < cap;
 }
 
+bool shimmy_fs_copy_path(char *out, size_t cap, const char *path)
+{
+    if (!out || cap == 0)
+        return false;
+    size_t len = path ? strlen(path) : cap;
+    if (len >= cap) {
+        out[0] = '\0';
+        return false;
+    }
+    memmove(out, path, len + 1);
+    return true;
+}
+
 bool shimmy_fs_path_within(const char *child, const char *parent)
 {
     if (!child || !parent || !child[0] || !parent[0])
@@ -432,3 +445,49 @@ bool shimmy_fs_write(const char *path, const void *data, size_t len, char *err, 
         set_err(err, err_cap, "cannot write file", path);
     return ok;
 }
+
+#if defined(_WIN32)
+
+bool shimmy_fs_copy_file(const char *src, const char *dst, char *err, size_t err_cap)
+{
+    wchar_t ws[MAX_PATH * 4];
+    wchar_t wd[MAX_PATH * 4];
+    if (widen(src, ws, MAX_PATH * 4) && widen(dst, wd, MAX_PATH * 4) && CopyFileW(ws, wd, FALSE))
+        return true;
+    set_err(err, err_cap, "cannot copy file", src);
+    return false;
+}
+
+#else
+
+bool shimmy_fs_copy_file(const char *src, const char *dst, char *err, size_t err_cap)
+{
+    FILE *in = open_file(src, MODE_RB);
+    struct stat st;
+    if (!in || fstat(fileno(in), &st) != 0 || S_ISDIR(st.st_mode)) {
+        if (in)
+            fclose(in);
+        set_err(err, err_cap, "cannot read file", src);
+        return false;
+    }
+    FILE *out = open_file(dst, MODE_WB);
+    if (!out) {
+        fclose(in);
+        set_err(err, err_cap, "cannot create file", dst);
+        return false;
+    }
+    char buf[65536];
+    bool ok = true;
+    size_t n;
+    while (ok && (n = fread(buf, 1, sizeof buf, in)) > 0)
+        ok = fwrite(buf, 1, n, out) == n;
+    ok = ok && !ferror(in) && fchmod(fileno(out), st.st_mode & 0777) == 0;
+    fclose(in);
+    if (fclose(out) != 0)
+        ok = false;
+    if (!ok)
+        set_err(err, err_cap, "cannot copy file", src);
+    return ok;
+}
+
+#endif

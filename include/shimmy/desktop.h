@@ -168,6 +168,11 @@ bool shimmy_desktop_write_windows_lnk(const char *lnk_path,
                                       size_t err_cap);
 #endif
 
+/* Writes title as a legal file name stem: each of <>:"/\\|?* and every control character becomes
+ * '-'. The installer and the uninstaller name a Windows shortcut with it. Answers false for an empty
+ * title or one that does not fit. */
+bool shimmy_desktop_shortcut_stem(const char *title, char *out, size_t out_cap);
+
 /* Registers argument-free Desktop and Application Menu shortcuts on the current desktop OS. */
 bool shimmy_desktop_register_shortcuts(const ShimmyGameDescriptor *desc,
                                        const char *install_dir,

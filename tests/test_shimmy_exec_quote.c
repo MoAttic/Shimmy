@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -342,11 +343,27 @@ static void test_launch_quoted(const char *tmp_root)
     check(!shimmy_desktop_launch_binary("/bin/true --install", dir, err, sizeof err),
           "launch refuses an argument", err);
     check(shimmy_desktop_launch_binary(exec, dir, err, sizeof err), "launch quoted Exec", err);
-    int status = 0;
-    pid_t pid = wait(&status);
-    check(pid > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0, "launched script exited 0", script);
-    check(read_text_file(marker, text, sizeof text) && strcmp(text, "argc=0\n") == 0,
-          "launched script ran with zero arguments", text);
+    check(waitpid(-1, NULL, WNOHANG) < 0, "the launch leaves no child to reap", script);
+    text[0] = '\0';
+    for (int i = 0; i < 500 && strcmp(text, "argc=0\n") != 0; ++i) {
+        struct timespec pause = {0, 10 * 1000 * 1000};
+        nanosleep(&pause, NULL);
+        if (!read_text_file(marker, text, sizeof text))
+            text[0] = '\0';
+    }
+    check(strcmp(text, "argc=0\n") == 0, "launched script ran with zero arguments", text);
+
+    char missing[1200];
+    snprintf(missing, sizeof missing, "%s/no such game", dir);
+    err[0] = '\0';
+    check(!shimmy_desktop_launch_binary(missing, dir, err, sizeof err) && err[0], "a missing game is reported", err);
+    char plain[1200];
+    snprintf(plain, sizeof plain, "%s/plain", dir);
+    f = fopen(plain, "wb");
+    if (f)
+        fclose(f);
+    check(!shimmy_desktop_launch_binary(plain, dir, err, sizeof err), "a file that cannot run is reported", err);
+    check(!shimmy_desktop_launch_binary(exec, missing, err, sizeof err), "a missing working folder is reported", err);
 }
 #endif
 
