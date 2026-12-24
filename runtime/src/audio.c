@@ -2,7 +2,7 @@
 
 #include "shimmy/runtime/audio.h"
 
-void shimmy_audio_close(ShimmyAudio *audio) {
+static void drop_stream(ShimmyAudio *audio) {
     if (audio->stream)
         SDL_DestroyAudioStream(audio->stream);
     audio->stream = NULL;
@@ -19,7 +19,7 @@ static bool connect_output(ShimmyAudio *audio) {
     if (audio->device && SDL_SetAudioStreamGain(audio->stream, audio->gain) &&
         SDL_ResumeAudioStreamDevice(audio->stream))
         return true;
-    shimmy_audio_close(audio);
+    drop_stream(audio);
     return false;
 }
 
@@ -42,6 +42,13 @@ EM_JS(int, shimmy_js_resume_audio, (void), {
 
 static ShimmyAudio *gesture_target;
 
+static void disarm_gesture(void) {
+    emscripten_set_click_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, NULL, false, NULL);
+    emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, NULL, false, NULL);
+    emscripten_set_touchend_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, NULL, false, NULL);
+    gesture_target = NULL;
+}
+
 static bool on_gesture(void *user) {
     ShimmyAudio *audio = user;
     if (audio != gesture_target)
@@ -51,10 +58,7 @@ static bool on_gesture(void *user) {
         SDL_ResumeAudioStreamDevice(audio->stream);
     audio->unlocked = true;
     /* Returning false lets the page see the gesture too. The listeners stay until the unlock. */
-    emscripten_set_click_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, NULL, false, NULL);
-    emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, NULL, false, NULL);
-    emscripten_set_touchend_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, NULL, false, NULL);
-    gesture_target = NULL;
+    disarm_gesture();
     return false;
 }
 
@@ -85,6 +89,15 @@ static void arm_gesture(ShimmyAudio *audio) {
 }
 #endif
 
+void shimmy_audio_close(ShimmyAudio *audio) {
+#ifdef __EMSCRIPTEN__
+    /* The listeners hold a pointer to audio, which the caller may free after the close. */
+    if (audio == gesture_target)
+        disarm_gesture();
+#endif
+    drop_stream(audio);
+}
+
 bool shimmy_audio_open(ShimmyAudio *audio, SDL_AudioSpec spec) {
     *audio = (ShimmyAudio){.spec = spec, .gain = 1, .unlocked = true};
     bool ok = connect_output(audio);
@@ -111,7 +124,7 @@ bool shimmy_audio_volume(ShimmyAudio *audio, float gain) {
 bool shimmy_audio_event(ShimmyAudio *audio, const SDL_Event *event) {
     if (event->type == SDL_EVENT_AUDIO_DEVICE_REMOVED && !event->adevice.recording &&
         audio->stream && event->adevice.which == audio->device) {
-        shimmy_audio_close(audio);
+        drop_stream(audio);
         return connect_output(audio);
     }
     if (event->type == SDL_EVENT_AUDIO_DEVICE_ADDED && !event->adevice.recording && !audio->stream)
