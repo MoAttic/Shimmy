@@ -806,6 +806,50 @@ static void test_installer_main(const char *tmp_root)
     shimmy_installer_set_gui_runner(NULL);
 }
 
+/* A typed path starts unchecked, and a path that does not fit is refused, never cut. */
+static void test_typed_paths(const char *tmp_root)
+{
+    char rom[760];
+    snprintf(rom, sizeof rom, "%s/typed_us.z64", tmp_root);
+    FILE *f = fopen(rom, "wb");
+    check(f != NULL, "create typed rom");
+    fputs("ROM", f);
+    fclose(f);
+    MockCtx mctx;
+    memset(&mctx, 0, sizeof mctx);
+    ShimmyGameDescriptor desc = {
+        .id = "typed", .title = "Typed", .version = "1.0.0", .validate_media = mock_validate, .userdata = &mctx};
+    ShimmyWizardState st;
+    shimmy_wizard_init(&st, &desc);
+    check(shimmy_wizard_set_media(&st, rom) && shimmy_wizard_can_go_next(&st), "a checked file allows Next");
+    strcat(st.media_path, "x");
+    shimmy_wizard_media_edited(&st);
+    check(!st.media_valid && !shimmy_wizard_can_go_next(&st), "typing takes the check away");
+
+    char deep[SHIMMY_PATH_MAX + 8];
+    memset(deep, 'd', sizeof deep);
+    deep[0] = '/';
+    deep[sizeof deep - 1] = '\0';
+    check(!shimmy_wizard_set_media(&st, deep) && !st.media_valid, "an overlong media path is refused");
+    shimmy_wizard_set_destination(&st, tmp_root);
+    shimmy_wizard_set_destination(&st, st.install_dir);
+    check(strcmp(st.install_dir, tmp_root) == 0, "the folder field may pass its own text");
+    shimmy_wizard_set_destination(&st, deep);
+    check(st.install_dir[0] == '\0', "an overlong folder is refused");
+
+    static ShimmyWizardState view;
+    static ShimmyWizardState work;
+    shimmy_wizard_init(&view, &desc);
+    shimmy_wizard_init(&work, &desc);
+    view.parse_log_scroll = 3;
+    view.launch_on_finish = false;
+    work.progress_percent = 40;
+    shimmy_wizard_publish(&view, &work);
+    check(view.progress_percent == 40 && view.parse_log_scroll == 3 && !view.launch_on_finish,
+          "a window takes progress and keeps what the player set");
+    shimmy_wizard_destroy(&st);
+}
+
 static void test_thin_roms_inbox_install(const char *tmp_root)
 {
     char dir[700];
@@ -1004,6 +1048,7 @@ int main(void)
     test_overall_progress_math();
     test_extraction_auto_forward(tmp_root);
     test_installer_main(tmp_root);
+    test_typed_paths(tmp_root);
     test_thin_roms_inbox_install(tmp_root);
 
     shimmy_wizard_destroy(&st);

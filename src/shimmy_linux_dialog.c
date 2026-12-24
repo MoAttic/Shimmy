@@ -359,7 +359,7 @@ int shimmy_linux_dialog_session_run(ShimmyDialogModel *m,
     s->host.ctx = s;
     pthread_mutex_init(&s->mu, NULL);
     s->rgba = (uint8_t *)calloc((size_t)DIALOG_W * DIALOG_H * 4u, 1);
-    if (!s->rgba || pipe(s->pipefd) != 0) {
+    if (!s->rgba || !shimmy_linux_notify_pipe(s->pipefd)) {
         snprintf(err, err_cap, "dialog: cannot allocate frame or pipe");
         session_free(s);
         return 1;
@@ -368,10 +368,6 @@ int shimmy_linux_dialog_session_run(ShimmyDialogModel *m,
     if (!s->rctx) {
         session_free(s);
         return 1;
-    }
-    for (int i = 0; i < 2; ++i) {
-        fcntl(s->pipefd[i], F_SETFL, O_NONBLOCK);
-        fcntl(s->pipefd[i], F_SETFD, FD_CLOEXEC);
     }
     char app_id[160];
     snprintf(app_id, sizeof app_id, "%s-dialog", (m->desc && m->desc->id && m->desc->id[0]) ? m->desc->id : "game");
@@ -388,9 +384,9 @@ int shimmy_linux_dialog_session_run(ShimmyDialogModel *m,
     int rc = 0;
     while (s->running) {
         if (s->dirty) {
-            shimmy_render_dialog(s->rctx, m, &s->hovered, s->scroll, s->rgba, DIALOG_W, DIALOG_H, &s->layout);
             s->dirty = false;
-            if (!backend->present(s->win, s->rgba, DIALOG_W, DIALOG_H)) {
+            if (!shimmy_render_dialog(s->rctx, m, &s->hovered, s->scroll, s->rgba, DIALOG_W, DIALOG_H, &s->layout) ||
+                !backend->present(s->win, s->rgba, DIALOG_W, DIALOG_H)) {
                 snprintf(err, err_cap, "cannot present a frame");
                 rc = 1;
                 break;

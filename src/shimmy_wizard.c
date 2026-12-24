@@ -7,6 +7,7 @@
 #include "shimmy/desktop.h"
 #include "shimmy/paths.h"
 #include "shimmy/uninstall.h"
+#include "shimmy_fs.h"
 #include "shimmy_wizard_internal.h"
 
 #include <stdio.h>
@@ -120,9 +121,12 @@ bool shimmy_wizard_set_media(ShimmyWizardState *state, const char *media_path)
         return false;
     }
 
-    /* The typed field passes its own buffer back in, which snprintf must not copy onto itself. */
-    if (media_path != state->media_path)
-        snprintf(state->media_path, sizeof state->media_path, "%s", media_path);
+    /* The typed field passes its own buffer back in, which this copy allows. */
+    if (!shimmy_fs_copy_path(state->media_path, sizeof state->media_path, media_path)) {
+        snprintf(state->media_status, sizeof state->media_status, "The media path is too long.");
+        shimmy_wizard_refresh_version(state);
+        return false;
+    }
 
     if (state->desc->validate_media) {
         char err[256] = {0};
@@ -156,6 +160,26 @@ bool shimmy_wizard_set_media(ShimmyWizardState *state, const char *media_path)
 
     shimmy_wizard_refresh_version(state);
     return true;
+}
+
+void shimmy_wizard_media_edited(ShimmyWizardState *state)
+{
+    if (!state)
+        return;
+    state->media_valid = false;
+    state->edition_key[0] = '\0';
+    state->edition_label[0] = '\0';
+    snprintf(state->media_status, sizeof state->media_status, "Press Enter to check this file.");
+    shimmy_wizard_refresh_version(state);
+}
+
+void shimmy_wizard_publish(ShimmyWizardState *view, const ShimmyWizardState *work)
+{
+    int scroll = view->parse_log_scroll;
+    bool launch = view->launch_on_finish;
+    *view = *work;
+    view->parse_log_scroll = scroll;
+    view->launch_on_finish = launch;
 }
 
 /* Lexical form used to compare two media paths: forward slashes, no empty, "." or ".." segments,
@@ -354,9 +378,8 @@ void shimmy_wizard_set_destination(ShimmyWizardState *state, const char *install
 {
     if (!state || state->in_place)
         return;
-    if (install_dir && install_dir[0])
-        snprintf(state->install_dir, sizeof state->install_dir, "%s", install_dir);
-    else
+    /* A folder that does not fit leaves the field empty, which holds Install. */
+    if (!install_dir || !shimmy_fs_copy_path(state->install_dir, sizeof state->install_dir, install_dir))
         state->install_dir[0] = '\0';
     shimmy_wizard_refresh_version(state);
 }
@@ -422,15 +445,21 @@ static void parse_log_add(ShimmyWizardState *state, size_t rom, const char *name
     snprintf(e->text, sizeof e->text, "%s: %s (%s)", name, phase, detail);
 }
 
-/* Bytes of the ROM file, or -1 when it cannot be opened. */
-static long rom_file_size(const char *path)
+/* Bytes of the ROM file, or -1 when it cannot be read. Disc images pass 2 GiB, which a Windows long
+ * cannot hold. */
+static long long rom_file_size(const char *path)
 {
-    FILE *f = fopen(path, "rb");
+    FILE *f = shimmy_fs_open_read(path);
     if (!f)
         return -1;
-    long size = -1;
-    if (fseek(f, 0, SEEK_END) == 0)
-        size = ftell(f);
+    long long size = -1;
+#if defined(_WIN32)
+    if (_fseeki64(f, 0, SEEK_END) == 0)
+        size = _ftelli64(f);
+#else
+    if (fseeko(f, 0, SEEK_END) == 0)
+        size = (long long)ftello(f);
+#endif
     fclose(f);
     return size;
 }
@@ -460,11 +489,11 @@ bool shimmy_wizard_parse_step(ShimmyWizardState *state)
     char detail[128];
     switch (state->parse_phases[rom]) {
     case 0: {
-        long size = path ? rom_file_size(path) : -1;
+        long long size = rom_file_size(path);
         if (size >= 0)
-            snprintf(detail, sizeof detail, "%ld bytes", size);
+            snprintf(detail, sizeof detail, "%lld bytes", size);
         else
-            snprintf(detail, sizeof detail, "ready");
+            snprintf(detail, sizeof detail, "cannot be read");
         parse_log_add(state, rom, name, "Loading ROM", detail);
         break;
     }

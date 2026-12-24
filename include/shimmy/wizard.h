@@ -130,6 +130,10 @@ const char *shimmy_wizard_step_title(ShimmyWizardStep step);
  * Any other screen writes an empty string and answers false. Steps carry no subtitle. */
 bool shimmy_wizard_success_text(const ShimmyWizardState *state, char *out, size_t out_cap);
 
+/* Tells the wizard that the player typed into media_path. The earlier check no longer counts, so Next
+ * waits for shimmy_wizard_set_media. */
+void shimmy_wizard_media_edited(ShimmyWizardState *state);
+
 bool shimmy_wizard_set_media(ShimmyWizardState *state, const char *media_path);
 
 /* Validates media_path and appends it to the multi-media list. Answers false and leaves the list

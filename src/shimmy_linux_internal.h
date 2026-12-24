@@ -61,4 +61,7 @@ void shimmy_linux_set_opener(ShimmyLinuxOpenFn opener);
  * SIGPIPE here and a reader that stalls costs at most timeout_ms. Answers whether all of it went out. */
 bool shimmy_linux_write_pipe(int fd, const char *text, size_t size, int timeout_ms);
 
+/* Opens a pipe whose ends never block and close on exec, the way a window loop is woken. */
+bool shimmy_linux_notify_pipe(int fds[2]);
+
 #endif
