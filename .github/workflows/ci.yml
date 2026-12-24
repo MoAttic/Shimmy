@@ -1,6 +1,6 @@
 # ci-blocks: generator Shimmy ci/render@1cdf3e0db304  assembly ci/Assembly@441cb8fe44d1
-# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@567e0f19c881 Android@6a62f0d6876b Wasm@d271abbdf87a
-# ci-blocks: body sha256 9a3e2840ddaf  edit ci/Assembly or the block, never this file
+# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@567e0f19c881 Android@6a62f0d6876b Wasm@f4d9cd46bf98
+# ci-blocks: body sha256 6677b81dce04  edit ci/Assembly or the block, never this file
 name: CI
 
 on:
@@ -201,4 +201,6 @@ jobs:
         shell: bash
         run: |
           . "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-          node tests/web/boot_check.mjs build-wasm/web/shimmy_smoke_web chromium
+          emrun --browser chromium --kill-exit --timeout 120 --timeout-returncode 1 \
+            --browser-args="--headless=new --no-sandbox --disable-dev-shm-usage --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist" \
+            build-wasm/web/shimmy_smoke_web/index.html

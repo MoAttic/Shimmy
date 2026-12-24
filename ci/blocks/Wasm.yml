@@ -35,4 +35,6 @@
         shell: bash
         run: |
           . "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-          node tests/web/boot_check.mjs build-wasm/web/shimmy_smoke_web chromium
+          emrun --browser chromium --kill-exit --timeout 120 --timeout-returncode 1 \
+            --browser-args="--headless=new --no-sandbox --disable-dev-shm-usage --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist" \
+            build-wasm/web/shimmy_smoke_web/index.html

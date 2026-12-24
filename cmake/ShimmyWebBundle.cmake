@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 #
 # A browser bundle for a port built with Emscripten. The port keeps its tree free of JavaScript
-# and HTML: this file owns the generic shell page (drop zone, plain crash card, audio unlock) and
-# the cross-origin isolated static server that threads and OPFS need.
+# and HTML: this file owns the generic shell page (drop zone, plain crash card, audio unlock).
+# Threads and OPFS need a cross-origin isolated server. emrun of the Emscripten SDK is one.
 #
 #   shimmy_add_web_bundle(TARGET game
 #       [TITLE "Game"]            page title
@@ -12,12 +12,17 @@
 #       [INITIAL_MEMORY_MIB 256]
 #       [PRELOAD_DIR dir])        a folder packed into /data with --preload-file
 #
-# The bundle lands in <build>/web/<TARGET>/ as index.html, index.js, index.wasm, serve.py.
-set(SHIMMY_WEB_BUNDLE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+# The bundle lands in <build>/web/<TARGET>/ as index.html, index.js and index.wasm.
+
+# A global property, since a port that adds Shimmy as a subdirectory sees the function but no variable.
+set_property(GLOBAL PROPERTY SHIMMY_WEB_SHELL "${CMAKE_CURRENT_LIST_DIR}/web/shell.html.in")
 function(shimmy_add_web_bundle)
     cmake_parse_arguments(WB "" "TARGET;TITLE;PERSIST_DIR;INBOX_ACCEPT;CHUNK_MIB;INITIAL_MEMORY_MIB;PRELOAD_DIR" "" ${ARGN})
     if(NOT EMSCRIPTEN)
         message(FATAL_ERROR "shimmy_add_web_bundle needs an Emscripten toolchain")
+    endif()
+    if(WB_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "shimmy_add_web_bundle: unknown arguments ${WB_UNPARSED_ARGUMENTS}")
     endif()
     if(NOT WB_TARGET OR NOT TARGET ${WB_TARGET})
         message(FATAL_ERROR "shimmy_add_web_bundle: TARGET must name an existing executable")
@@ -51,7 +56,8 @@ function(shimmy_add_web_bundle)
     endif()
 
     set(shell "${CMAKE_CURRENT_BINARY_DIR}/shimmy-web/${WB_TARGET}/shell.html")
-    configure_file("${SHIMMY_WEB_BUNDLE_DIR}/web/shell.html.in" "${shell}" @ONLY)
+    get_property(shell_source GLOBAL PROPERTY SHIMMY_WEB_SHELL)
+    configure_file("${shell_source}" "${shell}" @ONLY)
     set(bundle_dir "${CMAKE_BINARY_DIR}/web/${WB_TARGET}")
 
     set_target_properties(${WB_TARGET} PROPERTIES
@@ -76,8 +82,4 @@ function(shimmy_add_web_bundle)
     if(WB_PRELOAD_DIR)
         target_link_options(${WB_TARGET} PRIVATE --preload-file "${WB_PRELOAD_DIR}@/data")
     endif()
-    add_custom_command(TARGET ${WB_TARGET} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy "${SHIMMY_WEB_BUNDLE_DIR}/web/serve.py" "${bundle_dir}/serve.py"
-        COMMENT "Web bundle for ${WB_TARGET}: ${bundle_dir}"
-        VERBATIM)
 endfunction()

@@ -46,7 +46,7 @@ android apt openjdk-21-jdk-headless
 wasm toolchain emsdk=7.0.5
 wasm apt cmake
 wasm apt ninja-build
-wasm apt python3
+wasm apt python3 # emcc and emrun of the emsdk run on it
 wasm apt xz-utils # the emsdk archives are tar.xz
 wasm apt chromium
 

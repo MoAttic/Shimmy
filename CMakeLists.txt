@@ -86,6 +86,8 @@ if(EMSCRIPTEN)
     add_executable(shimmy_smoke_web tests/web/smoke.c)
     target_link_libraries(shimmy_smoke_web PRIVATE shimmy_runtime)
     shimmy_add_web_bundle(TARGET shimmy_smoke_web TITLE "Shimmy smoke" INBOX_ACCEPT ".bin")
+    # emrun prints what the page prints and ends with its exit code.
+    target_link_options(shimmy_smoke_web PRIVATE --emrun -sEXIT_RUNTIME=1)
     return()
 endif()
 

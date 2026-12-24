@@ -5,7 +5,7 @@ The kit is the shared installer, uninstaller, crash reporter and runtime for our
 ## Guide
 
 - [Architecture](Architecture) shows the parts of the kit, the port boundary and the build flow.
-- [Browser](Browser) covers the WebAssembly build, the web bundle and `serve.py`.
+- [Browser](Browser) covers the WebAssembly build, the web bundle and its server.
 - [FirstRunContract](FirstRunContract) explains how a game finds its assets before boot.
 - [InstallManifest](InstallManifest) defines `install-manifest.json` and the install lifecycle.
 - [InstallersAndPortable](InstallersAndPortable) covers installer and portable release files.

@@ -36,14 +36,14 @@ shimmy_add_web_bundle(TARGET game TITLE "Game" INBOX_ACCEPT ".z64,.n64")
 - `INBOX_ACCEPT` lists the file types of the drop zone. Without it the page has no drop zone.
 - `PRELOAD_DIR` packs a folder into `/data`.
 - The bundle lands in `web/<TARGET>/` of the build folder.
-- It holds `index.html`, `index.js`, `index.wasm` and `serve.py`.
+- It holds `index.html`, `index.js` and `index.wasm`.
 
 ## Serve
 
-Threads and `OPFS` need cross-origin isolation. The bundled `serve.py` sends the two headers that turn it on.
+Threads and `OPFS` need cross-origin isolation. `emrun` of the Emscripten SDK sends the two headers that turn it on.
 
 ```sh
-python3 build-wasm/web/game/serve.py 8080
+emrun --no-browser --port 8080 build-wasm/web/game/index.html
 ```
 
 - The page opens at `http://localhost:8080/`.

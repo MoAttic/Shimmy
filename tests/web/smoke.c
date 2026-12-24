@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* WebAssembly smoke program. It runs under node (no window, no OPFS) and in a headless browser
  * through the web bundle. It prints "SMOKE PASS" and sets document.title to it when every check
- * that its environment can run has passed. */
+ * that its environment can run has passed. In a browser it then exits, which emrun reports. */
 #include "shimmy/runtime.h"
 #include <emscripten.h>
 #include <GLES3/gl3.h>
@@ -50,6 +50,8 @@ static bool frame(void *arg, uint64_t now_ns) {
         printf("Intentional abort requested by the page address\n");
         abort();
     }
+    if (in_browser())
+        emscripten_force_exit(failures ? 1 : 0);
     return false;
 }
 
