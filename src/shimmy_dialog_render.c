@@ -3,6 +3,7 @@
  * drawing primitives and colors so every Linux Shimmy window shares one look. */
 
 #include "shimmy/dialog.h"
+#include "shimmy_render_internal.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -23,25 +24,6 @@ int shimmy_dialog_sidebar_width(const ShimmyDialogModel *m, int width)
 static uint32_t accent_of(const ShimmyDialogModel *m)
 {
     return (m->desc && m->desc->accent_rgb) ? (m->desc->accent_rgb & 0xFFFFFFu) : 0x2563EBu;
-}
-
-static uint32_t darken(uint32_t rgb, int d)
-{
-    int r = (int)((rgb >> 16) & 0xFFu) - d;
-    int g = (int)((rgb >> 8) & 0xFFu) - d;
-    int b = (int)(rgb & 0xFFu) - d;
-    r = r < 0 ? 0 : r;
-    g = g < 0 ? 0 : g;
-    b = b < 0 ? 0 : b;
-    return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
-}
-
-static uint32_t contrast(uint32_t rgb)
-{
-    int r = (int)((rgb >> 16) & 0xFFu);
-    int g = (int)((rgb >> 8) & 0xFFu);
-    int b = (int)(rgb & 0xFFu);
-    return (r * 299 + g * 587 + b * 114) / 1000 > 160 ? 0x111827u : 0xFFFFFFu;
 }
 
 int shimmy_dialog_count_lines(const char *text)
@@ -259,12 +241,12 @@ bool shimmy_render_dialog(ShimmyRenderContext *ctx,
         bool enabled = b->enabled && !m->busy;
         bool hv = enabled && is_hovered(hovered, SHIMMY_DIALOG_HIT_BUTTON, (int)i);
         uint32_t bg = b->primary ? accent : 0xFFFFFFu;
-        uint32_t fg = b->primary ? contrast(accent) : 0x334155u;
+        uint32_t fg = b->primary ? shimmy_contrast_rgb(accent) : 0x334155u;
         if (!enabled) {
             bg = 0xCBD5E1u;
             fg = 0x64748Bu;
         } else if (hv) {
-            bg = darken(bg, 18);
+            bg = shimmy_darken_rgb(bg, 18);
         }
         shimmy_draw_rounded_rect(rgba, width, height, r, 6, 0xFF000000u | bg);
         if (!b->primary)

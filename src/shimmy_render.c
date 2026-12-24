@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Linux software renderer. Text is drawn with FreeType from the Fontconfig sans-serif face. */
 #include "shimmy/render.h"
+#include "shimmy_render_internal.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -188,6 +189,32 @@ void shimmy_draw_stroke_rect(uint8_t *rgba, int buf_w, int buf_h, ShimmyRect r, 
     shimmy_draw_fill_rect(rgba, buf_w, buf_h, right, argb);
 }
 
+/* Reads one UTF-8 character and moves *p past it. A byte that starts none reads as U+FFFD. */
+static uint32_t next_codepoint(const char **p)
+{
+    const unsigned char *s = (const unsigned char *)*p;
+    static const uint32_t least[4] = {0, 0x80, 0x800, 0x10000};
+    int more = s[0] < 0x80 ? 0 : (s[0] & 0xE0u) == 0xC0u ? 1 : (s[0] & 0xF0u) == 0xE0u ? 2 : (s[0] & 0xF8u) == 0xF0u ? 3 : -1;
+    if (more == 0) {
+        *p += 1;
+        return s[0];
+    }
+    uint32_t cp = more > 0 ? s[0] & (0x3Fu >> more) : 0;
+    for (int i = 1; i <= more; ++i) {
+        if ((s[i] & 0xC0u) != 0x80u) {
+            more = -1;
+            break;
+        }
+        cp = (cp << 6) | (s[i] & 0x3Fu);
+    }
+    if (more < 0 || cp < least[more] || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
+        *p += 1;
+        return 0xFFFDu;
+    }
+    *p += more + 1;
+    return cp;
+}
+
 int shimmy_draw_text(ShimmyRenderContext *ctx,
                      uint8_t *rgba,
                      int buf_w,
@@ -206,14 +233,14 @@ int shimmy_draw_text(ShimmyRenderContext *ctx,
     uint8_t blu = (uint8_t)(rgb & 0xFFu);
 
     if (ctx->ft_loaded_size != px_size) {
-        FT_Set_Pixel_Sizes(ctx->ft_face, 0, (FT_UInt)px_size);
+        if (px_size <= 0 || FT_Set_Pixel_Sizes(ctx->ft_face, 0, (FT_UInt)px_size) != 0)
+            return 0;
         ctx->ft_loaded_size = px_size;
     }
     int pen_x = x;
     int baseline = y + (px_size * 4) / 5;
-    for (const char *p = text; *p; ++p) {
-        unsigned char ch = (unsigned char)*p;
-        if (FT_Load_Char(ctx->ft_face, ch, FT_LOAD_RENDER) != 0)
+    for (const char *p = text; *p;) {
+        if (FT_Load_Char(ctx->ft_face, next_codepoint(&p), FT_LOAD_RENDER) != 0)
             continue;
         FT_GlyphSlot g = ctx->ft_face->glyph;
         int adv = (int)(g->advance.x >> 6);
@@ -221,7 +248,8 @@ int shimmy_draw_text(ShimmyRenderContext *ctx,
             break;
         int gx = pen_x + g->bitmap_left;
         int gy = baseline - g->bitmap_top;
-        for (unsigned row = 0; row < g->bitmap.rows; ++row) {
+        bool gray = g->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && g->bitmap.pitch >= 0;
+        for (unsigned row = 0; gray && row < g->bitmap.rows; ++row) {
             for (unsigned col = 0; col < g->bitmap.width; ++col) {
                 uint8_t cov = g->bitmap.buffer[row * (unsigned)g->bitmap.pitch + col];
                 if (cov > 0)
@@ -250,14 +278,6 @@ bool shimmy_draw_support_badge(uint8_t *rgba, int buf_w, int buf_h, int x, int y
         }
     }
     return true;
-}
-
-static uint32_t brand_text_for(uint32_t rgb)
-{
-    int r = (int)((rgb >> 16) & 0xFFu);
-    int g = (int)((rgb >> 8) & 0xFFu);
-    int b = (int)(rgb & 0xFFu);
-    return (r * 299 + g * 587 + b * 114) / 1000 > 160 ? 0x111827u : 0xFFFFFFu;
 }
 
 /* Answers the icon scaled to size, from the context cache when it holds the same PNG. The caller
@@ -319,9 +339,14 @@ bool shimmy_draw_brand_icon(ShimmyRenderContext *ctx,
     uint32_t accent = (desc && desc->accent_rgb) ? (desc->accent_rgb & 0xFFFFFFu) : 0x2563EBu;
     shimmy_draw_rounded_rect(rgba, buf_w, buf_h, box, 10, 0xFF000000u | accent);
     const char *title = shimmy_display_title(desc);
-    char mono[2] = {(char)toupper((unsigned char)title[0]), '\0'};
+    char mono[5] = {0};
+    const char *rest = title;
+    if (title[0])
+        next_codepoint(&rest);
+    memcpy(mono, title, (size_t)(rest - title));
+    mono[0] = (char)((unsigned char)mono[0] < 0x80 ? toupper((unsigned char)mono[0]) : mono[0]);
     shimmy_draw_text(ctx, rgba, buf_w, buf_h, box.x + box.w / 2 - 7, box.y + box.h / 2 - 11, 22,
-                     brand_text_for(accent), mono, 24);
+                     shimmy_contrast_rgb(accent), mono, 24);
     return false;
 }
 
@@ -335,7 +360,7 @@ static void add_hit(ShimmyRenderLayout *layout, ShimmyControlId id, ShimmyRect r
     layout->region_count++;
 }
 
-static uint32_t darken_rgb(uint32_t rgb, int delta)
+uint32_t shimmy_darken_rgb(uint32_t rgb, int delta)
 {
     int r = (int)((rgb >> 16) & 0xFFu) - delta;
     int g = (int)((rgb >> 8) & 0xFFu) - delta;
@@ -346,7 +371,7 @@ static uint32_t darken_rgb(uint32_t rgb, int delta)
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 
-static uint32_t contrast_text_for_rgb(uint32_t rgb)
+uint32_t shimmy_contrast_rgb(uint32_t rgb)
 {
     int r = (int)((rgb >> 16) & 0xFFu);
     int g = (int)((rgb >> 8) & 0xFFu);
@@ -367,7 +392,7 @@ static void draw_button(ShimmyRenderContext *ctx,
                         bool hovered,
                         bool enabled)
 {
-    uint32_t fill = enabled ? (hovered ? darken_rgb(bg_rgb, 18) : bg_rgb) : 0xCBD5E1u;
+    uint32_t fill = enabled ? (hovered ? shimmy_darken_rgb(bg_rgb, 18) : bg_rgb) : 0xCBD5E1u;
     uint32_t text = enabled ? fg_rgb : 0x64748Bu;
     shimmy_draw_rounded_rect(rgba, w, h, rect, 6, 0xFF000000u | fill);
     if (border_rgb != 0)
@@ -479,7 +504,7 @@ static void draw_checkbox(ShimmyRenderContext *ctx,
         ShimmyRect c1 = {box.x + 4, box.y + 9, 4, 2};
         ShimmyRect c2 = {box.x + 7, box.y + 11, 2, 2};
         ShimmyRect c3 = {box.x + 9, box.y + 6, 5, 2};
-        uint32_t mark = 0xFF000000u | contrast_text_for_rgb(accent_rgb);
+        uint32_t mark = 0xFF000000u | shimmy_contrast_rgb(accent_rgb);
         shimmy_draw_fill_rect(rgba, w, h, c1, mark);
         shimmy_draw_fill_rect(rgba, w, h, c2, mark);
         shimmy_draw_fill_rect(rgba, w, h, c3, mark);
@@ -611,7 +636,7 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
 
         char num[16];
         snprintf(num, sizeof num, "%d", ++rail_n);
-        uint32_t num_fg = active ? contrast_text_for_rgb(accent) : (done ? 0xFFFFFFu : 0x94A3B8u);
+        uint32_t num_fg = active ? shimmy_contrast_rgb(accent) : (done ? 0xFFFFFFu : 0x94A3B8u);
         shimmy_draw_text(ctx, rgba_out, width, height, dot.x + 8, dot.y + 5, 13, num_fg, num, 14);
 
         uint32_t step_fg = active ? 0xFFFFFFu : (done ? 0xCBD5E1u : 0x64748Bu);
@@ -835,7 +860,7 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
     bool next_enabled = shimmy_wizard_can_go_next(state);
     ShimmyRect btn_next = {width - 32 - 116, bar_y + 16, 116, 36};
     draw_button(ctx, rgba_out, width, height, btn_next, next_label, accent,
-                contrast_text_for_rgb(accent), 0, hovered == SHIMMY_CTRL_NEXT, next_enabled);
+                shimmy_contrast_rgb(accent), 0, hovered == SHIMMY_CTRL_NEXT, next_enabled);
     add_hit(layout_out, SHIMMY_CTRL_NEXT, btn_next, next_enabled);
 
     return true;
