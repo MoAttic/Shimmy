@@ -34,5 +34,5 @@
             echo "Wiki already matches docs/."
             exit 0
           fi
-          git commit -m "docs(wiki): mirror wiki from main (${GITHUB_SHA::12})"
+          git commit -m "docs(wiki): mirror wiki from main ($(printf '%.12s' "$GITHUB_SHA"))"
           git push origin HEAD
