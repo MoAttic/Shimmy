@@ -4,7 +4,7 @@ A port keeps its game code and one adapter. The kit holds everything the ports s
 
 ## Parts
 
-![Kit architecture](diagrams/architecture.svg)
+![Kit architecture](Artifacts/architecture.svg)
 
 Source: [architecture.d2](diagrams/architecture.d2)
 
@@ -23,7 +23,7 @@ Source: [architecture.d2](diagrams/architecture.d2)
 
 ## Build flow
 
-![Build flow](diagrams/build-flow.svg)
+![Build flow](Artifacts/build-flow.svg)
 
 Source: [build-flow.d2](diagrams/build-flow.d2)
 

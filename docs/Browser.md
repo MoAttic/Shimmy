@@ -4,7 +4,7 @@ The kit builds a port to WebAssembly and wraps it in a generic page.
 
 ## Flow
 
-![Browser flow](diagrams/web-flow.svg)
+![Browser flow](Artifacts/web-flow.svg)
 
 Source: [web-flow.d2](diagrams/web-flow.d2)
 
