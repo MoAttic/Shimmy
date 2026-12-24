@@ -370,6 +370,40 @@ static void test_refusals(const char *scratch)
 }
 
 #if !defined(_WIN32)
+static bool count_entry(const char *name, bool is_dir, void *userdata)
+{
+    (void)name;
+    (void)is_dir;
+    ++*(int *)userdata;
+    return true;
+}
+
+/* A tree removal that is given a link removes the link. A listing says when it could not read. */
+static void test_fs_links_and_lists(const char *scratch)
+{
+    char target[1024];
+    char link[1024];
+    join(target, sizeof target, scratch, "root-link-target");
+    join(link, sizeof link, scratch, "root-link");
+    shimmy_fs_remove_tree(target, NULL, 0);
+    shimmy_fs_remove_tree(link, NULL, 0);
+    put(target, "precious.txt", "never delete");
+    check(symlink(target, link) == 0, "root link created");
+    check(shimmy_fs_remove_tree(link, NULL, 0), "a linked root is removed");
+    check(!shimmy_fs_exists(link) && has(target, "precious.txt"), "only the link is gone");
+
+    int seen = 0;
+    char missing[1024];
+    join(missing, sizeof missing, scratch, "no-such-folder");
+    check(shimmy_fs_list(missing, count_entry, &seen) && seen == 0, "a missing folder lists nothing");
+    char file[1024];
+    join(file, sizeof file, target, "precious.txt");
+    check(!shimmy_fs_list(file, count_entry, &seen), "a file is no folder to list");
+    char text[64];
+    check(shimmy_fs_read_text(target, text, sizeof text) < 0, "reading a folder as text fails");
+    check(shimmy_fs_read_tail(target, text, sizeof text) < 0, "reading the tail of a folder fails");
+}
+
 static void test_symlink_safety(const char *scratch)
 {
     char dir[1024];
@@ -479,6 +513,7 @@ int main(int argc, char **argv)
     test_portable(scratch);
     test_refusals(scratch);
 #if !defined(_WIN32)
+    test_fs_links_and_lists(scratch);
     test_symlink_safety(scratch);
 #endif
     test_args(scratch);

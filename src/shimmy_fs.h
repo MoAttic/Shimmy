@@ -56,7 +56,8 @@ bool shimmy_fs_rename(const char *src, const char *dst);
 /* True when child equals parent or lies under it. Both must be absolute and clean. */
 bool shimmy_fs_path_within(const char *child, const char *parent);
 
-/* Lists the names inside dir. The callback answers false to stop. Answers false when dir cannot open. */
+/* Lists the names inside dir. The callback answers false to stop. A missing dir lists nothing and
+ * answers true. Answers false when dir cannot be opened or cannot be read to its end. */
 typedef bool (*ShimmyFsEntryFn)(const char *name, bool is_dir, void *userdata);
 bool shimmy_fs_list(const char *dir, ShimmyFsEntryFn fn, void *userdata);
 
