@@ -9,7 +9,6 @@
 enum {
     END_BYTES = 4,
     SOCKET_COUNT = 2,
-    DATAGRAMS_PER_POLL = 1024, /* a flood cannot hold the caller longer than this */
     JOIN_EVENTS_MAX = NETUDP_EVENTS_MAX / 2,
     LINK_LOCAL_FIRST = 0xFE,
     LINK_LOCAL_SECOND = 0x80,
@@ -349,20 +348,22 @@ static int udp_poll(void *self, MoTechNetEvent *out) {
     if (now - net->serviced_ns >= SERVICE_NS) {
         service(net, now, false); /* also for a caller that never polls until nothing waits */
     }
-    for (uint32_t i = 0; i < DATAGRAMS_PER_POLL; i++) {
+    for (;;) {
         while (net->event_count > 0 || net->ready != nullptr) {
             if (pop_event(net, out) == 1 || netudp_inbox_pop(net, out) == 1) {
                 return 1;
             }
         }
         NetudpDatagram datagram;
-        if (!receive_datagram(net, &datagram)) {
+        if (net->drained >= NETUDP_DATAGRAMS_PER_DRAIN || !receive_datagram(net, &datagram)) {
             break;
         }
+        net->drained++;
         if (take_datagram(net, &datagram, out) == 1) {
             return 1;
         }
     }
+    net->drained = 0;
     service(net, netudp_clock_ns(nullptr), true);
     return pop_event(net, out);
 }

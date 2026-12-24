@@ -233,6 +233,33 @@ static void test_noise(void) {
     side_close(&host);
 }
 
+/** Checks that a flood of plain datagrams can neither hold a poll loop nor stop the timers. */
+static void test_plain_flood(void) {
+    uint16_t port = free_port();
+    Side host;
+    side_open(&host, MOTECH_NET_HOST, MOTECH_NET_OPTION_IPV4, port, PASSPHRASE);
+    MoTechNetAddress to = local_host(MOTECH_NET_FAMILY_IPV4, port);
+    NetudpSocket raw = {0};
+    CHECK(netudp_socket_open(&raw, MOTECH_NET_FAMILY_IPV4, 0) == MOTECH_OK);
+    uint8_t plain[NETUDP_PREFIX_BYTES];
+    netudp_put_prefix(plain, NETUDP_PLAIN);
+    uint32_t run = 0;
+    uint32_t longest = 0;
+    uint32_t pauses = 0;
+    for (uint32_t i = 0; i < 3 * NETUDP_DATAGRAMS_PER_DRAIN; i++) {
+        CHECK(netudp_socket_send(&raw, &to, (NetudpSpan){plain, sizeof(plain)}) == MOTECH_OK);
+        MoTechNetEvent event = {0};
+        bool taken = host.api.poll(host.api.self, &event) == 1;
+        run = taken ? run + 1 : 0;
+        longest = run > longest ? run : longest;
+        pauses += taken ? 0u : 1u;
+    }
+    CHECK(longest <= NETUDP_DATAGRAMS_PER_DRAIN);
+    CHECK(pauses >= 2);
+    netudp_socket_close(&raw);
+    side_close(&host);
+}
+
 /** Sends a copy of a packet with each byte changed and checks that the host takes none. */
 static void send_changed(const Relay *relay, Side *host, const RelayCopy *original) {
     uint64_t before = refused(host);
@@ -505,6 +532,7 @@ static void test_wiped(void) {
 int main(void) {
     test_unknown_address();
     test_noise();
+    test_plain_flood();
     test_captured();
     test_limited();
     test_dual_and_full();

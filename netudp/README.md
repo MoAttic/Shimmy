@@ -44,6 +44,7 @@ Every packet of a peer is sealed with ChaCha20-Poly1305 from RFC 8439. Each dire
 
 ## Limits
 
+- A poll loop gets a 0 after 1024 datagrams even when more wait, so a flood cannot hold the caller.
 - Addresses are numeric. There is no name lookup, relay or hole punching.
 - The passphrase guards the join. It does not hide the address or the size of packets.
 - A host with several addresses in one network must be joined at the address that its system uses for replies.

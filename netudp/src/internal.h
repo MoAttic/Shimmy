@@ -211,12 +211,17 @@ typedef struct NetudpFrame {
     NetudpSpan body;
 } NetudpFrame;
 
+/* A caller that polls until nothing waits gets a 0 after this many datagrams, so a flood can neither
+ * hold it nor stop the timers. */
+enum { NETUDP_DATAGRAMS_PER_DRAIN = 1024 };
+
 struct ShimmyNetUdp {
     bool open;
     bool host;
     uint32_t max_peers;
     uint32_t last_id;
     uint32_t next_socket;
+    uint32_t drained; /* datagrams taken since every timer ran */
     uint64_t serviced_ns;
     uint8_t cookie_secret[MOTECH_NET_COOKIE_SECRET_BYTES];
     uint8_t passphrase[MOTECH_NET_PASSPHRASE_MAX_BYTES];
