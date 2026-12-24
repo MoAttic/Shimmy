@@ -47,6 +47,7 @@ public final class ShimmyAndroidTests {
         testConfigRefusals();
         testConfigFromAssets();
         testGameData();
+        testInterruptedCommit();
         testMediaCopies();
         testWizardState();
         testFiveStepFlow();
@@ -175,7 +176,6 @@ public final class ShimmyAndroidTests {
         check(c.getMediaLabel().equals("TimeSplitters disc image"), "props media label");
         check(c.getMediaExtensions().equals(Arrays.asList("iso", "bin", "chd")), "props comma extensions");
         check(!c.isMultiMedia(), "multiMedia defaults to false");
-        check(c.matchesMediaFilename("Disc.CHD") && !c.matchesMediaFilename("disc.cue"), "props media match");
         check(c.getLogoAsset().equals("dutyfree2000-logo.png"), "props logo");
         check(c.getIssueUrl().equals("https://example.org/dutyfree2000/issues/new"), "props issue url");
         check(c.getSupportUrl().equals(ShimmyGameConfig.DEFAULT_SUPPORT_URL)
@@ -224,6 +224,9 @@ public final class ShimmyAndroidTests {
               "a data dir leaving filesDir is refused");
         check(refusesIo(() -> config(MONKEYWARS_PROPS + "dataDir=/abs\n"), "dataDir"),
               "an absolute data dir is refused");
+        check(refusesIo(() -> config(MONKEYWARS_PROPS + "dataDir=.\n"), "dataDir")
+                  && refusesIo(() -> config(MONKEYWARS_PROPS + "dataDir=a/./b\n"), "dataDir"),
+              "a data dir that names filesDir itself is refused");
         check(refusesIo(() -> config(MONKEYWARS_PROPS + "dataMarkerFile=a/../../b\n"), "dataMarkerFile"),
               "a marker leaving the data dir is refused");
         check(refusesIo(() -> config(MONKEYWARS_PROPS.replace("io.shimmy.installer.ShimmySdlGameActivity", "Game")),
@@ -384,7 +387,75 @@ public final class ShimmyAndroidTests {
             refused = expected.getMessage().contains("packSchemaVersion");
         }
         check(refused, "a zero pack schema is refused");
+
+        Files.write(new File(data2, ShimmyGameData.MANIFEST_FILE).toPath(), new byte[] {'{'});
+        check(ShimmyGameData.installedPackSchema(data2) == 0 && !ShimmyGameData.isReady(files2, bumped),
+              "a damaged manifest sends the player back to setup");
+        check(new File(data2, ShimmyGameData.MANIFEST_FILE).delete() && ShimmyGameData.isReady(files2, bumped),
+              "a data folder from before the manifest stays ready");
         deleteRecursive(files2);
+    }
+
+    /** One finished setup with a save in user/, and a second one extracted but not committed. */
+    private static File secondSetup(File files, ShimmyGameConfig cfg) throws IOException {
+        File first = ShimmyGameData.begin(files, cfg);
+        Files.write(new File(first, "disc.bin").toPath(), new byte[] {1});
+        ShimmyGameData.commit(files, cfg, "1.0.0");
+        Files.createDirectories(new File(files, "edition/user").toPath());
+        Files.write(new File(files, "edition/user/slot0.sav").toPath(), new byte[] {9});
+        File second = ShimmyGameData.begin(files, cfg);
+        Files.write(new File(second, "disc.bin").toPath(), new byte[] {2, 2});
+        return second;
+    }
+
+    // The system can end the app between any two steps of a commit. The save must survive each of them.
+    private static void testInterruptedCommit() throws IOException {
+        ShimmyGameConfig cfg = config(DUTYFREE_PROPS);
+
+        // Cut off after the old folder stepped aside.
+        File files = freshDir("cut-aside");
+        File data = ShimmyGameData.dir(files, cfg);
+        File save = new File(data, "user/slot0.sav");
+        File previous = new File(files, "edition" + ShimmyGameData.PREVIOUS_SUFFIX);
+        secondSetup(files, cfg);
+        Files.move(data.toPath(), previous.toPath());
+        ShimmyGameData.recover(files, cfg);
+        check(save.isFile() && !previous.exists() && ShimmyGameData.isReady(files, cfg),
+              "a commit cut off before the swap puts the old data back");
+        Files.move(data.toPath(), previous.toPath());
+        ShimmyGameData.commit(files, cfg, "2.0.0");
+        check(save.isFile() && new File(data, "disc.bin").length() == 2 && !previous.exists(),
+              "a new setup after the cut keeps the save too");
+        deleteRecursive(files);
+
+        // Cut off after the new folder went in, with the save still in the previous folder.
+        files = freshDir("cut-swapped");
+        data = ShimmyGameData.dir(files, cfg);
+        save = new File(data, "user/slot0.sav");
+        previous = new File(files, "edition" + ShimmyGameData.PREVIOUS_SUFFIX);
+        File partial = secondSetup(files, cfg);
+        Files.createDirectories(new File(partial, "user").toPath());
+        Files.write(new File(partial, "user/default.cfg").toPath(), new byte[] {3});
+        Files.move(data.toPath(), previous.toPath());
+        Files.move(partial.toPath(), data.toPath());
+        ShimmyGameData.recover(files, cfg);
+        check(save.isFile() && !new File(data, "user/default.cfg").exists() && !previous.exists()
+                  && new File(data, "disc.bin").length() == 2,
+              "a commit cut off after the swap brings the save over");
+
+        // Cut off while the previous folder was being removed.
+        Files.createDirectories(previous.toPath());
+        Files.write(new File(previous, "disc.bin").toPath(), new byte[] {1});
+        ShimmyGameData.recover(files, cfg);
+        check(save.isFile() && !previous.exists(), "the rest of the previous folder goes, the save stays");
+        ShimmyGameData.recover(files, cfg);
+        check(save.isFile(), "recover without an open commit changes nothing");
+
+        // A link that points nowhere is removed with its folder.
+        File stale = ShimmyGameData.begin(files, cfg);
+        Files.createSymbolicLink(new File(stale, "link").toPath(), new File("no-such-target").toPath());
+        check(ShimmyGameData.begin(files, cfg).list().length == 0, "begin removes a link that points nowhere");
+        deleteRecursive(files);
     }
 
     private static void testMediaCopies() throws IOException {
@@ -396,6 +467,8 @@ public final class ShimmyAndroidTests {
               "a media copy sits in cacheDir under a safe name: " + a.getName());
         check(b.getParentFile().equals(cache) && !b.getName().contains("/"), "a picked name never leaves cacheDir");
         check(ShimmyGameData.mediaCopy(cache, "Disc 1 (USA).iso").equals(a), "the same pick maps to one copy");
+        check(!ShimmyGameData.mediaCopy(cache, "Disc_1__USA_.iso").equals(a),
+              "two names that read alike once made safe keep two copies");
         Files.write(a.toPath(), new byte[] {1});
         Files.write(b.toPath(), new byte[] {2});
         Files.write(new File(cache, "unrelated.bin").toPath(), new byte[] {3});
@@ -452,6 +525,10 @@ public final class ShimmyAndroidTests {
         check(st.getSupportLink() == null && st.getSuccessText() == null, "a failed setup shows no badge");
         st.finishFailure(null);
         check(st.getErrorMessage().equals("Setup failed."), "an unnamed failure reads plainly");
+        check(ShimmyWizardState.cause(new IOException("Disk full.")).equals("Disk full.")
+                  && ShimmyWizardState.cause(new SecurityException()).equals("SecurityException")
+                  && ShimmyWizardState.cause(new IOException(" ")).equals("IOException"),
+              "a failure without a text names its type");
 
         st.beginExtract();
         check(st.getErrorMessage().isEmpty(), "a retry clears the old error");
@@ -516,19 +593,22 @@ public final class ShimmyAndroidTests {
               "third phase matches the edition");
         check(st.parseStep() && st.getParseLog().get(3).text.contains("Mapping blobs"), "fourth phase maps blobs");
         check(st.getParsePercent() == 50 && !st.isParseComplete() && !st.canNext(), "ROM 1 done is 50 percent");
-        check(st.romLogCount(0) == 4 && st.romLogCount(1) == 0, "ROM 1 has four entries and ROM 2 none yet");
+        check(st.getParseLog().size() == 4 && st.getParseLog().get(3).rom == 0,
+              "ROM 1 has four entries and ROM 2 none yet");
         st.parseRun();
         check(st.getParsePercent() == 100 && st.isParseComplete(), "the bar reaches 100 percent");
         check(!st.parseStep(), "no phase runs after the end");
-        check(st.getParseLog().size() == 8 && st.romLogCount(1) == 4, "eight entries across both ROMs");
+        check(st.getParseLog().size() == 8, "eight entries across both ROMs");
         check(st.getParseLog().get(4).rom == 1 && st.getParseLog().get(4).text.contains("parse_pal.iso")
                   && st.getParseLog().get(6).text.contains("Europe (PAL)"),
               "ROM 2 entries name ROM 2 and its edition");
         String all = st.parseLogText();
         check(all.contains("parse_us.iso") && all.contains("parse_pal.iso") && all.split("\n").length == 8,
               "the textarea text holds one line per entry");
-        check(st.romLogText(1).contains("parse_pal.iso") && !st.romLogText(1).contains("parse_us.iso"),
-              "a per ROM text holds only that ROM");
+        for (ShimmyWizardState.LogEntry entry : st.getParseLog()) {
+            check(entry.text.startsWith(entry.rom == 0 ? "parse_us.iso" : "parse_pal.iso"),
+                  "an entry names the ROM it belongs to");
+        }
     }
 
     private static void testOverallProgressMath() throws IOException {
@@ -681,6 +761,17 @@ public final class ShimmyAndroidTests {
         check(!new File(dir, "pending-99.crash").exists(), "the pending record moved");
         check(new File(dir, "pending-5.crash.unreadable").isFile(), "a torn record is set aside");
         check(ShimmyCrashStore.collect(dir, "Example Game", "1.2.0") == null, "a second collect finds nothing");
+
+        // The bundle folder cannot be made while a file holds its name and every suffix of it.
+        ShimmyCrashReport late = ShimmyCrashReport.parse("format=shimmy-crash-1\npid=7\ntime_unix=0\nend=1\n");
+        ShimmyCrashStore.writePending(dir, late);
+        for (int i = 1; i < 100; i++) {
+            String suffix = i == 1 ? "" : "-" + i;
+            Files.write(new File(dir, "19700101-000000-7" + suffix).toPath(), new byte[0]);
+        }
+        check(ShimmyCrashStore.collect(dir, "Example Game", "1.2.0") == null
+                  && new File(dir, "pending-7.crash").isFile(),
+              "a record that cannot be bundled stays pending");
     }
 
     // ---- Media selection and extraction ----
@@ -853,6 +944,14 @@ public final class ShimmyAndroidTests {
             check(packUsage(new String[] {"assemble", "--base", base.getPath(), "--out", unsigned.getPath(),
                       "--dex", props.getPath()}),
                   "a DEX that is not classesN.dex is a usage error");
+            check(packUsage(new String[] {"verify", "--apk", unsigned.getPath(), "--entri", "classes.dex"}),
+                  "a misspelled flag is a usage error, never a check that does not run");
+            check(packUsage(new String[] {"verify", "--apk", unsigned.getPath(), "--allow-unstripped", "true"}),
+                  "--allow-unstripped takes yes or no");
+            Files.createSymbolicLink(new File(docs, "gone.txt").toPath(), new File("no-such-target").toPath());
+            check(packFails(new String[] {"assemble", "--base", base.getPath(), "--out", unsigned.getPath(),
+                      "--asset-dir", "docs=" + docs.getPath()}, "gone.txt"),
+                  "an asset that cannot be read is named, never left out");
             check(packUsage(new String[] {"frobnicate"}), "an unknown command is a usage error");
             check(packUsage(new String[0]), "no command is a usage error");
         } finally {

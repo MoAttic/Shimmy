@@ -121,6 +121,8 @@ public final class ShimmyCrashStore {
                     f.delete();
                 }
             } catch (IOException e) {
+                // The record stays pending, so the next start tries again in a fresh folder.
+                discard(dir);
                 continue;
             }
             if (newest == null || record.getLong("time_unix") >= newest.record.getLong("time_unix")) {
@@ -128,6 +130,14 @@ public final class ShimmyCrashStore {
             }
         }
         return newest;
+    }
+
+    private static void discard(File dir) {
+        try {
+            ShimmyGameData.deleteRecursive(dir);
+        } catch (IOException e) {
+            // A folder that stays is skipped by uniqueDir.
+        }
     }
 
     private static File uniqueDir(File parent, String base) {

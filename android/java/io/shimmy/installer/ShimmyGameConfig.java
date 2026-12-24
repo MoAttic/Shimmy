@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -224,23 +225,6 @@ public final class ShimmyGameConfig {
         return targetActivityClass;
     }
 
-    public boolean matchesMediaFilename(String filename) {
-        if (filename == null || filename.isEmpty()) {
-            return false;
-        }
-        if (mediaExtensions.isEmpty()) {
-            return true;
-        }
-        String lower = filename.toLowerCase(Locale.ROOT);
-        for (String ext : mediaExtensions) {
-            String norm = ext.startsWith(".") ? ext.toLowerCase(Locale.ROOT) : ("." + ext.toLowerCase(Locale.ROOT));
-            if (lower.endsWith(norm)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private static String relativePath(Properties p, String key, String fallback) {
         String v = trimmed(p, key);
         if (v == null) {
@@ -249,7 +233,8 @@ public final class ShimmyGameConfig {
         while (v.endsWith("/")) {
             v = v.substring(0, v.length() - 1);
         }
-        if (!v.matches(RELATIVE_PATH) || v.contains("..")) {
+        // A single dot names the parent itself, and the setup replaces the folder it is given.
+        if (!v.matches(RELATIVE_PATH) || v.contains("..") || Arrays.asList(v.split("/")).contains(".")) {
             throw new IllegalArgumentException(key + " must be a relative path inside filesDir, not "
                 + p.getProperty(key));
         }

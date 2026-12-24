@@ -31,7 +31,9 @@ import java.util.zip.ZipInputStream;
  * <pre>
  * ShimmyApkPack assemble --base aapt2.apk --out unsigned.apk [--dex classes.dex]...
  *                        [--lib abi=libgame.so]... [--asset name=file]... [--asset-dir prefix=dir]...
- * ShimmyApkPack verify --apk file.apk [--entry name]...
+ *                        [--native-libs stored|deflated]
+ * ShimmyApkPack verify --apk file.apk [--entry name]... [--native-libs stored|deflated]
+ *                      [--allow-unstripped yes|no]
  * </pre>
  *
  * <p>assemble keeps every native library stored and 16 KiB aligned, every other stored entry 4 byte
@@ -52,6 +54,8 @@ public final class ShimmyApkPack {
     public static final int ALIGN_STORED = 4;
 
     private static final int CHUNK = 64 * 1024;
+    /** The entry count of a ZIP without the 64 bit extension. */
+    private static final int MAX_ENTRIES = 0xFFFF;
 
     private ShimmyApkPack() {
     }
@@ -80,14 +84,14 @@ public final class ShimmyApkPack {
         if (args.length == 0) {
             throw new UsageException("name a command: assemble or verify");
         }
-        Options o = new Options(args);
         List<String> out = new ArrayList<>();
         switch (args[0]) {
             case "assemble":
-                out.add(assemble(o));
+                out.add(assemble(new Options(args, "--base", "--out", "--dex", "--lib", "--asset", "--asset-dir",
+                    "--native-libs")));
                 break;
             case "verify":
-                out.add(verify(o));
+                out.add(verify(new Options(args, "--apk", "--entry", "--native-libs", "--allow-unstripped")));
                 break;
             default:
                 throw new UsageException("unknown command " + args[0] + ". Use assemble or verify.");
@@ -101,11 +105,11 @@ public final class ShimmyApkPack {
     private static final class Options {
         final List<String[]> pairs = new ArrayList<>();
 
-        Options(String[] args) throws UsageException {
+        Options(String[] args, String... known) throws UsageException {
             for (int i = 1; i < args.length; i++) {
                 String flag = args[i];
-                if (!flag.startsWith("--")) {
-                    throw new UsageException("expected a --flag, got " + flag);
+                if (!Arrays.asList(known).contains(flag)) {
+                    throw new UsageException(args[0] + " takes " + String.join(", ", known) + ", not " + flag);
                 }
                 if (i + 1 >= args.length) {
                     throw new UsageException(flag + " needs a value");
@@ -133,13 +137,18 @@ public final class ShimmyApkPack {
             return v.isEmpty() ? fallback : v.get(0);
         }
 
+        /** True when the flag asks for the word on. It takes on or off, and off when it is absent. */
+        boolean choice(String flag, String on, String off) throws UsageException {
+            String value = optional(flag, off);
+            if (!value.equals(on) && !value.equals(off)) {
+                throw new UsageException(flag + " takes " + off + " or " + on + ", not " + value);
+            }
+            return value.equals(on);
+        }
+
         /** True when --native-libs deflated asks for compressed libraries. */
         boolean deflatedLibs() throws UsageException {
-            String mode = optional("--native-libs", "stored");
-            if (!mode.equals("stored") && !mode.equals("deflated")) {
-                throw new UsageException("--native-libs takes stored or deflated, not " + mode);
-            }
-            return mode.equals("deflated");
+            return choice("--native-libs", "deflated", "stored");
         }
 
         String required(String flag) throws UsageException {
@@ -262,23 +271,26 @@ public final class ShimmyApkPack {
         return "assembled " + out + " (" + apk.entries.size() + " entries)";
     }
 
-    private static void addDirectory(Assembly apk, String prefix, File dir) throws UsageException {
+    private static void addDirectory(Assembly apk, String prefix, File dir) throws UsageException, IOException {
         File[] children = dir.listFiles();
         if (children == null) {
-            return;
+            throw new IOException("cannot read the folder " + dir);
         }
         Arrays.sort(children, (a, b) -> a.getName().compareTo(b.getName()));
         for (File child : children) {
             String rel = prefix + "/" + child.getName();
             if (child.isDirectory()) {
                 addDirectory(apk, rel, child);
-            } else if (child.isFile()) {
-                apk.put(rel, new Entry(null, child, true), "--asset-dir");
+            } else {
+                apk.put(rel, new Entry(null, existingFile(child.getPath()), true), "--asset-dir");
             }
         }
     }
 
     private static void write(Assembly apk, File out) throws IOException {
+        if (apk.entries.size() > MAX_ENTRIES) {
+            throw new IOException(apk.entries.size() + " entries are over the ZIP limit of " + MAX_ENTRIES);
+        }
         File parent = out.getAbsoluteFile().getParentFile();
         if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
             throw new IOException("cannot create " + parent);
@@ -377,7 +389,7 @@ public final class ShimmyApkPack {
     static String verify(Options o) throws UsageException, IOException {
         File apk = existingFile(o.required("--apk"));
         boolean deflatedLibs = o.deflatedLibs();
-        boolean allowUnstripped = o.optional("--allow-unstripped", "no").equals("yes");
+        boolean allowUnstripped = o.choice("--allow-unstripped", "yes", "no");
         List<String> problems = new ArrayList<>();
         int count = 0;
         try (ZipFile zip = new ZipFile(apk)) {
@@ -409,11 +421,8 @@ public final class ShimmyApkPack {
                         }
                     }
                 }
-                if (e.getMethod() == ZipEntry.STORED) {
+                if (e.getMethod() == ZipEntry.STORED && !(deflatedLibs && isNativeLib(name))) {
                     int align = isNativeLib(name) ? ALIGN_LIB : ALIGN_STORED;
-                    if (deflatedLibs && isNativeLib(name)) {
-                        continue;
-                    }
                     Long at = offsets.get(name);
                     if (at == null || at % align != 0) {
                         problems.add(name + " is not " + align + " byte aligned");

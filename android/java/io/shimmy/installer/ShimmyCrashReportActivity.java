@@ -11,7 +11,6 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
-import android.util.TypedValue;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.HorizontalScrollView;
@@ -56,13 +55,15 @@ public final class ShimmyCrashReportActivity extends Activity {
         String version = orDefault(in.getStringExtra(EXTRA_VERSION), "");
         int accent = Color.rgb(0, 0, 0) | in.getIntExtra(EXTRA_ACCENT_RGB, 0x2563EB);
         final String issueUrl = in.getStringExtra(EXTRA_ISSUE_URL);
-        if (dir != null) {
-            try {
-                report = ShimmyCrashStore.read(new File(dir, ShimmyCrashStore.REPORT_FILE));
-                record = ShimmyCrashReport.parse(ShimmyCrashStore.read(new File(dir, ShimmyCrashStore.RAW_FILE)));
-            } catch (IOException e) {
-                report = "The crash report could not be read from " + dir;
-            }
+        try {
+            report = ShimmyCrashStore.read(new File(dir, ShimmyCrashStore.REPORT_FILE));
+        } catch (IOException e) {
+            report = "The crash report could not be read from " + dir;
+        }
+        try {
+            record = ShimmyCrashReport.parse(ShimmyCrashStore.read(new File(dir, ShimmyCrashStore.RAW_FILE)));
+        } catch (IOException e) {
+            record = null; // The readable report stands on its own, and the summary names no cause.
         }
 
         ScrollView scroll = new ScrollView(this);
@@ -171,7 +172,6 @@ public final class ShimmyCrashReportActivity extends Activity {
     private void showStatus(String text, boolean error) {
         status.setText(text);
         status.setTextColor(error ? ui.errorText() : ui.successText());
-        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
     }
 
     private static String orDefault(String s, String fallback) {

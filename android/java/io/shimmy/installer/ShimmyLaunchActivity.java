@@ -4,6 +4,9 @@ package io.shimmy.installer;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.util.Log;
+
+import java.io.IOException;
 
 /**
  * Launcher Activity of a game APK, configured by {@code assets/shimmy-game.properties}. It shows no
@@ -24,7 +27,7 @@ public class ShimmyLaunchActivity extends Activity {
             finish();
             return;
         }
-        if (!ShimmyGameData.isReady(getFilesDir(), config)) {
+        if (!isDataReady(config)) {
             startActivity(new Intent(this, ShimmySetupActivity.class));
             finish();
             return;
@@ -33,5 +36,16 @@ public class ShimmyLaunchActivity extends Activity {
         game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(game);
         finish();
+    }
+
+    /** Finishes a setup the system cut off, then checks the data. The setup names the cause of a failure. */
+    private boolean isDataReady(ShimmyGameConfig config) {
+        try {
+            ShimmyGameData.recover(getFilesDir(), config);
+        } catch (IOException e) {
+            Log.e(config.getTitle(), "Cannot finish the last setup", e);
+            return false;
+        }
+        return ShimmyGameData.isReady(getFilesDir(), config);
     }
 }

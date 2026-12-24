@@ -2,6 +2,7 @@
 package io.shimmy.installer;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
 import android.database.Cursor;
@@ -18,6 +19,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -48,7 +50,11 @@ public class ShimmySetupActivity extends Activity {
     private ShimmyMediaSelection selection;
     private ShimmyUi ui;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    /**
+     * One worker for every instance. The system can recreate the Activity while the old one still
+     * extracts, and in one queue the new one cleans up only after the old one has stopped.
+     */
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     private volatile boolean closed;
     private boolean validating;
 
@@ -99,10 +105,10 @@ public class ShimmySetupActivity extends Activity {
         state = new ShimmyWizardState(config);
         selection = new ShimmyMediaSelection(config.isMultiMedia());
         ui = new ShimmyUi(this);
-        // Leftovers of a setup the system ended. The worker runs tasks in order, so this ends first.
+        // Leftovers of a setup the system ended.
         final File cacheDir = getCacheDir();
         final File filesDir = getFilesDir();
-        worker.execute(() -> {
+        WORKER.execute(() -> {
             ShimmyGameData.clearMediaCopies(cacheDir);
             ShimmyGameData.abandon(filesDir, config);
         });
@@ -115,7 +121,6 @@ public class ShimmySetupActivity extends Activity {
         super.onDestroy();
         closed = true;
         mainHandler.removeCallbacks(parseTick);
-        worker.shutdownNow();
     }
 
     private View buildRootLayout() {
@@ -267,7 +272,8 @@ public class ShimmySetupActivity extends Activity {
         if (validating) {
             mediaStatusView.setText("Validating " + config.getMediaLabel() + "...");
         } else if (selection.isEmpty()) {
-            mediaStatusView.setText("Supported: " + String.join(", ", config.getMediaExtensions()));
+            mediaStatusView.setText(config.getMediaExtensions().isEmpty() ? "No file selected."
+                : "Supported: " + String.join(", ", config.getMediaExtensions()));
         } else if (selection.isMulti()) {
             mediaStatusView.setText(selection.describe());
         } else {
@@ -334,7 +340,11 @@ public class ShimmySetupActivity extends Activity {
         if (config.isMultiMedia()) {
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         }
-        startActivityForResult(intent, REQ_PICK_MEDIA);
+        try {
+            startActivityForResult(intent, REQ_PICK_MEDIA);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "This device has no file picker.", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void clearMedia() {
@@ -371,7 +381,7 @@ public class ShimmySetupActivity extends Activity {
         }
         validating = true;
         refreshUi();
-        worker.execute(() -> {
+        WORKER.execute(() -> {
             final List<Object[]> picked = new ArrayList<>();
             for (Uri uri : uris) {
                 String name = queryDisplayName(uri);
@@ -381,7 +391,7 @@ public class ShimmySetupActivity extends Activity {
                     copyUriToFile(uri, copy);
                     res = extractor.validateMedia(copy);
                 } catch (IOException | RuntimeException e) {
-                    res = ShimmyMediaExtractor.ValidationResult.error(e.getMessage());
+                    res = ShimmyMediaExtractor.ValidationResult.error(ShimmyWizardState.cause(e));
                 }
                 picked.add(new Object[] {name, copy, res});
             }
@@ -402,16 +412,15 @@ public class ShimmySetupActivity extends Activity {
         final String editionKey = state.getEditionKey();
         final File filesDir = getFilesDir();
         final String version = ShimmyGameConfig.versionName(this);
-        worker.execute(() -> {
+        WORKER.execute(() -> {
             try {
                 File stage = ShimmyGameData.begin(filesDir, config);
                 postProgress(0, "Extracting game data...");
                 extractor.extractMediaSet(mediaFiles, stage, editionKey, (pct, stageText) -> {
-                    if (closed) {
-                        throw new IllegalStateException("Setup was closed.");
-                    }
+                    requireOpen();
                     postProgress(Math.max(0, Math.min(100, pct)) * 95 / 100, stageText);
                 });
+                requireOpen();
                 postProgress(97, "Finishing...");
                 ShimmyGameData.commit(filesDir, config, version);
                 ShimmyGameData.clearMediaCopies(getCacheDir());
@@ -421,13 +430,19 @@ public class ShimmySetupActivity extends Activity {
                 });
             } catch (Exception e) {
                 ShimmyGameData.abandon(filesDir, config);
-                final String message = e.getMessage();
                 mainHandler.post(() -> {
-                    state.finishFailure(message);
+                    state.finishFailure(ShimmyWizardState.cause(e));
                     refreshUi();
                 });
             }
         });
+    }
+
+    /** Stops the worker once the Activity is gone, so a closed setup never publishes its folder. */
+    private void requireOpen() {
+        if (closed) {
+            throw new IllegalStateException("Setup was closed.");
+        }
     }
 
     private void postProgress(int percent, String stage) {

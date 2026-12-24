@@ -23,10 +23,6 @@ public final class ShimmyNativeExtractor implements ShimmyMediaExtractor {
         this.nativeLibraryName = nativeLibraryName.trim();
     }
 
-    public String getNativeLibraryName() {
-        return nativeLibraryName;
-    }
-
     private void ensureLoaded() {
         if (!libraryLoaded) {
             synchronized (this) {

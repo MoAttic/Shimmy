@@ -83,10 +83,6 @@ public final class ShimmyWizardState {
         return editionKey;
     }
 
-    public String getEditionLabel() {
-        return editionLabel;
-    }
-
     public String getMediaStatus() {
         return mediaStatus;
     }
@@ -286,30 +282,6 @@ public final class ShimmyWizardState {
         return done * 100 / (parsePhases.length * PARSE_PHASES);
     }
 
-    public int romLogCount(int rom) {
-        int n = 0;
-        for (LogEntry e : parseLog) {
-            if (e.rom == rom) {
-                n++;
-            }
-        }
-        return n;
-    }
-
-    /** The entries of one ROM, one per line. */
-    public String romLogText(int rom) {
-        StringBuilder sb = new StringBuilder();
-        for (LogEntry e : parseLog) {
-            if (e.rom == rom) {
-                if (sb.length() > 0) {
-                    sb.append('\n');
-                }
-                sb.append(e.text);
-            }
-        }
-        return sb.toString();
-    }
-
     /** Every entry in run order, one per line, for the log textarea. */
     public String parseLogText() {
         StringBuilder sb = new StringBuilder();
@@ -342,6 +314,12 @@ public final class ShimmyWizardState {
         this.progressStage = "Game data is ready.";
         this.errorMessage = "";
         this.step = Step.COMPLETE;
+    }
+
+    /** The text of a failure, or the name of its type when it carries none. */
+    public static String cause(Throwable error) {
+        String message = error.getMessage();
+        return message == null || message.trim().isEmpty() ? error.getClass().getSimpleName() : message;
     }
 
     /** A failed extraction returns to Install Options with the error, so the player can retry. */

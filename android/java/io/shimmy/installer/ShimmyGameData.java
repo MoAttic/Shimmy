@@ -5,6 +5,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -58,7 +60,7 @@ public final class ShimmyGameData {
         if (marker != null && !new File(dir, marker).isFile()) {
             return false;
         }
-        // A manifest from an older pack layout sends the player back to setup, which keeps user/.
+        // A manifest of another pack layout, or a damaged one, sends the player back to setup, which keeps user/.
         int schema = installedPackSchema(dir);
         return schema < 0 || schema == config.getPackSchemaVersion();
     }
@@ -72,11 +74,13 @@ public final class ShimmyGameData {
     }
 
     /**
-     * Publishes the partial folder as the game data folder. The old data folder, if any, goes first.
+     * Publishes the partial folder as the game data folder and keeps user/ of the old one.
      *
      * @throws IOException when the extractor left no marker file or the rename fails
      */
-    public static void commit(File filesDir, ShimmyGameConfig config, String version) throws IOException {
+    public static synchronized void commit(File filesDir, ShimmyGameConfig config, String version)
+        throws IOException {
+        recover(filesDir, config);
         File partial = partialDir(filesDir, config);
         if (!partial.isDirectory()) {
             throw new IOException("The setup folder is missing. Run the setup again.");
@@ -92,7 +96,6 @@ public final class ShimmyGameData {
         // The old folder steps aside first, so a failed swap puts it back and user/ is never lost.
         File dir = dir(filesDir, config);
         File previous = new File(filesDir, config.getDataDir() + PREVIOUS_SUFFIX);
-        deleteRecursive(previous);
         boolean hadOld = dir.exists();
         if (hadOld) {
             Files.move(dir.toPath(), previous.toPath(), StandardCopyOption.ATOMIC_MOVE);
@@ -104,6 +107,25 @@ public final class ShimmyGameData {
                 Files.move(previous.toPath(), dir.toPath(), StandardCopyOption.ATOMIC_MOVE);
             }
             throw e;
+        }
+        recover(filesDir, config);
+    }
+
+    /**
+     * Finishes a commit that was cut off, for example when the system ended the app. Until then the
+     * previous folder can hold the only copy of user/, so this runs before the game or a new setup
+     * touches the data folder. Does nothing when no commit is open. The launcher calls it while a setup
+     * can still run on its worker, so it waits for a commit that is under way.
+     */
+    public static synchronized void recover(File filesDir, ShimmyGameConfig config) throws IOException {
+        File dir = dir(filesDir, config);
+        File previous = new File(filesDir, config.getDataDir() + PREVIOUS_SUFFIX);
+        if (!previous.exists()) {
+            return;
+        }
+        if (!dir.exists()) {
+            Files.move(previous.toPath(), dir.toPath(), StandardCopyOption.ATOMIC_MOVE);
+            return;
         }
         File oldUser = new File(previous, USER_DIR);
         if (oldUser.isDirectory()) {
@@ -140,12 +162,16 @@ public final class ShimmyGameData {
             StandardCopyOption.REPLACE_EXISTING);
     }
 
-    private static void collect(File dir, String rel, List<String> out) {
+    private static File[] list(File dir) throws IOException {
         File[] kids = dir.listFiles();
         if (kids == null) {
-            return;
+            throw new IOException("Cannot read the folder " + dir + ".");
         }
-        for (File k : kids) {
+        return kids;
+    }
+
+    private static void collect(File dir, String rel, List<String> out) throws IOException {
+        for (File k : list(dir)) {
             String name = rel.isEmpty() ? k.getName() : rel + "/" + k.getName();
             if (rel.isEmpty() && (k.getName().equals(USER_DIR) || k.getName().equals(READY_STAMP)
                     || k.getName().startsWith(MANIFEST_FILE))) {
@@ -175,8 +201,8 @@ public final class ShimmyGameData {
     }
 
     /**
-     * The pack_schema_version the data folder's manifest records, or -1 when there is no manifest
-     * or it names no pack.
+     * The pack_schema_version the data folder's manifest records, -1 when there is no manifest, or 0,
+     * which no config uses, when the manifest is damaged.
      */
     public static int installedPackSchema(File dir) {
         File f = new File(dir, MANIFEST_FILE);
@@ -186,21 +212,25 @@ public final class ShimmyGameData {
         try {
             String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
             Matcher m = Pattern.compile("\"pack_schema_version\"\\s*:\\s*(\\d+)").matcher(text);
-            return m.find() ? Integer.parseInt(m.group(1)) : -1;
+            return m.find() ? Integer.parseInt(m.group(1)) : 0;
         } catch (IOException | NumberFormatException e) {
-            return -1;
+            return 0;
         }
     }
 
     /** Removes the partial folder of a setup that failed or was closed. */
     public static void abandon(File filesDir, ShimmyGameConfig config) {
-        deleteRecursive(partialDir(filesDir, config));
+        try {
+            deleteRecursive(partialDir(filesDir, config));
+        } catch (IOException e) {
+            // The next begin empties the same folder and reports the cause when it cannot.
+        }
     }
 
-    /** The cache copy of one picked media file. */
+    /** The cache copy of one picked media file. Names that differ only in replaced characters stay apart. */
     public static File mediaCopy(File cacheDir, String displayName) {
-        String safe = displayName == null ? "media.bin" : displayName.replaceAll("[^A-Za-z0-9._-]", "_");
-        return new File(cacheDir, MEDIA_COPY_PREFIX + Integer.toHexString(safe.hashCode()) + "_" + safe);
+        String safe = displayName.replaceAll("[^A-Za-z0-9._-]", "_");
+        return new File(cacheDir, MEDIA_COPY_PREFIX + Integer.toHexString(displayName.hashCode()) + "_" + safe);
     }
 
     /** Deletes every media copy in cacheDir. Returns how many it removed. */
@@ -217,18 +247,14 @@ public final class ShimmyGameData {
         return removed;
     }
 
-    static void deleteRecursive(File f) {
-        if (f == null || !f.exists()) {
-            return;
-        }
-        if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) {
-            File[] kids = f.listFiles();
-            if (kids != null) {
-                for (File k : kids) {
-                    deleteRecursive(k);
-                }
+    /** Deletes a file, a link or a whole folder. A path that is not there is fine, one that stays is not. */
+    static void deleteRecursive(File f) throws IOException {
+        Path path = f.toPath();
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            for (File k : list(f)) {
+                deleteRecursive(k);
             }
         }
-        f.delete();
+        Files.deleteIfExists(path);
     }
 }
