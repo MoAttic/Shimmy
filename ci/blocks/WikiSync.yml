@@ -1,4 +1,5 @@
 # The wiki mirror job in a Debian container.
+# requires: base
   mirror:
     if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest

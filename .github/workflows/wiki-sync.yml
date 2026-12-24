@@ -1,5 +1,5 @@
-# ci-blocks: generator Shimmy ci/render@1b6678c1d795  assembly ci/Assembly@441cb8fe44d1
-# ci-blocks: blocks WikiHead@53bd8fbbc72b WikiSync@acf81288f4f2
+# ci-blocks: generator Shimmy ci/render@1cdf3e0db304  assembly ci/Assembly@441cb8fe44d1
+# ci-blocks: blocks WikiHead@53bd8fbbc72b WikiSync@ea8c8e0a6af0
 # ci-blocks: body sha256 48966d2d4778  edit ci/Assembly or the block, never this file
 name: Wiki Sync
 

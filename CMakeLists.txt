@@ -135,8 +135,8 @@ elseif(SHIMMY_LINUX_GUI)
         message(FATAL_ERROR
             "Shimmy Linux GUI needs wayland-client, wayland-cursor, xkbcommon, wayland-protocols, wayland-scanner, "
             "freetype2, fontconfig, and the x11 and dbus-1 headers. "
-            "Fix: install pkg-config libwayland-dev wayland-protocols libxkbcommon-dev libfreetype-dev "
-            "libfontconfig1-dev libx11-dev libdbus-1-dev, or pass -DSHIMMY_BUILD_GUI=OFF.")
+            "Fix: install pkgconf libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libfreetype-dev "
+            "libfontconfig-dev libx11-dev libdbus-1-dev, or pass -DSHIMMY_BUILD_GUI=OFF.")
     endif()
 
     set(SHIMMY_WL_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/wayland-protocols")

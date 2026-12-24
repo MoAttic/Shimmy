@@ -1,6 +1,7 @@
 # WebAssembly runtime and bundle, node smoke test, then a headless Chromium boot check, in a Debian container.
 # The Debian emscripten package is the first choice. The build uses --use-port=sdl3, which the package release
 # in this suite does not carry, so the emsdk pinned below is installed inside the container instead.
+# requires: base wasm
   wasm:
     name: WebAssembly build and boot check
     runs-on: ubuntu-latest
@@ -16,7 +17,7 @@
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install build tools and Chromium
         run: |
-          apt-get install -y --no-install-recommends build-essential cmake ninja-build python3 xz-utils bzip2 curl chromium
+          apt-get install -y --no-install-recommends cmake ninja-build python3 xz-utils chromium
       - name: Install the pinned Emscripten SDK
         run: |
           git clone https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"

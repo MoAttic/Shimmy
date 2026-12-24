@@ -1,6 +1,6 @@
-# ci-blocks: generator Shimmy ci/render@1b6678c1d795  assembly ci/Assembly@441cb8fe44d1
-# ci-blocks: blocks CiHead@5c944636de1c Commits@ce80d5b761d7 Hygiene@6aee429f9c5e LinuxMinGw@fc72d279307f Android@01fcd553cd4b Wasm@9fb1e1632325
-# ci-blocks: body sha256 a9cfb6476683  edit ci/Assembly or the block, never this file
+# ci-blocks: generator Shimmy ci/render@1cdf3e0db304  assembly ci/Assembly@441cb8fe44d1
+# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@567e0f19c881 Android@6a62f0d6876b Wasm@d271abbdf87a
+# ci-blocks: body sha256 9a3e2840ddaf  edit ci/Assembly or the block, never this file
 name: CI
 
 on:
@@ -103,8 +103,9 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install Linux and MinGW dependencies
         run: |
-          apt-get install -y --no-install-recommends build-essential cmake pkg-config libwayland-dev libwayland-bin \
-            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig1-dev mingw-w64
+          apt-get install -y --no-install-recommends cmake make gcc libc6-dev pkgconf libwayland-dev libwayland-bin \
+            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev \
+            gcc-mingw-w64-x86-64
       - name: Configure, build, and test Linux
         run: |
           cmake -B build-linux -DCMAKE_BUILD_TYPE=Release
@@ -128,7 +129,8 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install the JDK and build tools
         run: |
-          apt-get install -y --no-install-recommends build-essential cmake curl unzip llvm openjdk-21-jdk-headless
+          apt-get install -y --no-install-recommends cmake make gcc g++ libc6-dev curl unzip llvm \
+            openjdk-21-jdk-headless
           echo "JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" >> "$GITHUB_ENV"
       - name: Install the Android command line tools by pinned sha256
         run: |
@@ -181,7 +183,7 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install build tools and Chromium
         run: |
-          apt-get install -y --no-install-recommends build-essential cmake ninja-build python3 xz-utils bzip2 curl chromium
+          apt-get install -y --no-install-recommends cmake ninja-build python3 xz-utils chromium
       - name: Install the pinned Emscripten SDK
         run: |
           git clone https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"

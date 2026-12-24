@@ -1,5 +1,6 @@
 # Android checks in a Debian container. The JDK comes from apt. The Android command line tools come from a
 # download pinned by sha256, then sdkmanager lays the android-35 platform and the build tools.
+# requires: base android
   android:
     name: Android build checks
     runs-on: ubuntu-latest
@@ -14,7 +15,8 @@
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install the JDK and build tools
         run: |
-          apt-get install -y --no-install-recommends build-essential cmake curl unzip llvm openjdk-21-jdk-headless
+          apt-get install -y --no-install-recommends cmake make gcc g++ libc6-dev curl unzip llvm \
+            openjdk-21-jdk-headless
           echo "JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" >> "$GITHUB_ENV"
       - name: Install the Android command line tools by pinned sha256
         run: |

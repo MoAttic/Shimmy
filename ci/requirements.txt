@@ -1,0 +1,54 @@
+# Every package, toolchain pin and source pin the CI jobs need, one entry per line: role kind item.
+# kind is apt (a Debian 13 package), llvm (a tool or runtime of the pinned LLVM), toolchain (name=version) or
+# dep (name=repository@commit). Each block of ci/blocks names its roles in a "# requires:" line, and
+# sh ci/render --check compares the packages it installs with this file.
+# Tools of Essential packages (tar, gzip, findutils) are part of every Debian system and are not listed.
+
+# The first step of every job, before the checkout.
+base apt ca-certificates
+base apt git
+
+# The library, the setup window and every test on Linux.
+linux apt cmake
+linux apt make
+linux apt gcc
+linux apt libc6-dev
+linux apt pkgconf
+linux apt libwayland-dev
+linux apt libwayland-bin # wayland-scanner
+linux apt wayland-protocols
+linux apt libxkbcommon-dev
+linux apt libdbus-1-dev
+linux apt libx11-dev
+linux apt libfreetype-dev
+linux apt libfontconfig-dev
+
+# The Windows x86_64 cross build of cmake/Toolchain-mingw64.cmake.
+mingw64 apt cmake
+mingw64 apt make
+mingw64 apt gcc-mingw-w64-x86-64
+
+# The Java helpers, the APK packaging and the JNI fixture.
+android toolchain android-cmdline-tools=17093898
+android toolchain android-platform=android-35
+android toolchain android-build-tools=35.0.0
+android apt cmake
+android apt make
+android apt gcc
+android apt g++ # the JNI header check as C++
+android apt libc6-dev
+android apt curl
+android apt unzip
+android apt llvm # llvm-strip, the APK takes only stripped libraries
+android apt openjdk-21-jdk-headless
+
+# The browser runtime, the node smoke test and the headless boot check. Emscripten brings its own compiler and node.
+wasm toolchain emsdk=7.0.5
+wasm apt cmake
+wasm apt ninja-build
+wasm apt python3
+wasm apt xz-utils # the emsdk archives are tar.xz
+wasm apt chromium
+
+# Pinned sources.
+source dep emsdk=https://github.com/emscripten-core/emsdk.git@99c1928d46a29232be300eb18ebe8b3a8069b414

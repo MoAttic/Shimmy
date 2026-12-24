@@ -1,4 +1,5 @@
 # Commit message format check over the pushed or proposed range. Needs full history.
+# requires: base
   commits:
     name: Commit message format
     runs-on: ubuntu-latest

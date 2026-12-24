@@ -1,4 +1,5 @@
 # Linux build and tests, then the Windows x86_64 cross build with MinGW-w64, in one Debian container.
+# requires: base linux mingw64
   linux:
     name: Linux build and MinGW cross build
     runs-on: ubuntu-latest
@@ -13,8 +14,9 @@
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install Linux and MinGW dependencies
         run: |
-          apt-get install -y --no-install-recommends build-essential cmake pkg-config libwayland-dev libwayland-bin \
-            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig1-dev mingw-w64
+          apt-get install -y --no-install-recommends cmake make gcc libc6-dev pkgconf libwayland-dev libwayland-bin \
+            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev \
+            gcc-mingw-w64-x86-64
       - name: Configure, build, and test Linux
         run: |
           cmake -B build-linux -DCMAKE_BUILD_TYPE=Release

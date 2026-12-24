@@ -1,4 +1,5 @@
 # Checks that every rendered workflow still matches its header and that a fresh render changes nothing.
+# requires: base
   hygiene:
     name: Rendered workflow provenance
     runs-on: ubuntu-latest
