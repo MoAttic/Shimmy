@@ -21,6 +21,7 @@
 
 #include "shimmy_win32_badge.h"
 #include "shimmy_win32_icon.h"
+#include "shimmy_win32_text.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -60,12 +61,6 @@ typedef struct {
 static int sidebar_of(const Win32Dialog *d)
 {
     return d->m->plain ? 0 : SIDEBAR_W;
-}
-
-static void to_wide(const char *src, wchar_t *dst, int cap)
-{
-    if (!src || MultiByteToWideChar(CP_UTF8, 0, src, -1, dst, cap) <= 0)
-        dst[0] = L'\0';
 }
 
 /* The EDIT control wants CRLF line ends. Answers a heap string the caller frees. */
@@ -122,7 +117,7 @@ static bool host_copy(ShimmyDialogHost *host, const char *text)
 static bool shell_open(Win32Dialog *d, const char *target)
 {
     wchar_t w[4096];
-    to_wide(target, w, 4096);
+    shimmy_win32_text(target, w, 4096);
     if (!w[0])
         return false;
     HINSTANCE r = ShellExecuteW(d->hwnd, L"open", w, NULL, NULL, SW_SHOWNORMAL);
@@ -175,7 +170,7 @@ static void sync_controls(Win32Dialog *d)
     for (size_t i = 0; i < SHIMMY_DIALOG_MAX_CHOICES; ++i) {
         if (i < m->choice_count) {
             wchar_t w[256];
-            to_wide(m->choices[i], w, 256);
+            shimmy_win32_text(m->choices[i], w, 256);
             SetWindowTextW(d->choices[i], w);
             MoveWindow(d->choices[i], cx, y, cw, 26, TRUE);
             SendMessageW(d->choices[i], BM_SETCHECK, (int)i == m->choice ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -220,7 +215,7 @@ static void sync_controls(Win32Dialog *d)
         if (i < m->button_count) {
             const ShimmyDialogButton *b = &m->buttons[i];
             wchar_t w[128];
-            to_wide(b->label, w, 128);
+            shimmy_win32_text(b->label, w, 128);
             SetWindowTextW(d->buttons[i], w);
             int bw = button_width(b->label);
             MoveWindow(d->buttons[i], bx, rc.bottom - 52, bw, 34, TRUE);
@@ -268,7 +263,7 @@ static void paint(Win32Dialog *d)
 
         const char *title = shimmy_display_title(m->desc);
         wchar_t wt[160];
-        to_wide(title, wt, 160);
+        shimmy_win32_text(title, wt, 160);
         if (d->has_icon) {
             shimmy_win32_paint_icon(hdc, 24, 28, 48, d->icon, RGB(0x14, 0x18, 0x21));
         } else {
@@ -295,12 +290,12 @@ static void paint(Win32Dialog *d)
         char ver[80];
         snprintf(ver, sizeof ver, "v%s", (m->desc && m->desc->version) ? m->desc->version : "0.0.0");
         wchar_t wv[80];
-        to_wide(ver, wv, 80);
+        shimmy_win32_text(ver, wv, 80);
         RECT ver_r = {24, 124, side - 16, 146};
         DrawTextW(hdc, wv, -1, &ver_r, DT_LEFT | DT_SINGLELINE);
         if (m->caption[0]) {
             wchar_t wc[64];
-            to_wide(m->caption, wc, 64);
+            shimmy_win32_text(m->caption, wc, 64);
             SetTextColor(hdc, RGB(255, 255, 255));
             RECT cap_r = {24, 176, side - 16, 200};
             DrawTextW(hdc, wc, -1, &cap_r, DT_LEFT | DT_SINGLELINE);
@@ -311,7 +306,7 @@ static void paint(Win32Dialog *d)
 
     int cx = side + 32;
     wchar_t wh[160];
-    to_wide(m->heading, wh, 160);
+    shimmy_win32_text(m->heading, wh, 160);
     SelectObject(hdc, d->font_title);
     SetTextColor(hdc, RGB(0x0F, 0x17, 0x2A));
     RECT head_r = {cx, 26, rc.right - 32, 58};
@@ -319,12 +314,12 @@ static void paint(Win32Dialog *d)
     SelectObject(hdc, d->font);
     SetTextColor(hdc, RGB(0x47, 0x55, 0x69));
     wchar_t ws[512];
-    to_wide(m->summary, ws, 512);
+    shimmy_win32_text(m->summary, ws, 512);
     RECT sum_r = {cx, 64, rc.right - 32, summary_bottom() - 4};
     DrawTextW(hdc, ws, -1, &sum_r, DT_LEFT | DT_WORDBREAK);
     if (m->status[0]) {
         wchar_t wst[256];
-        to_wide(m->status, wst, 256);
+        shimmy_win32_text(m->status, wst, 256);
         SetTextColor(hdc, m->status_is_error ? RGB(0xB9, 0x1C, 0x1C) : RGB(0x15, 0x80, 0x3D));
         RECT st_r = {cx, rc.bottom - FOOTER_H - 26, rc.right - 32, rc.bottom - FOOTER_H - 4};
         DrawTextW(hdc, wst, -1, &st_r, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -483,7 +478,10 @@ int shimmy_dialog_run(ShimmyDialogModel *m)
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     wc.lpszClassName = L"ShimmyDialogWindow";
-    RegisterClassExW(&wc);
+    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        fprintf(stderr, "cannot register the dialog window\n");
+        return 1;
+    }
 
     Win32Dialog d;
     memset(&d, 0, sizeof d);
@@ -494,7 +492,7 @@ int shimmy_dialog_run(ShimmyDialogModel *m)
     d.host.ctx = &d;
 
     wchar_t title[160];
-    to_wide(m->window_title[0] ? m->window_title : shimmy_display_title(m->desc), title, 160);
+    shimmy_win32_text(m->window_title[0] ? m->window_title : shimmy_display_title(m->desc), title, 160);
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     RECT wr = {0, 0, DLG_W, DLG_H};
     AdjustWindowRect(&wr, style, FALSE);

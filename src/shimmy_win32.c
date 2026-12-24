@@ -25,6 +25,8 @@
 
 #include "shimmy_win32_badge.h"
 #include "shimmy_win32_icon.h"
+#include "shimmy_win32_text.h"
+#include "shimmy_wizard_internal.h"
 
 #include <ctype.h>
 #include <stdbool.h>
@@ -67,7 +69,11 @@
 #define WM_SHIMMY_DONE (WM_APP + 2)
 
 typedef struct {
-    ShimmyWizardState state;
+    ShimmyWizardState state; /* What the window shows. Only the window thread touches it. */
+    ShimmyWizardState work;  /* What the worker thread runs on. */
+    ShimmyWizardState shown; /* The last progress of the worker, guarded by shown_lock. */
+    bool has_shown;
+    SRWLOCK shown_lock;
     HWND hwnd;
     HFONT font_regular;
     HFONT font_bold;
@@ -105,16 +111,6 @@ static COLORREF rgb_to_colorref(uint32_t rgb)
     return RGB((rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu);
 }
 
-static void utf8_to_wide_buf(const char *src, wchar_t *dst, int cap)
-{
-    if (!dst || cap <= 0)
-        return;
-    dst[0] = L'\0';
-    if (!src || !src[0])
-        return;
-    MultiByteToWideChar(CP_UTF8, 0, src, -1, dst, cap);
-}
-
 static void wide_to_utf8_buf(const wchar_t *src, char *dst, int cap)
 {
     if (!dst || cap <= 0)
@@ -122,25 +118,29 @@ static void wide_to_utf8_buf(const wchar_t *src, char *dst, int cap)
     dst[0] = '\0';
     if (!src || !src[0])
         return;
-    WideCharToMultiByte(CP_UTF8, 0, src, -1, dst, cap, NULL, NULL);
+    if (WideCharToMultiByte(CP_UTF8, 0, src, -1, dst, cap, NULL, NULL) <= 0)
+        dst[0] = '\0';
 }
 
 static void win32_progress_cb(int percent, const char *stage, void *userdata)
 {
     Win32Wizard *w = (Win32Wizard *)userdata;
     (void)stage;
-    if (w && w->hwnd)
-        PostMessageW(w->hwnd, WM_SHIMMY_PROGRESS, (WPARAM)percent, 0);
+    AcquireSRWLockExclusive(&w->shown_lock);
+    w->shown = w->work;
+    w->has_shown = true;
+    ReleaseSRWLockExclusive(&w->shown_lock);
+    PostMessageW(w->hwnd, WM_SHIMMY_PROGRESS, (WPARAM)percent, 0);
 }
 
 /* Runs Parsing or the install, by the step the wizard is on, then reports done. */
 static DWORD WINAPI win32_worker_thread(LPVOID param)
 {
     Win32Wizard *w = (Win32Wizard *)param;
-    if (w->state.step == SHIMMY_STEP_PARSING)
-        shimmy_wizard_parse_run(&w->state, win32_progress_cb, w);
+    if (w->work.step == SHIMMY_STEP_PARSING)
+        shimmy_wizard_parse_run(&w->work, win32_progress_cb, w);
     else
-        shimmy_wizard_execute_install(&w->state, win32_progress_cb, w);
+        shimmy_wizard_execute_install(&w->work, win32_progress_cb, w);
     PostMessageW(w->hwnd, WM_SHIMMY_DONE, 0, 0);
     return 0;
 }
@@ -159,7 +159,7 @@ static void sync_parse_view(Win32Wizard *w)
     }
     crlf[o] = '\0';
     static wchar_t wtext[sizeof crlf];
-    utf8_to_wide_buf(crlf, wtext, (int)(sizeof wtext / sizeof wtext[0]));
+    shimmy_win32_text(crlf, wtext, (int)(sizeof wtext / sizeof wtext[0]));
     SetWindowTextW(w->edit_log, wtext);
     SendMessageW(w->edit_log, WM_VSCROLL, SB_BOTTOM, 0);
     SendMessageW(w->parse_bar, PBM_SETPOS, (WPARAM)shimmy_wizard_parse_percent(&w->state), 0);
@@ -170,9 +170,11 @@ static void start_worker(Win32Wizard *w)
     if (w->worker_active)
         return;
     w->worker_active = true;
+    w->work = w->state;
+    w->has_shown = false;
     w->worker_thread = CreateThread(NULL, 0, win32_worker_thread, w, 0, NULL);
     if (!w->worker_thread) {
-        w->worker_active = false;
+        /* Without a thread the job runs here and its last message ends it. */
         win32_worker_thread(w);
     }
 }
@@ -181,7 +183,7 @@ static bool win32_open_url(const char *url, void *ctx)
 {
     Win32Wizard *w = (Win32Wizard *)ctx;
     wchar_t wurl[1024];
-    utf8_to_wide_buf(url, wurl, 1024);
+    shimmy_win32_text(url, wurl, 1024);
     if (!wurl[0])
         return false;
     HINSTANCE r = ShellExecuteW(w->hwnd, L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
@@ -203,7 +205,7 @@ static void sync_media_list(Win32Wizard *w)
     wchar_t wrow[SHIMMY_PATH_MAX + 160];
     for (size_t i = 0; i < w->state.media_count; ++i) {
         shimmy_wizard_media_row_text(&w->state.media_items[i], row, sizeof row);
-        utf8_to_wide_buf(row, wrow, (int)(sizeof wrow / sizeof wrow[0]));
+        shimmy_win32_text(row, wrow, (int)(sizeof wrow / sizeof wrow[0]));
         SendMessageW(w->list_media, LB_ADDSTRING, 0, (LPARAM)wrow);
     }
     SendMessageW(w->list_media, WM_SETREDRAW, TRUE, 0);
@@ -248,7 +250,7 @@ static void sync_controls_visibility(Win32Wizard *w)
     EnableWindow(w->btn_next, !w->worker_active && shimmy_wizard_can_go_next(&w->state));
 
     wchar_t wnext[32];
-    utf8_to_wide_buf(shimmy_wizard_next_label(&w->state), wnext, 32);
+    shimmy_win32_text(shimmy_wizard_next_label(&w->state), wnext, 32);
     SetWindowTextW(w->btn_next, wnext);
 
     SendMessageW(w->chk_desktop, BM_SETCHECK, !w->state.portable_mode && w->state.create_desktop_shortcut ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -256,9 +258,9 @@ static void sync_controls_visibility(Win32Wizard *w)
     SendMessageW(w->chk_launch, BM_SETCHECK, w->state.launch_on_finish ? BST_CHECKED : BST_UNCHECKED, 0);
 
     wchar_t wbuf[SHIMMY_PATH_MAX];
-    utf8_to_wide_buf(w->state.media_path, wbuf, SHIMMY_PATH_MAX);
+    shimmy_win32_text(w->state.media_path, wbuf, SHIMMY_PATH_MAX);
     SetWindowTextW(w->edit_media, wbuf);
-    utf8_to_wide_buf(w->state.install_dir, wbuf, SHIMMY_PATH_MAX);
+    shimmy_win32_text(w->state.install_dir, wbuf, SHIMMY_PATH_MAX);
     SetWindowTextW(w->edit_dir, wbuf);
 
     if (step == SHIMMY_STEP_INSTALL)
@@ -277,8 +279,8 @@ static void browse_for_media(Win32Wizard *w)
 
     wchar_t wlabel[128];
     wchar_t wpat[128];
-    utf8_to_wide_buf(label, wlabel, 128);
-    utf8_to_wide_buf(pat, wpat, 128);
+    shimmy_win32_text(label, wlabel, 128);
+    shimmy_win32_text(pat, wpat, 128);
 
     int pos = swprintf(filter_buf, 300, L"%ls (%ls)", wlabel, wpat);
     if (pos < 0)
@@ -290,7 +292,7 @@ static void browse_for_media(Win32Wizard *w)
     pos += (int)wcslen(L"All Files (*.*)") + 1;
     wcscpy(filter_buf + pos, L"*.*");
 
-    wchar_t file_buf[MAX_PATH];
+    wchar_t file_buf[SHIMMY_PATH_MAX];
     file_buf[0] = L'\0';
 
     OPENFILENAMEW ofn;
@@ -299,7 +301,7 @@ static void browse_for_media(Win32Wizard *w)
     ofn.hwndOwner = w->hwnd;
     ofn.lpstrFilter = filter_buf;
     ofn.lpstrFile = file_buf;
-    ofn.nMaxFile = MAX_PATH;
+    ofn.nMaxFile = SHIMMY_PATH_MAX;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
 
     if (GetOpenFileNameW(&ofn)) {
@@ -379,7 +381,7 @@ static void draw_version_badge_gdi(HDC hdc, Win32Wizard *w, RECT r)
         snprintf(msg, sizeof msg, "%s: %s", lbl, tver);
 
     wchar_t wmsg[256];
-    utf8_to_wide_buf(msg, wmsg, 256);
+    shimmy_win32_text(msg, wmsg, 256);
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, fg);
     SelectObject(hdc, w->font_bold);
@@ -437,15 +439,18 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
         DeleteObject(p_accent);
         SetTextColor(hdc, RGB(255, 255, 255));
         SelectObject(hdc, w->font_title);
-        wchar_t mono[2] = {(wchar_t)towupper((wint_t)(unsigned char)title_utf8[0]), L'\0'};
+        wchar_t mono[4];
+        shimmy_win32_text(title_utf8, mono, 4);
+        mono[0] = (wchar_t)towupper(mono[0]);
+        mono[mono[0] >= 0xD800 && mono[0] <= 0xDBFF ? 2 : 1] = L'\0';
         RECT mono_r = {24, 34, 72, 72};
-        DrawTextW(hdc, mono, 1, &mono_r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, mono, -1, &mono_r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
     SetTextColor(hdc, RGB(255, 255, 255));
     SelectObject(hdc, w->font_title);
 
     wchar_t wtitle[128];
-    utf8_to_wide_buf(title_utf8, wtitle, 128);
+    shimmy_win32_text(title_utf8, wtitle, 128);
     RECT title_r = {24, 90, SIDEBAR_W - 20, 120};
     DrawTextW(hdc, wtitle, -1, &title_r, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
@@ -453,7 +458,7 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
     snprintf(ver_str, sizeof ver_str, "v%s",
              (w->state.desc && w->state.desc->version) ? w->state.desc->version : "0.0.0");
     wchar_t wver[64];
-    utf8_to_wide_buf(ver_str, wver, 64);
+    shimmy_win32_text(ver_str, wver, 64);
     SelectObject(hdc, w->font_regular);
     SetTextColor(hdc, RGB(0xCB, 0xD5, 0xE1));
     RECT ver_r = {24, 122, SIDEBAR_W - 20, 146};
@@ -461,8 +466,12 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
 
     /* 5-step vertical rail */
     int rail_y = 176;
+    int rail_n = 0;
     for (int i = 0; i < (int)SHIMMY_STEP_COUNT; ++i) {
         ShimmyWizardStep s = (ShimmyWizardStep)i;
+        /* An in place first run has no options page, so the rail leaves it out. */
+        if (w->state.in_place && s == SHIMMY_STEP_OPTIONS)
+            continue;
         bool active = (s == w->state.step);
         bool done = (i < (int)w->state.step) || (w->state.step == SHIMMY_STEP_COMPLETE && w->state.install_succeeded);
 
@@ -478,14 +487,14 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
         DeleteObject(dpen);
 
         wchar_t num[4];
-        swprintf(num, 4, L"%d", i + 1);
+        swprintf(num, 4, L"%d", ++rail_n);
         SetTextColor(hdc, (active || done) ? RGB(255, 255, 255) : RGB(0x94, 0xA3, 0xB8));
         SelectObject(hdc, w->font_bold);
         RECT nr = {24, rail_y, 48, rail_y + 24};
         DrawTextW(hdc, num, -1, &nr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
         wchar_t wstep[64];
-        utf8_to_wide_buf(shimmy_wizard_step_title(s), wstep, 64);
+        shimmy_win32_text(shimmy_wizard_step_title(s), wstep, 64);
         SetTextColor(hdc, active ? RGB(255, 255, 255) : (done ? RGB(0xCB, 0xD5, 0xE1) : RGB(0x64, 0x74, 0x8B)));
         SelectObject(hdc, active ? w->font_bold : w->font_regular);
         RECT sr = {58, rail_y + 2, SIDEBAR_W - 14, rail_y + 24};
@@ -500,7 +509,7 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
 
     /* The step title alone, no subtitle. */
     wchar_t whead[128];
-    utf8_to_wide_buf(shimmy_wizard_step_title(w->state.step), whead, 128);
+    shimmy_win32_text(shimmy_wizard_step_title(w->state.step), whead, 128);
 
     SelectObject(hdc, w->font_title);
     SetTextColor(hdc, RGB(0x0F, 0x17, 0x2A));
@@ -518,7 +527,7 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
                  (w->state.desc && w->state.desc->media_label) ? w->state.desc->media_label : "Game media",
                  (w->state.desc && w->state.desc->media_filter) ? w->state.desc->media_filter : "*.*");
         wchar_t wlbl[192];
-        utf8_to_wide_buf(lbl, wlbl, 192);
+        shimmy_win32_text(lbl, wlbl, 192);
         SetTextColor(hdc, RGB(0x1E, 0x29, 0x3B));
         RECT lr = {cx, BODY_Y - 2, cx + cw, BODY_Y + 20};
         DrawTextW(hdc, wlbl, -1, &lr, DT_LEFT | DT_SINGLELINE);
@@ -528,7 +537,7 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
                                                   : (multi ? "Add original game media to continue."
                                                            : "Select original game media to continue.");
         wchar_t wst[256];
-        utf8_to_wide_buf(st, wst, 256);
+        shimmy_win32_text(st, wst, 256);
         bool failed = multi ? w->state.media_error : (!w->state.media_valid && w->state.media_path[0]);
         SetTextColor(hdc, failed ? RGB(0x99, 0x1B, 0x1B)
                                  : (w->state.media_valid ? RGB(0x14, 0x53, 0x2D) : RGB(0x47, 0x55, 0x69)));
@@ -539,7 +548,7 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
             char where[SHIMMY_PATH_MAX + 32];
             wchar_t wwhere[SHIMMY_PATH_MAX + 32];
             snprintf(where, sizeof where, "Extracts into: %s", w->state.install_dir);
-            utf8_to_wide_buf(where, wwhere, (int)(sizeof wwhere / sizeof wwhere[0]));
+            shimmy_win32_text(where, wwhere, (int)(sizeof wwhere / sizeof wwhere[0]));
             SetTextColor(hdc, RGB(0x47, 0x55, 0x69));
             RECT wr2 = {cx, st_y + 56, cx + cw, st_y + 96};
             DrawTextW(hdc, wwhere, -1, &wr2, DT_LEFT | DT_WORDBREAK);
@@ -556,13 +565,13 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
         snprintf(head, sizeof head, "Reading %u ROM%s or disc%s.", (unsigned)shimmy_wizard_rom_count(&w->state),
                  shimmy_wizard_rom_count(&w->state) == 1 ? "" : "s", shimmy_wizard_rom_count(&w->state) == 1 ? "" : "s");
         wchar_t whead2[160];
-        utf8_to_wide_buf(head, whead2, 160);
+        shimmy_win32_text(head, whead2, 160);
         SetTextColor(hdc, RGB(0x1E, 0x29, 0x3B));
         RECT lr = {cx, BODY_Y - 2, cx + cw, BODY_Y + 20};
         DrawTextW(hdc, whead2, -1, &lr, DT_LEFT | DT_SINGLELINE);
     } else if (w->state.step == SHIMMY_STEP_INSTALL) {
         wchar_t wstage[256];
-        utf8_to_wide_buf(w->state.progress_stage[0] ? w->state.progress_stage : "Installing...", wstage, 256);
+        shimmy_win32_text(w->state.progress_stage[0] ? w->state.progress_stage : "Installing...", wstage, 256);
         SetTextColor(hdc, RGB(0x1E, 0x29, 0x3B));
         RECT sr = {cx, BODY_Y + 16, cx + cw, BODY_Y + 42};
         DrawTextW(hdc, wstage, -1, &sr, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -579,7 +588,7 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
             SelectObject(hdc, w->font_bold);
         }
         wchar_t wfmsg[SHIMMY_PATH_MAX + 256];
-        utf8_to_wide_buf(fmsg, wfmsg, (int)(sizeof wfmsg / sizeof wfmsg[0]));
+        shimmy_win32_text(fmsg, wfmsg, (int)(sizeof wfmsg / sizeof wfmsg[0]));
         RECT fr = {cx, BODY_Y - 2, cx + cw, BODY_Y + 74};
         DrawTextW(hdc, wfmsg, -1, &fr, DT_LEFT | DT_WORDBREAK);
     }
@@ -672,7 +681,7 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         /* Finish: the success sentence, a line break, this checkbox, then the badge under it. */
         wchar_t launch_lbl[160];
         wchar_t wtitle[128];
-        utf8_to_wide_buf((w->state.desc && w->state.desc->title) ? w->state.desc->title : "Game", wtitle, 128);
+        shimmy_win32_text((w->state.desc && w->state.desc->title) ? w->state.desc->title : "Game", wtitle, 128);
         swprintf(launch_lbl, 160, L"Launch %ls now", wtitle);
         w->chk_launch = CreateWindowW(L"BUTTON", launch_lbl,
                                       WS_CHILD | BS_AUTOCHECKBOX,
@@ -765,6 +774,11 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 
     case WM_SHIMMY_PROGRESS:
         if (w) {
+            AcquireSRWLockExclusive(&w->shown_lock);
+            if (w->worker_active && w->has_shown)
+                shimmy_wizard_publish(&w->state, &w->shown);
+            w->has_shown = false;
+            ReleaseSRWLockExclusive(&w->shown_lock);
             if (w->state.step == SHIMMY_STEP_PARSING)
                 sync_parse_view(w);
             else
@@ -781,6 +795,8 @@ static LRESULT CALLBACK wizard_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                 w->worker_thread = NULL;
             }
             w->worker_active = false;
+            w->has_shown = false;
+            shimmy_wizard_publish(&w->state, &w->work);
             sync_controls_visibility(w);
         }
         return 0;
@@ -831,17 +847,21 @@ int shimmy_run_gui(const ShimmyGameDescriptor *desc)
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     wc.lpszClassName = L"ShimmyWizardWindow";
-    RegisterClassExW(&wc);
+    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        fprintf(stderr, "cannot register the wizard window\n");
+        return 1;
+    }
 
-    Win32Wizard wiz;
+    static Win32Wizard wiz; /* Three wizard states are too much for a small stack. */
     memset(&wiz, 0, sizeof wiz);
+    InitializeSRWLock(&wiz.shown_lock);
     shimmy_wizard_init(&wiz.state, desc);
 
     wchar_t wtitle[160];
     char title_utf8[160];
     snprintf(title_utf8, sizeof title_utf8, "%s %s", shimmy_display_title(desc),
              (desc->first_run_dir && desc->first_run_dir[0]) ? "First Run Setup" : "Setup");
-    utf8_to_wide_buf(title_utf8, wtitle, 160);
+    shimmy_win32_text(title_utf8, wtitle, 160);
 
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     RECT wr = {0, 0, WIN_W, WIN_H};
@@ -852,6 +872,7 @@ int shimmy_run_gui(const ShimmyGameDescriptor *desc)
                                 wr.right - wr.left, wr.bottom - wr.top,
                                 NULL, NULL, hinst, &wiz);
     if (!hwnd) {
+        fprintf(stderr, "cannot create the wizard window\n");
         shimmy_wizard_destroy(&wiz.state);
         return 1;
     }
@@ -860,16 +881,26 @@ int shimmy_run_gui(const ShimmyGameDescriptor *desc)
     UpdateWindow(hwnd);
 
     MSG msg;
-    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+    int rc = 0;
+    BOOL more;
+    while ((more = GetMessageW(&msg, NULL, 0, 0)) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    if (more < 0)
+        rc = 1;
 
-    if (wiz.launch_after_close)
-        shimmy_wizard_launch_installed_game(&wiz.state);
+    if (rc == 0 && wiz.launch_after_close && !shimmy_wizard_launch_installed_game(&wiz.state)) {
+        wchar_t cause[600];
+        char text[600];
+        snprintf(text, sizeof text, "The game is installed but did not start: %.500s", wiz.state.error_message);
+        shimmy_win32_text(text, cause, 600);
+        MessageBoxW(NULL, cause, wtitle, MB_OK | MB_ICONERROR);
+        rc = 1;
+    }
 
     shimmy_wizard_destroy(&wiz.state);
-    return 0;
+    return rc;
 }
 
 #endif
