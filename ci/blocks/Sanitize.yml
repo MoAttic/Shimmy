@@ -1,0 +1,23 @@
+# Every Linux test under the address, leak and undefined behavior sanitizers, in a Debian container.
+# requires: base linux
+  sanitize:
+    name: Linux tests under sanitizers
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+    steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+      - name: Trust the checkout the runner owns
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install Linux dependencies
+        run: |
+          apt-get install -y --no-install-recommends cmake make gcc libc6-dev pkgconf libwayland-dev libwayland-bin \
+            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev
+      - name: Configure, build, and test with sanitizers
+        run: |
+          cmake --preset sanitize
+          cmake --build --preset sanitize --parallel
+          ctest --preset sanitize

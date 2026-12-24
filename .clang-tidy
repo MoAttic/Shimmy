@@ -1,0 +1,37 @@
+---
+# Static analysis of the library, the runtime, the tools and the tests. Every finding is an error.
+#   cmake -B build -DSHIMMY_BUILD_RUNTIME=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+#   run-clang-tidy -p build
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  misc-redundant-expression,
+  misc-unused-parameters,
+  portability-*,
+  readability-const-return-type,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-multi-level-implicit-pointer-conversion,
+  -bugprone-signed-bitwise,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -cert-err33-c,
+  -clang-analyzer-security.ArrayBound,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+WarningsAsErrors: '*'
+HeaderFilterRegex: '/(include/shimmy|src|runtime|tests|integration|tools)/[^/]*$'
+CheckOptions:
+  # The feature macros that the C library asks a program to define.
+  bugprone-reserved-identifier.AllowedIdentifiers: '_POSIX_C_SOURCE;_GNU_SOURCE'
+# Checks that are off, and why:
+#   bugprone-easily-swappable-parameters: reports natural pairs such as width and height.
+#   bugprone-multi-level-implicit-pointer-conversion: reports free() of a string list and every dlsym() table.
+#   bugprone-signed-bitwise: C turns each uint8_t operand into an int, so all byte packing is reported.
+#     The undefined behavior sanitizer checks the real shifts.
+#   cert-dcl37-c, cert-dcl51-cpp: second names of bugprone-reserved-identifier that do not read its option.
+#   cert-err33-c: wants the answer of every snprintf and fprintf. bugprone-unused-return-value is on.
+#   clang-analyzer-security.ArrayBound: does not know that fread and strcspn bound their answers.
+#     The address sanitizer checks the real accesses.
+#   clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling: wants the Annex K functions,
+#     which glibc and musl do not have.

@@ -1,6 +1,6 @@
-# ci-blocks: generator Shimmy ci/render@1cdf3e0db304  assembly ci/Assembly@441cb8fe44d1
-# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@567e0f19c881 Android@1b6d95842042 Wasm@f4d9cd46bf98
-# ci-blocks: body sha256 5e5212ad25c9  edit ci/Assembly or the block, never this file
+# ci-blocks: generator Shimmy ci/render@1cdf3e0db304  assembly ci/Assembly@fdac21faac2d
+# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@567e0f19c881 Sanitize@5800b255990d Android@1b6d95842042 Wasm@f4d9cd46bf98
+# ci-blocks: body sha256 86d2b3d7b415  edit ci/Assembly or the block, never this file
 name: CI
 
 on:
@@ -115,6 +115,27 @@ jobs:
         run: |
           cmake -B build-mingw -DCMAKE_TOOLCHAIN_FILE=cmake/Toolchain-mingw64.cmake -DCMAKE_BUILD_TYPE=Release
           cmake --build build-mingw --parallel
+  sanitize:
+    name: Linux tests under sanitizers
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+    steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+      - name: Trust the checkout the runner owns
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install Linux dependencies
+        run: |
+          apt-get install -y --no-install-recommends cmake make gcc libc6-dev pkgconf libwayland-dev libwayland-bin \
+            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev
+      - name: Configure, build, and test with sanitizers
+        run: |
+          cmake --preset sanitize
+          cmake --build --preset sanitize --parallel
+          ctest --preset sanitize
   android:
     name: Android build checks
     runs-on: ubuntu-latest

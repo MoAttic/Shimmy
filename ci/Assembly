@@ -5,6 +5,7 @@ block CiHead
 block Commits
 block Hygiene
 block LinuxMinGw
+block Sanitize
 block Android
 block Wasm
 file .github/workflows/wiki-sync.yml
