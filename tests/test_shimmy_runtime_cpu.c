@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 /* Unit tests for shimmy_runtime portable CPU and worker thread budget helpers. */
 
+#if !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "shimmy/runtime/cpu_budget.h"
 
 #include <stdio.h>
@@ -79,6 +83,10 @@ static void test_proc_cgroup_path_parsing(void)
     static const char k_cpuset_only[] = "2:cpuset:/only-cpuset\n";
     check(!shimmy_runtime_parse_proc_cgroup_path(k_cpuset_only, v2, sizeof v2, v1, sizeof v1),
           "cpuset alone is not mistaken for cpu controller");
+
+    char tiny[8];
+    check(shimmy_runtime_parse_proc_cgroup_path(k_v2_only, tiny, sizeof tiny, v1, sizeof v1) && tiny[0] == '\0',
+          "a path that does not fit reads as empty, never as a cut path");
 }
 
 static void test_affinity_and_win32_job_rate(void)
@@ -216,6 +224,22 @@ static void test_live_probe(void)
     ShimmyCpuBudget noop;
     shimmy_runtime_compute_cpu_budget(8.0, 8.0, 0.0, &noop);
     check(shimmy_runtime_apply_low_end_env_hints(&noop) == 0, "live env hints no-op for non-low-end budget");
+
+#if !defined(_WIN32)
+    /* The real environment: an empty variable counts as not set and a value of the player stays. */
+    ShimmyCpuBudget low;
+    shimmy_runtime_compute_cpu_budget(4.0, 0.0, 0.25, &low);
+    unsetenv("OPENBLAS_NUM_THREADS");
+    unsetenv("LP_NUM_THREADS");
+    unsetenv("MESA_GLTHREAD");
+    setenv("OMP_NUM_THREADS", "", 1);
+    setenv("MKL_NUM_THREADS", "6", 1);
+    check(shimmy_runtime_apply_low_end_env_hints(&low) == 4, "four hints land in the real environment");
+    const char *omp = getenv("OMP_NUM_THREADS");
+    const char *mkl = getenv("MKL_NUM_THREADS");
+    check(omp && strcmp(omp, "1") == 0, "an empty variable takes the hint that is counted");
+    check(mkl && strcmp(mkl, "6") == 0, "a value of the player stays");
+#endif
 }
 
 int main(void)

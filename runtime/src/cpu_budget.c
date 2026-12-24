@@ -112,14 +112,13 @@ static bool controllers_include_cpu(const char *list, size_t len)
     return false;
 }
 
+/* A path that does not fit reads as empty, since a cut path names another cgroup. */
 static void copy_rel_path(char *dst, size_t cap, const char *src, size_t len)
 {
-    if (!dst || cap == 0)
-        return;
     while (len > 0 && (src[len - 1] == '\r' || src[len - 1] == '\n' || src[len - 1] == ' ' || src[len - 1] == '\t'))
         --len;
     if (len >= cap)
-        len = cap - 1;
+        len = 0;
     memcpy(dst, src, len);
     dst[len] = '\0';
 }
@@ -218,13 +217,9 @@ int shimmy_runtime_compute_worker_threads(double effective_cpus, int reserved_th
         int whole = (int)clamped;
         if (whole - reserved_threads > 1)
             workers = whole - reserved_threads;
-        else
-            workers = 1;
     }
     if (max_workers > 0 && workers > max_workers)
         workers = max_workers;
-    if (workers < 1)
-        workers = 1;
     return workers;
 }
 
@@ -273,6 +268,9 @@ static bool read_small_file(const char *path, char *buf, size_t cap)
     return n > 0;
 }
 
+/* A cgroup path below its mount, that path on disk, and one file in that folder. */
+enum { CGROUP_REL_MAX = 512, CGROUP_FOLDER_MAX = 576, CGROUP_FILE_MAX = 640 };
+
 static bool trim_last_component(char *rel)
 {
     size_t len = strlen(rel);
@@ -301,83 +299,59 @@ static double min_positive(double a, double b)
     return a < b ? a : b;
 }
 
-static double probe_linux_cgroup_v2(const char *v2_rel)
+/* Reads the cap of one cgroup folder. False when the folder sets none. */
+typedef bool (*CgroupCapFn)(const char *folder, double *cap);
+
+static bool cgroup_v2_cap(const char *folder, double *cap)
 {
-    char rel[512];
-    if (v2_rel && v2_rel[0])
-        snprintf(rel, sizeof rel, "%s", v2_rel);
-    else
-        snprintf(rel, sizeof rel, "/");
-
-    double best = 0.0;
-    for (int depth = 0; depth < 32; ++depth) {
-        char path[768];
-        if (strcmp(rel, "/") == 0 || rel[0] == '\0')
-            snprintf(path, sizeof path, "/sys/fs/cgroup/cpu.max");
-        else if (rel[0] == '/')
-            snprintf(path, sizeof path, "/sys/fs/cgroup%s/cpu.max", rel);
-        else
-            snprintf(path, sizeof path, "/sys/fs/cgroup/%s/cpu.max", rel);
-
-        char buf[128];
-        double cap = 0.0;
-        if (read_small_file(path, buf, sizeof buf) && shimmy_runtime_parse_cgroup_v2_cpu_max(buf, &cap))
-            best = min_positive(best, cap);
-
-        if (!trim_last_component(rel))
-            break;
-    }
-    return best;
+    char path[CGROUP_FILE_MAX];
+    char text[128];
+    snprintf(path, sizeof path, "%s/cpu.max", folder);
+    return read_small_file(path, text, sizeof text) && shimmy_runtime_parse_cgroup_v2_cpu_max(text, cap);
 }
 
-static double probe_linux_cgroup_v1_root(const char *root, const char *v1_rel)
+static bool cgroup_v1_cap(const char *folder, double *cap)
 {
-    char rel[512];
-    if (v1_rel && v1_rel[0])
-        snprintf(rel, sizeof rel, "%s", v1_rel);
-    else
-        snprintf(rel, sizeof rel, "/");
+    char path[CGROUP_FILE_MAX];
+    char quota[64];
+    char period[64];
+    snprintf(path, sizeof path, "%s/cpu.cfs_quota_us", folder);
+    if (!read_small_file(path, quota, sizeof quota))
+        return false;
+    snprintf(path, sizeof path, "%s/cpu.cfs_period_us", folder);
+    return read_small_file(path, period, sizeof period) &&
+           shimmy_runtime_parse_cgroup_v1_quota(quota, period, cap);
+}
+
+/* The tightest cap from the cgroup rel names up to the root of its tree. 0.0 when no level sets one. */
+static double probe_cgroup_tree(const char *root, const char *rel, CgroupCapFn read_cap)
+{
+    char at[CGROUP_REL_MAX];
+    snprintf(at, sizeof at, "%s", rel[0] ? rel : "/");
 
     double best = 0.0;
-    for (int depth = 0; depth < 32; ++depth) {
-        char qpath[768];
-        char ppath[768];
-        if (strcmp(rel, "/") == 0 || rel[0] == '\0') {
-            snprintf(qpath, sizeof qpath, "%s/cpu.cfs_quota_us", root);
-            snprintf(ppath, sizeof ppath, "%s/cpu.cfs_period_us", root);
-        } else if (rel[0] == '/') {
-            snprintf(qpath, sizeof qpath, "%s%s/cpu.cfs_quota_us", root, rel);
-            snprintf(ppath, sizeof ppath, "%s%s/cpu.cfs_period_us", root, rel);
-        } else {
-            snprintf(qpath, sizeof qpath, "%s/%s/cpu.cfs_quota_us", root, rel);
-            snprintf(ppath, sizeof ppath, "%s/%s/cpu.cfs_period_us", root, rel);
-        }
-
-        char qbuf[64];
-        char pbuf[64];
+    do {
+        char folder[CGROUP_FOLDER_MAX];
+        const char *below = strcmp(at, "/") == 0 ? "" : at;
+        snprintf(folder, sizeof folder, "%s%s%s", root, below[0] && below[0] != '/' ? "/" : "", below);
         double cap = 0.0;
-        if (read_small_file(qpath, qbuf, sizeof qbuf) && read_small_file(ppath, pbuf, sizeof pbuf) &&
-            shimmy_runtime_parse_cgroup_v1_quota(qbuf, pbuf, &cap)) {
+        if (read_cap(folder, &cap))
             best = min_positive(best, cap);
-        }
-
-        if (!trim_last_component(rel))
-            break;
-    }
+    } while (trim_last_component(at));
     return best;
 }
 
 static double probe_linux_cgroup_quota(void)
 {
     char cg[2048];
-    char v2_rel[512] = "";
-    char v1_rel[512] = "";
+    char v2_rel[CGROUP_REL_MAX] = "";
+    char v1_rel[CGROUP_REL_MAX] = "";
     if (read_small_file("/proc/self/cgroup", cg, sizeof cg))
         shimmy_runtime_parse_proc_cgroup_path(cg, v2_rel, sizeof v2_rel, v1_rel, sizeof v1_rel);
 
-    double best = probe_linux_cgroup_v2(v2_rel);
-    best = min_positive(best, probe_linux_cgroup_v1_root("/sys/fs/cgroup/cpu", v1_rel));
-    best = min_positive(best, probe_linux_cgroup_v1_root("/sys/fs/cgroup/cpu,cpuacct", v1_rel));
+    double best = probe_cgroup_tree("/sys/fs/cgroup", v2_rel, cgroup_v2_cap);
+    best = min_positive(best, probe_cgroup_tree("/sys/fs/cgroup/cpu", v1_rel, cgroup_v1_cap));
+    best = min_positive(best, probe_cgroup_tree("/sys/fs/cgroup/cpu,cpuacct", v1_rel, cgroup_v1_cap));
     return best;
 }
 
@@ -505,9 +479,10 @@ static const char *os_env_get(const char *name, void *userdata)
 {
     (void)userdata;
 #if defined(_WIN32)
+    /* Only whether the player set a value matters, so one that is longer than the buffer counts too. */
     static char val[256];
     DWORD n = GetEnvironmentVariableA(name, val, (DWORD)sizeof val);
-    return (n > 0 && n < sizeof val) ? val : NULL;
+    return n == 0 ? NULL : (n < sizeof val ? val : "set");
 #else
     return getenv(name);
 #endif
@@ -519,7 +494,8 @@ static bool os_env_set(const char *name, const char *value, void *userdata)
 #if defined(_WIN32)
     return SetEnvironmentVariableA(name, value) != 0;
 #else
-    return setenv(name, value, 0) == 0;
+    /* maybe_set_hint asks first, and an empty variable counts as not set. */
+    return setenv(name, value, 1) == 0;
 #endif
 }
 
