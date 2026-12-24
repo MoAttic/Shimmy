@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { RECEIVER_AT = 4, FRAME_VALUE_AT = 4, PONG_BYTES = 16 };
+enum { RECEIVER_AT = 4, FRAME_RESERVED_AT = 2, FRAME_VALUE_AT = 4, PONG_BYTES = 16 };
 
 static constexpr uint64_t PING_NS = 200 * NETUDP_NS_PER_MS;
 static constexpr uint64_t JOIN_RESEND_NS = 250 * NETUDP_NS_PER_MS;
@@ -42,8 +42,8 @@ int netudp_send_frame(ShimmyNetUdp *net, NetudpPeer *peer, const NetudpFrame *fr
     uint8_t *text = packet + NETUDP_HEADER_BYTES;
     text[0] = frame->kind;
     text[1] = frame->flags;
-    text[2] = 0;
-    text[FRAME_VALUE_AT - 1] = 0;
+    text[FRAME_RESERVED_AT] = 0;
+    text[FRAME_RESERVED_AT + 1] = 0;
     netudp_put_u32(text + FRAME_VALUE_AT, frame->value);
     if (frame->body.size > 0) {
         memcpy(text + NETUDP_FRAME_BYTES, frame->body.data, frame->body.size);
@@ -221,6 +221,14 @@ static int take_payload(NetudpPeer *peer, const NetudpFrame *frame, uint64_t cou
     return 1;
 }
 
+/** Checks the parts of a frame that must be zero or empty for its kind. */
+static bool frame_clean(const uint8_t *text, const NetudpFrame *frame) {
+    bool reserved = text[FRAME_RESERVED_AT] != 0 || text[FRAME_RESERVED_AT + 1] != 0;
+    bool flagged = frame->kind != NETUDP_FRAME_RELIABLE && frame->flags != 0;
+    bool filled = frame->kind == NETUDP_FRAME_PING && frame->body.size != 0;
+    return !reserved && !flagged && !filled;
+}
+
 /** Takes one frame of a live peer. A malformed frame ends the peer. */
 static int take_frame(ShimmyNetUdp *net, NetudpPeer *peer, const NetudpFrame *frame,
                       uint64_t now_ns) {
@@ -293,6 +301,10 @@ int netudp_peer_receive(ShimmyNetUdp *net, NetudpDatagram *datagram, MoTechNetEv
         if (frame.kind == NETUDP_FRAME_ACK) {
             (void)netudp_outbox_ack(peer, frame.value, frame.body, datagram->now_ns);
         }
+        return 0;
+    }
+    if (!frame_clean(text, &frame)) {
+        netudp_peer_end(net, peer, MOTECH_NET_REASON_VERSION, 0);
         return 0;
     }
     if (frame.kind == NETUDP_FRAME_UNRELIABLE || frame.kind == NETUDP_FRAME_SEQUENCED) {

@@ -233,6 +233,125 @@ static void test_noise(void) {
     side_close(&host);
 }
 
+/** Checks that a host drops a handshake with reserved bytes or padding and names another ABI. */
+static void test_strict_handshake(void) {
+    uint16_t port = free_port();
+    Side host;
+    side_open(&host, MOTECH_NET_HOST, MOTECH_NET_OPTION_IPV4, port, PASSPHRASE);
+    MoTechNetAddress to = local_host(MOTECH_NET_FAMILY_IPV4, port);
+    NetudpSocket raw = {0};
+    CHECK(netudp_socket_open(&raw, MOTECH_NET_FAMILY_IPV4, 0) == MOTECH_OK);
+    uint8_t hello[NETUDP_HELLO_BYTES] = {0};
+    uint8_t answer[MOTECH_NET_MAX_PACKET_BYTES];
+    netudp_put_prefix(hello, NETUDP_HELLO);
+    netudp_put_u32(hello + NETUDP_WORD_AT, MOTECH_ABI_VERSION);
+    static const size_t zero_at[] = {2, 3, NETUDP_BODY_AT, NETUDP_HELLO_BYTES - 1};
+    for (size_t i = 0; i < sizeof(zero_at) / sizeof(zero_at[0]); i++) {
+        uint64_t before = refused(&host);
+        hello[zero_at[i]] = 1;
+        CHECK(probe(&raw, &host, &to, (NetudpSpan){hello, sizeof(hello)}, answer) == 0);
+        CHECK(refused(&host) == before + 1);
+        hello[zero_at[i]] = 0;
+    }
+    CHECK(probe(&raw, &host, &to, (NetudpSpan){hello, sizeof(hello)}, answer) ==
+          NETUDP_CHALLENGE_BYTES);
+
+    uint8_t share[NETUDP_SHARE_BYTES] = {0};
+    netudp_put_prefix(share, NETUDP_SHARE);
+    netudp_put_u32(share + NETUDP_WORD_AT, (MOTECH_ABI_MAJOR + 1u) << 16);
+    memcpy(share + NETUDP_BODY_AT, answer + NETUDP_BODY_AT, MOTECH_NET_COOKIE_BYTES);
+    share[NETUDP_SHARE_KEY_AT] = 9;
+    size_t size = probe(&raw, &host, &to, (NetudpSpan){share, sizeof(share)}, answer);
+    CHECK(size == NETUDP_REFUSE_BYTES &&
+          netudp_get_u32(answer + NETUDP_WORD_AT) == MOTECH_NET_REASON_VERSION);
+    CHECK(host.transport->pendings == nullptr);
+    netudp_socket_close(&raw);
+    side_close(&host);
+}
+
+/** Checks that a client refuses a malformed cookie packet and a host with another ABI. */
+static void test_strict_client(void) {
+    NetudpSocket raw = {0};
+    uint16_t port = free_port();
+    CHECK(netudp_socket_open(&raw, MOTECH_NET_FAMILY_IPV4, port) == MOTECH_OK);
+    Side client;
+    side_open(&client, MOTECH_NET_CLIENT, MOTECH_NET_OPTION_IPV4, 0, PASSPHRASE);
+    MoTechNetAddress to = local_host(MOTECH_NET_FAMILY_IPV4, port);
+    CHECK(client.api.connect(client.api.self, &to, &client.peer) == MOTECH_OK);
+    uint8_t packet[MOTECH_NET_MAX_PACKET_BYTES];
+    size_t size = 0;
+    MoTechNetAddress from = {0};
+    for (int i = 0; i < SETTLE_STEPS && size == 0; i++) {
+        (void)netudp_socket_receive(&raw, packet, sizeof(packet), &from, &size);
+        pause_ns(STEP_NS);
+    }
+    CHECK(size == NETUDP_HELLO_BYTES);
+    netudp_put_prefix(packet, NETUDP_CHALLENGE);
+    netudp_put_u32(packet + NETUDP_WORD_AT, (MOTECH_ABI_MAJOR + 1u) << 16);
+    uint64_t before = refused(&client);
+    CHECK(netudp_socket_send(&raw, &from, (NetudpSpan){packet, NETUDP_CHALLENGE_BYTES - 1}) ==
+          MOTECH_OK);
+    for (int i = 0; i < SETTLE_STEPS && refused(&client) == before; i++) {
+        side_drain(&client);
+        pause_ns(STEP_NS);
+    }
+    CHECK(refused(&client) == before + 1 && client.disconnects == 0);
+    CHECK(netudp_socket_send(&raw, &from, (NetudpSpan){packet, NETUDP_CHALLENGE_BYTES}) ==
+          MOTECH_OK);
+    for (int i = 0; i < SETTLE_STEPS && client.disconnects == 0; i++) {
+        side_drain(&client);
+        pause_ns(STEP_NS);
+    }
+    CHECK(client.disconnects == 1 && client.reason == MOTECH_NET_REASON_VERSION);
+    side_close(&client);
+    netudp_socket_close(&raw);
+}
+
+/** Joins a fresh client, sends frames that no correct peer sends and checks that its peer ends. */
+static void check_bad_frames(const NetudpFrame *frames, size_t count) {
+    uint16_t port = free_port();
+    Side host;
+    Side client;
+    side_open(&host, MOTECH_NET_HOST, MOTECH_NET_OPTION_IPV4, port, PASSPHRASE);
+    side_open(&client, MOTECH_NET_CLIENT, MOTECH_NET_OPTION_IPV4, 0, PASSPHRASE);
+    MoTechNetAddress to = local_host(MOTECH_NET_FAMILY_IPV4, port);
+    join(&host, &client, &to, nullptr);
+    CHECK(host.connects == 1 && client.connects == 1);
+    for (size_t i = 0; i < count; i++) {
+        CHECK(netudp_send_frame(client.transport, client.transport->peers, &frames[i]) ==
+              MOTECH_OK);
+    }
+    for (int i = 0; i < SETTLE_STEPS && host.disconnects == 0; i++) {
+        side_drain(&host);
+        pause_ns(STEP_NS);
+    }
+    CHECK(host.disconnects == 1 && host.reason == MOTECH_NET_REASON_VERSION);
+    CHECK(host.packets == 0);
+    side_close(&client);
+    side_close(&host);
+}
+
+/** Checks the frames that only a peer with the passphrase can send. */
+static void test_bad_frames(void) {
+    static const uint8_t body[4] = {1, 2, 3, 4};
+    const NetudpSpan four = {body, sizeof(body)};
+    const NetudpFrame flagged_ping = {.kind = NETUDP_FRAME_PING, .flags = 1};
+    const NetudpFrame filled_ping = {.kind = NETUDP_FRAME_PING, .body = four};
+    const NetudpFrame flagged_payload = {
+        .kind = NETUDP_FRAME_UNRELIABLE, .flags = 1, .body = four};
+    const NetudpFrame stray_end[] = {
+        {.kind = NETUDP_FRAME_RELIABLE, .value = 0, .body = four},
+        {.kind = NETUDP_FRAME_RELIABLE,
+         .flags = NETUDP_FLAG_LAST | NETUDP_FLAG_END,
+         .value = 1,
+         .body = four},
+    };
+    check_bad_frames(&flagged_ping, 1);
+    check_bad_frames(&filled_ping, 1);
+    check_bad_frames(&flagged_payload, 1);
+    check_bad_frames(stray_end, 2);
+}
+
 /** Checks that a flood of plain datagrams can neither hold a poll loop nor stop the timers. */
 static void test_plain_flood(void) {
     uint16_t port = free_port();
@@ -533,6 +652,9 @@ int main(void) {
     test_unknown_address();
     test_noise();
     test_plain_flood();
+    test_strict_handshake();
+    test_strict_client();
+    test_bad_frames();
     test_captured();
     test_limited();
     test_dual_and_full();

@@ -291,6 +291,16 @@ static uint32_t whole_chunks(const NetudpInbox *box) {
     return 0;
 }
 
+/** True when a chunk after the first carries the END flag, which only a message of one chunk may. */
+static bool stray_end(const NetudpInbox *box, uint32_t count) {
+    for (uint32_t i = 1; i < count; i++) {
+        if ((box->slots[(box->base + i) % NETUDP_INBOX_CHUNKS]->flags & NETUDP_FLAG_END) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** Joins the chunks of the first message and frees them. */
 static size_t take_message(NetudpInbox *box, uint32_t count, uint8_t *out) {
     size_t size = 0;
@@ -319,7 +329,7 @@ int netudp_inbox_pop(ShimmyNetUdp *net, MoTechNetEvent *out) {
         }
         return 0;
     }
-    if (count > NETUDP_MESSAGE_CHUNKS) {
+    if (count > NETUDP_MESSAGE_CHUNKS || stray_end(box, count)) {
         netudp_peer_end(net, peer, MOTECH_NET_REASON_VERSION, 0);
         return 0;
     }

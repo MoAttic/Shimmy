@@ -9,6 +9,7 @@
 enum {
     END_BYTES = 4,
     SOCKET_COUNT = 2,
+    RESERVED_AT = 2, /* two zero bytes of the prefix */
     JOIN_EVENTS_MAX = NETUDP_EVENTS_MAX / 2,
     LINK_LOCAL_FIRST = 0xFE,
     LINK_LOCAL_SECOND = 0x80,
@@ -305,6 +306,10 @@ static int take_datagram(ShimmyNetUdp *net, NetudpDatagram *datagram, MoTechNetE
     }
     uint8_t kind = datagram->bytes[0];
     bool current = datagram->bytes[1] == NETUDP_WIRE_VERSION;
+    if (current && (datagram->bytes[RESERVED_AT] | datagram->bytes[RESERVED_AT + 1]) != 0) {
+        net->counters.packets_refused++;
+        return 0;
+    }
     if (current && kind == NETUDP_SEALED) {
         return netudp_peer_receive(net, datagram, out);
     }

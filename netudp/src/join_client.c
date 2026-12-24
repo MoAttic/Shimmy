@@ -39,9 +39,19 @@ static void send_now(NetudpPeer *peer, NetudpState state) {
     peer->resend_ns = 0;
 }
 
+/** Ends a join when the host names another major ABI version. */
+static bool host_abi_matches(ShimmyNetUdp *net, NetudpPeer *peer, const NetudpDatagram *datagram) {
+    uint32_t abi = netudp_get_u32(datagram->bytes + NETUDP_WORD_AT);
+    if (MOTECH_ABI_VERSION_MAJOR(abi) == MOTECH_ABI_MAJOR) {
+        return true;
+    }
+    netudp_peer_end(net, peer, MOTECH_NET_REASON_VERSION, 0);
+    return false;
+}
+
 /** Takes the cookie of the host and sends the share of the client. */
 static void take_challenge(ShimmyNetUdp *net, NetudpPeer *peer, const NetudpDatagram *datagram) {
-    if (peer->state != NETUDP_JOIN_HELLO || datagram->size != NETUDP_CHALLENGE_BYTES) {
+    if (peer->state != NETUDP_JOIN_HELLO || !host_abi_matches(net, peer, datagram)) {
         return;
     }
     NetudpDeal *deal = &peer->join->deal;
@@ -63,7 +73,7 @@ static void take_challenge(ShimmyNetUdp *net, NetudpPeer *peer, const NetudpData
 
 /** Takes the share of the host and sends the proof of the client. */
 static void take_answer(ShimmyNetUdp *net, NetudpPeer *peer, const NetudpDatagram *datagram) {
-    if (peer->state != NETUDP_JOIN_SHARE || datagram->size != NETUDP_ANSWER_BYTES) {
+    if (peer->state != NETUDP_JOIN_SHARE || !host_abi_matches(net, peer, datagram)) {
         return;
     }
     NetudpJoin *join = peer->join;
@@ -85,7 +95,7 @@ static void take_answer(ShimmyNetUdp *net, NetudpPeer *peer, const NetudpDatagra
 
 /** Checks the proof of the host and brings the peer up. */
 static void take_accept(ShimmyNetUdp *net, NetudpPeer *peer, const NetudpDatagram *datagram) {
-    if (peer->state != NETUDP_JOIN_PROOF || datagram->size != NETUDP_PROOF_BYTES) {
+    if (peer->state != NETUDP_JOIN_PROOF) {
         return;
     }
     const NetudpKeys *keys = &peer->join->keys;
@@ -100,17 +110,35 @@ static void take_accept(ShimmyNetUdp *net, NetudpPeer *peer, const NetudpDatagra
 
 /** Ends a join for the reason that the host gave. */
 static void take_refuse(ShimmyNetUdp *net, NetudpPeer *peer, const NetudpDatagram *datagram) {
-    if (datagram->size != NETUDP_REFUSE_BYTES) {
-        return;
-    }
     uint32_t reason = netudp_get_u32(datagram->bytes + NETUDP_WORD_AT);
     if (reason >= MOTECH_NET_REASON_PASSPHRASE && reason <= MOTECH_NET_REASON_VERSION) {
         netudp_peer_end(net, peer, (MoTechNetReason)reason, 0);
+    } else {
+        net->counters.packets_refused++;
+    }
+}
+
+/** The only size of an answer of the host, or 0 for a kind that no host sends. */
+static size_t answer_size(uint8_t kind) {
+    switch (kind) {
+    case NETUDP_CHALLENGE:
+        return NETUDP_CHALLENGE_BYTES;
+    case NETUDP_ANSWER:
+        return NETUDP_ANSWER_BYTES;
+    case NETUDP_ACCEPT:
+        return NETUDP_PROOF_BYTES;
+    case NETUDP_REFUSE:
+        return NETUDP_REFUSE_BYTES;
+    default:
+        return 0;
     }
 }
 
 void netudp_client_receive(ShimmyNetUdp *net, const NetudpDatagram *datagram) {
-    if (datagram->size < NETUDP_BODY_AT) {
+    uint8_t kind = datagram->bytes[0];
+    /* A host of another wire version can only refuse. */
+    bool version_ok = datagram->bytes[1] == NETUDP_WIRE_VERSION || kind == NETUDP_REFUSE;
+    if (!version_ok || datagram->size != answer_size(kind)) {
         net->counters.packets_refused++;
         return;
     }
@@ -119,7 +147,7 @@ void netudp_client_receive(ShimmyNetUdp *net, const NetudpDatagram *datagram) {
     if (peer == nullptr || peer->state >= NETUDP_UP) {
         return; /* a late answer to a join that has ended */
     }
-    switch (datagram->bytes[0]) {
+    switch (kind) {
     case NETUDP_CHALLENGE:
         take_challenge(net, peer, datagram);
         break;
@@ -129,11 +157,8 @@ void netudp_client_receive(ShimmyNetUdp *net, const NetudpDatagram *datagram) {
     case NETUDP_ACCEPT:
         take_accept(net, peer, datagram);
         break;
-    case NETUDP_REFUSE:
+    default: /* REFUSE, the last kind with a size */
         take_refuse(net, peer, datagram);
-        break;
-    default:
-        net->counters.packets_refused++;
         break;
     }
 }

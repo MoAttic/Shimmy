@@ -27,6 +27,20 @@ static void refuse(ShimmyNetUdp *net, const NetudpDatagram *datagram, MoTechNetR
     (void)netudp_transmit(net, &datagram->from, (NetudpSpan){reply, sizeof(reply)});
 }
 
+/** True when an ABI version can join this one. */
+static bool abi_matches(uint32_t abi) {
+    return MOTECH_ABI_VERSION_MAJOR(abi) == MOTECH_ABI_MAJOR;
+}
+
+/** True when the padding of a first packet is zero. */
+static bool padding_clean(const NetudpDatagram *datagram) {
+    uint8_t any = 0;
+    for (size_t i = NETUDP_BODY_AT; i < datagram->size; i++) {
+        any |= datagram->bytes[i];
+    }
+    return any == 0;
+}
+
 /** Answers the padded first packet with a cookie and forgets it. */
 static void take_hello(ShimmyNetUdp *net, const NetudpDatagram *datagram) {
     if (datagram->size != NETUDP_HELLO_BYTES) {
@@ -34,9 +48,12 @@ static void take_hello(ShimmyNetUdp *net, const NetudpDatagram *datagram) {
         return;
     }
     uint32_t abi = netudp_get_u32(datagram->bytes + NETUDP_WORD_AT);
-    if (datagram->bytes[1] != NETUDP_WIRE_VERSION ||
-        MOTECH_ABI_VERSION_MAJOR(abi) != MOTECH_ABI_MAJOR) {
+    if (datagram->bytes[1] != NETUDP_WIRE_VERSION || !abi_matches(abi)) {
         refuse(net, datagram, MOTECH_NET_REASON_VERSION);
+        return;
+    }
+    if (!padding_clean(datagram)) {
+        net->counters.packets_refused++;
         return;
     }
     uint8_t reply[NETUDP_CHALLENGE_BYTES];
@@ -157,7 +174,9 @@ static void take_share(ShimmyNetUdp *net, const NetudpDatagram *datagram) {
     if (netudp_peer_by_nonce(net, &datagram->from, nonce) != nullptr) {
         return; /* a late copy, the peer is already up */
     }
-    if (netudp_limit_reached(&net->limiter, &datagram->from, datagram->now_ns)) {
+    if (!abi_matches(netudp_get_u32(datagram->bytes + NETUDP_WORD_AT))) {
+        refuse(net, datagram, MOTECH_NET_REASON_VERSION);
+    } else if (netudp_limit_reached(&net->limiter, &datagram->from, datagram->now_ns)) {
         refuse(net, datagram, MOTECH_NET_REASON_LIMITED);
     } else if (netudp_peers_up(net) >= net->max_peers) {
         refuse(net, datagram, MOTECH_NET_REASON_FULL);
