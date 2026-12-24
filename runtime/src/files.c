@@ -107,22 +107,23 @@ EM_JS(int, shimmy_js_opfs_ready, (void), {
                ? 1
                : 0;
 });
+#endif
 
-bool shimmy_files_persist_mount(const char *mount_path) {
-    if (!mount_path || !*mount_path || !shimmy_js_opfs_ready())
-        return false;
-    backend_t opfs = wasmfs_create_opfs_backend();
-    if (!opfs)
-        return false;
-    if (wasmfs_create_directory(mount_path, 0777, opfs) != 0)
-        return false;
-    char inbox[512];
-    int n = snprintf(inbox, sizeof inbox, "%s/inbox", mount_path);
-    if (n < 0 || (size_t)n >= sizeof inbox)
-        return false;
-    return mkdir(inbox, 0777) == 0 || errno == EEXIST;
-}
+/* Creates a folder, or accepts the one that is there. A file of that name is a failure. */
+static bool make_folder(const char *path) {
+#ifdef _WIN32
+    if (CreateDirectoryA(path, NULL))
+        return true;
+    DWORD flags = GetFileAttributesA(path);
+    return flags != INVALID_FILE_ATTRIBUTES && (flags & FILE_ATTRIBUTE_DIRECTORY);
 #else
+    if (mkdir(path, 0777) == 0)
+        return true;
+    struct stat st;
+    return errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+
 bool shimmy_files_persist_mount(const char *mount_path) {
     if (!mount_path || !*mount_path)
         return false;
@@ -130,17 +131,14 @@ bool shimmy_files_persist_mount(const char *mount_path) {
     int n = snprintf(inbox, sizeof inbox, "%s/inbox", mount_path);
     if (n < 0 || (size_t)n >= sizeof inbox)
         return false;
-#ifdef _WIN32
-    CreateDirectoryA(mount_path, NULL);
-    CreateDirectoryA(inbox, NULL);
-    return GetFileAttributesA(inbox) != INVALID_FILE_ATTRIBUTES;
+#ifdef __EMSCRIPTEN__
+    backend_t opfs = shimmy_js_opfs_ready() ? wasmfs_create_opfs_backend() : NULL;
+    bool mounted = opfs && wasmfs_create_directory(mount_path, 0777, opfs) == 0;
 #else
-    if (mkdir(mount_path, 0777) != 0 && errno != EEXIST)
-        return false;
-    return mkdir(inbox, 0777) == 0 || errno == EEXIST;
+    bool mounted = make_folder(mount_path);
 #endif
+    return mounted && make_folder(inbox);
 }
-#endif
 
 static ShimmyFileReady upload_ready;
 static void *upload_arg;
