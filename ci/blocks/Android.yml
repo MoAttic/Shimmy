@@ -15,7 +15,7 @@
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install the JDK and build tools
         run: |
-          apt-get install -y --no-install-recommends cmake make gcc g++ libc6-dev curl unzip llvm \
+          apt-get install -y --no-install-recommends cmake make gcc libc6-dev curl unzip llvm \
             openjdk-21-jdk-headless
           echo "JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" >> "$GITHUB_ENV"
       - name: Install the Android command line tools by pinned sha256
@@ -45,11 +45,7 @@
         run: |
           cmake -DANDROID_SDK="${ANDROID_HOME}" -DWORK="$PWD/build-android/apk" \
             -P tests/android/shimmy_android_apk_test.cmake
-      - name: Compile android_jni.h as C++ against the JDK jni.h
-        run: |
-          g++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -x c++ -Iinclude \
-            -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" tests/android/shimmy_jni_fixture.c
-      - name: Run pure-JVM Android helper unit tests with the JNI fixture
+      - name: Run pure-JVM Android helper unit tests
         run: |
           cmake -B build-jvm -DCMAKE_BUILD_TYPE=Release -DSHIMMY_BUILD_GUI=OFF
           cmake --build build-jvm --target shimmy_android_jvm_tests --parallel

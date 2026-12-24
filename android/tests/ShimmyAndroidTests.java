@@ -3,11 +3,6 @@ import io.shimmy.installer.ShimmyApkPack;
 import io.shimmy.installer.ShimmyCrashReport;
 import io.shimmy.installer.ShimmyCrashStore;
 import io.shimmy.installer.ShimmyGameConfig;
-import io.shimmy.installer.ShimmyGameData;
-import io.shimmy.installer.ShimmyMediaExtractor;
-import io.shimmy.installer.ShimmyMediaSelection;
-import io.shimmy.installer.ShimmyNativeExtractor;
-import io.shimmy.installer.ShimmyWizardState;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -28,7 +23,7 @@ import java.util.zip.ZipOutputStream;
 
 /**
  * Pure-JVM unit tests for Shimmy's Android helper classes (zero Gradle, zero AndroidX), for the
- * single game APK model: one APK, a first run setup that extracts into app private storage, no
+ * single game APK model: one APK that starts the game, no media setup, no
  * installer, no on device APK building and no debug flags.
  */
 public final class ShimmyAndroidTests {
@@ -42,31 +37,17 @@ public final class ShimmyAndroidTests {
     }
 
     public static void main(String[] args) throws Exception {
-        testConfigSingleMedia();
-        testConfigMultiMedia();
+        testConfigNativePort();
+        testConfigSdlPort();
         testConfigRefusals();
         testConfigFromAssets();
-        testGameData();
-        testInterruptedCommit();
-        testMediaCopies();
-        testWizardState();
-        testFiveStepFlow();
-        testMultiRomParseLog();
-        testOverallProgressMath();
-        testExtractionAutoForward();
         testPlayerFacingCopy();
         testCrashReportFormat();
         testCrashStoreHandoff();
-        testMediaSelection();
-        testMultiFileExtractor();
         testApkPackTool();
         testApkPackNativeLibModes();
         testSingleApkManifest();
         testNoInstallerOrDebugLeftovers();
-        if (System.getProperty("shimmy.jni.fixture") != null) {
-            testNativeExtractorFixture();
-            System.out.println("Native extractor fixture ran through android_jni.h.");
-        }
         System.out.println("ShimmyAndroidTests passed (" + passed + " assertions).");
     }
 
@@ -122,15 +103,6 @@ public final class ShimmyAndroidTests {
         return false;
     }
 
-    private static boolean failsIo(IoAction action, String messagePart) {
-        try {
-            action.run();
-        } catch (IOException expected) {
-            return expected.getMessage() != null && expected.getMessage().contains(messagePart);
-        }
-        return false;
-    }
-
     private static boolean namesLibrary(String s) {
         return s != null && s.toLowerCase(Locale.ROOT).contains("shimmy");
     }
@@ -138,29 +110,18 @@ public final class ShimmyAndroidTests {
     // ---- Declarative config ----
 
     private static final String DUTYFREE_PROPS = String.join("\n",
-        "# single disc port",
+        "# native port",
         "gameId=dutyfree2000",
         "title=DutyFree2000",
-        "extractorLibrary=dfextract",
         "accentRgb=#2563EB",
-        "mediaLabel=TimeSplitters disc image",
-        "mediaExtensions=iso,bin, chd",
-        "logoAsset=dutyfree2000-logo.png",
         "issueUrl=https://example.org/dutyfree2000/issues/new",
-        "dataDir=edition/",
-        "dataMarkerFile=disc.bin",
         "captureStderrLog=true",
         "");
 
     private static final String MONKEYWARS_PROPS = String.join("\n",
         "gameId=monkeywars",
         "title=MonkeyWars",
-        "extractorLibrary=mwextract",
         "accentRgb=0xC76B12",
-        "mediaLabel=N64 ROM",
-        "mediaExtensions=.z64, .n64,.v64;.zip",
-        "multiMedia=true",
-        "supportUrl=https://example.org/support",
         "targetActivityClass=io.shimmy.installer.ShimmySdlGameActivity",
         "");
 
@@ -168,67 +129,30 @@ public final class ShimmyAndroidTests {
         return ShimmyGameConfig.fromProperties(text(props));
     }
 
-    private static void testConfigSingleMedia() throws IOException {
+    private static void testConfigNativePort() throws IOException {
         ShimmyGameConfig c = config(DUTYFREE_PROPS);
         check(c.getGameId().equals("dutyfree2000") && c.getTitle().equals("DutyFree2000"), "props ids");
-        check(c.getExtractorLibrary().equals("dfextract"), "props extractor library");
         check(c.getAccentRgb() == 0x2563EB && c.getAccentArgb() == 0xFF2563EB, "props #RRGGBB accent");
-        check(c.getMediaLabel().equals("TimeSplitters disc image"), "props media label");
-        check(c.getMediaExtensions().equals(Arrays.asList("iso", "bin", "chd")), "props comma extensions");
-        check(!c.isMultiMedia(), "multiMedia defaults to false");
-        check(c.getLogoAsset().equals("dutyfree2000-logo.png"), "props logo");
         check(c.getIssueUrl().equals("https://example.org/dutyfree2000/issues/new"), "props issue url");
-        check(c.getSupportUrl().equals(ShimmyGameConfig.DEFAULT_SUPPORT_URL)
-                  && ShimmyGameConfig.DEFAULT_SUPPORT_URL.equals("https://ko-fi.com/moalawi"),
-              "support url defaults to the Ko-fi page");
-        check(c.getDataDir().equals("edition"), "data dir loses its trailing slash");
-        check(c.getDataMarkerFile().equals("disc.bin"), "data marker");
         check(c.isCaptureStderrLog(), "captureStderrLog=true");
         check(c.getTargetActivityClass().equals(ShimmyGameConfig.DEFAULT_TARGET_ACTIVITY)
                   && c.getTargetActivityClass().equals("io.shimmy.installer.ShimmyNativeGameActivity"),
               "the target defaults to the native game Activity");
     }
 
-    private static void testConfigMultiMedia() throws IOException {
+    private static void testConfigSdlPort() throws IOException {
         ShimmyGameConfig c = config(MONKEYWARS_PROPS);
-        check(c.isMultiMedia(), "multiMedia=true");
         check(c.getAccentRgb() == 0xC76B12, "0x accent");
-        check(c.getMediaExtensions().equals(Arrays.asList(".z64", ".n64", ".v64", ".zip")),
-              "extensions split on commas and semicolons");
-        check(c.getSupportUrl().equals("https://example.org/support"), "support url");
-        check(c.getIssueUrl() == null && c.getLogoAsset() == null, "absent keys are null");
-        check(c.getDataDir().equals(ShimmyGameConfig.DEFAULT_DATA_DIR) && c.getDataDir().equals("game"),
-              "data dir defaults to game");
-        check(c.getDataMarkerFile() == null, "no marker by default");
+        check(c.getIssueUrl() == null, "an absent key is null");
         check(!c.isCaptureStderrLog(), "captureStderrLog defaults to false");
         check(c.getTargetActivityClass().equals("io.shimmy.installer.ShimmySdlGameActivity"), "SDL target");
-        check(config(MONKEYWARS_PROPS.replace("mediaLabel=N64 ROM\n", "")).getMediaLabel().equals("Game media"),
-              "media label defaults to Game media");
-        check(config(MONKEYWARS_PROPS.replace("supportUrl=https://example.org/support", "supportUrl=   "))
-                  .getSupportUrl().equals(ShimmyGameConfig.DEFAULT_SUPPORT_URL),
-              "a blank supportUrl keeps the default page");
     }
 
     private static void testConfigRefusals() {
         check(refusesIo(() -> config(MONKEYWARS_PROPS.replace("accentRgb=0xC76B12", "accentRgb=orange")),
                   "accentRgb"), "a malformed accent names accentRgb");
-        check(refusesIo(() -> config(MONKEYWARS_PROPS.replace("multiMedia=true", "multiMedia=maybe")),
-                  "multiMedia"), "a malformed boolean names multiMedia");
         check(refusesIo(() -> config(MONKEYWARS_PROPS.replace("gameId=monkeywars", "")), "gameId"),
               "a missing gameId is named");
-        check(refusesIo(() -> config(MONKEYWARS_PROPS.replace("extractorLibrary=mwextract", "")),
-                  "extractorLibrary"), "a missing extractor library is named");
-        check(refusesIo(() -> config(MONKEYWARS_PROPS.replace("extractorLibrary=mwextract",
-                  "extractorLibrary=libmw.so/x")), "extractorLibrary"), "an extractor path is refused");
-        check(refusesIo(() -> config(MONKEYWARS_PROPS + "dataDir=../up\n"), "dataDir"),
-              "a data dir leaving filesDir is refused");
-        check(refusesIo(() -> config(MONKEYWARS_PROPS + "dataDir=/abs\n"), "dataDir"),
-              "an absolute data dir is refused");
-        check(refusesIo(() -> config(MONKEYWARS_PROPS + "dataDir=.\n"), "dataDir")
-                  && refusesIo(() -> config(MONKEYWARS_PROPS + "dataDir=a/./b\n"), "dataDir"),
-              "a data dir that names filesDir itself is refused");
-        check(refusesIo(() -> config(MONKEYWARS_PROPS + "dataMarkerFile=a/../../b\n"), "dataMarkerFile"),
-              "a marker leaving the data dir is refused");
         check(refusesIo(() -> config(MONKEYWARS_PROPS.replace("io.shimmy.installer.ShimmySdlGameActivity", "Game")),
                   "targetActivityClass"), "a target must be fully qualified");
         check(refusesIo(() -> config(MONKEYWARS_PROPS + "captureStderrLog=sure\n"), "captureStderrLog"),
@@ -296,357 +220,7 @@ public final class ShimmyAndroidTests {
         check(missing, "a missing game properties asset asks for a rebuild");
     }
 
-    // ---- Game data folder ----
-
-    private static void testGameData() throws IOException {
-        File files = freshDir("files");
-        ShimmyGameConfig df = config(DUTYFREE_PROPS);
-        File data = ShimmyGameData.dir(files, df);
-        File partial = ShimmyGameData.partialDir(files, df);
-        check(data.equals(new File(files, "edition")), "the data folder is filesDir/dataDir");
-        check(partial.equals(new File(files, "edition.partial")), "the setup extracts beside it");
-        check(!ShimmyGameData.isReady(files, df), "a fresh install is not ready, so the launcher runs the setup");
-
-        File stage = ShimmyGameData.begin(files, df);
-        check(stage.equals(partial) && stage.isDirectory(), "begin hands the extractor an empty partial folder");
-        Files.write(new File(stage, "notes.txt").toPath(), new byte[] {1});
-        check(failsIo(() -> ShimmyGameData.commit(files, df, "1.4.0"), "disc.bin"),
-              "commit refuses an extraction without the marker file");
-        check(!data.exists(), "a refused commit publishes nothing");
-
-        Files.write(new File(stage, "disc.bin").toPath(), new byte[] {2, 3});
-        ShimmyGameData.commit(files, df, "1.4.0");
-        check(!partial.exists() && new File(data, "disc.bin").isFile(), "commit renames the partial folder");
-        check(read(new File(data, ShimmyGameData.READY_STAMP)).equals("1.4.0"), "the stamp names the version");
-        check(ShimmyGameData.isReady(files, df), "a committed setup is ready, so the launcher starts the game");
-
-        new File(data, "disc.bin").delete();
-        check(!ShimmyGameData.isReady(files, df), "a missing marker sends the player back to setup");
-
-        File again = ShimmyGameData.begin(files, df);
-        Files.write(new File(again, "disc.bin").toPath(), new byte[] {4});
-        ShimmyGameData.commit(files, df, "1.5.0");
-        check(!new File(data, "notes.txt").exists() && new File(data, "disc.bin").length() == 1,
-              "a second setup replaces the old data folder whole");
-
-        ShimmyGameData.begin(files, df);
-        Files.write(new File(partial, "half.bin").toPath(), new byte[] {5});
-        ShimmyGameData.abandon(files, df);
-        check(!partial.exists() && ShimmyGameData.isReady(files, df),
-              "an abandoned setup removes its partial folder and keeps the committed data");
-        ShimmyGameData.begin(files, df);
-        Files.write(new File(partial, "stale.bin").toPath(), new byte[] {6});
-        check(ShimmyGameData.begin(files, df).list().length == 0, "begin empties a stale partial folder");
-
-        ShimmyGameConfig mw = config(MONKEYWARS_PROPS);
-        File mwStage = ShimmyGameData.begin(files, mw);
-        new File(mwStage, "packs").mkdirs();
-        Files.write(new File(mwStage, "packs/0.bin").toPath(), new byte[] {7});
-        ShimmyGameData.commit(files, mw, null);
-        check(ShimmyGameData.isReady(files, mw) && new File(files, "game/packs/0.bin").isFile(),
-              "a port without a marker is ready once the stamp is written");
-        check(failsIo(() -> ShimmyGameData.commit(files, mw, "1"), "setup folder is missing"),
-              "commit without begin is refused");
-        deleteRecursive(files);
-
-        // The install manifest, a pack schema bump and the sacred user/ folder.
-        File files2 = freshDir("files-manifest");
-        File data2 = ShimmyGameData.dir(files2, df);
-        File first = ShimmyGameData.begin(files2, df);
-        Files.write(new File(first, "disc.bin").toPath(), new byte[] {1});
-        Files.write(new File(first, "stale.bin").toPath(), new byte[] {1});
-        ShimmyGameData.commit(files2, df, "1.0.0");
-        String manifest = read(new File(data2, ShimmyGameData.MANIFEST_FILE));
-        check(manifest.contains("\"pack_schema_version\": 1") && manifest.contains("\"disc.bin\"")
-                  && manifest.contains("\"stale.bin\""),
-              "commit writes install-manifest.json with the pack and the files it owns");
-        check(ShimmyGameData.installedPackSchema(data2) == 1, "the installed schema reads back");
-        Files.createDirectories(new File(data2, "user/saves").toPath());
-        Files.write(new File(data2, "user/saves/slot0.sav").toPath(), new byte[] {9});
-
-        ShimmyGameConfig codeOnly = config(DUTYFREE_PROPS + "\n");
-        check(ShimmyGameData.isReady(files2, codeOnly), "the same pack schema boots straight in");
-
-        ShimmyGameConfig bumped = config(DUTYFREE_PROPS + "\npackSchemaVersion=2\n");
-        check(bumped.getPackSchemaVersion() == 2 && df.getPackSchemaVersion() == 1, "the schema is a config key");
-        check(!ShimmyGameData.isReady(files2, bumped), "a pack schema bump sends the player back to setup");
-        File redo = ShimmyGameData.begin(files2, bumped);
-        Files.write(new File(redo, "disc.bin").toPath(), new byte[] {2});
-        ShimmyGameData.commit(files2, bumped, "2.0.0");
-        check(ShimmyGameData.isReady(files2, bumped) && ShimmyGameData.installedPackSchema(data2) == 2,
-              "the new layout is installed");
-        check(!new File(data2, "stale.bin").exists() && !new File(files2, "edition.previous").exists(),
-              "the old pack files are gone with no zombie and no leftover folder");
-        check(new File(data2, "user/saves/slot0.sav").isFile(), "user/ survives a schema bump");
-        check(!read(new File(data2, ShimmyGameData.MANIFEST_FILE)).contains("slot0.sav"),
-              "user/ is not a pack file");
-        boolean refused = false;
-        try {
-            config(DUTYFREE_PROPS + "\npackSchemaVersion=0\n");
-        } catch (IllegalArgumentException expected) {
-            refused = expected.getMessage().contains("packSchemaVersion");
-        }
-        check(refused, "a zero pack schema is refused");
-
-        Files.write(new File(data2, ShimmyGameData.MANIFEST_FILE).toPath(), new byte[] {'{'});
-        check(ShimmyGameData.installedPackSchema(data2) == 0 && !ShimmyGameData.isReady(files2, bumped),
-              "a damaged manifest sends the player back to setup");
-        check(new File(data2, ShimmyGameData.MANIFEST_FILE).delete() && ShimmyGameData.isReady(files2, bumped),
-              "a data folder from before the manifest stays ready");
-        deleteRecursive(files2);
-    }
-
-    /** One finished setup with a save in user/, and a second one extracted but not committed. */
-    private static File secondSetup(File files, ShimmyGameConfig cfg) throws IOException {
-        File first = ShimmyGameData.begin(files, cfg);
-        Files.write(new File(first, "disc.bin").toPath(), new byte[] {1});
-        ShimmyGameData.commit(files, cfg, "1.0.0");
-        Files.createDirectories(new File(files, "edition/user").toPath());
-        Files.write(new File(files, "edition/user/slot0.sav").toPath(), new byte[] {9});
-        File second = ShimmyGameData.begin(files, cfg);
-        Files.write(new File(second, "disc.bin").toPath(), new byte[] {2, 2});
-        return second;
-    }
-
-    // The system can end the app between any two steps of a commit. The save must survive each of them.
-    private static void testInterruptedCommit() throws IOException {
-        ShimmyGameConfig cfg = config(DUTYFREE_PROPS);
-
-        // Cut off after the old folder stepped aside.
-        File files = freshDir("cut-aside");
-        File data = ShimmyGameData.dir(files, cfg);
-        File save = new File(data, "user/slot0.sav");
-        File previous = new File(files, "edition" + ShimmyGameData.PREVIOUS_SUFFIX);
-        secondSetup(files, cfg);
-        Files.move(data.toPath(), previous.toPath());
-        ShimmyGameData.recover(files, cfg);
-        check(save.isFile() && !previous.exists() && ShimmyGameData.isReady(files, cfg),
-              "a commit cut off before the swap puts the old data back");
-        Files.move(data.toPath(), previous.toPath());
-        ShimmyGameData.commit(files, cfg, "2.0.0");
-        check(save.isFile() && new File(data, "disc.bin").length() == 2 && !previous.exists(),
-              "a new setup after the cut keeps the save too");
-        deleteRecursive(files);
-
-        // Cut off after the new folder went in, with the save still in the previous folder.
-        files = freshDir("cut-swapped");
-        data = ShimmyGameData.dir(files, cfg);
-        save = new File(data, "user/slot0.sav");
-        previous = new File(files, "edition" + ShimmyGameData.PREVIOUS_SUFFIX);
-        File partial = secondSetup(files, cfg);
-        Files.createDirectories(new File(partial, "user").toPath());
-        Files.write(new File(partial, "user/default.cfg").toPath(), new byte[] {3});
-        Files.move(data.toPath(), previous.toPath());
-        Files.move(partial.toPath(), data.toPath());
-        ShimmyGameData.recover(files, cfg);
-        check(save.isFile() && !new File(data, "user/default.cfg").exists() && !previous.exists()
-                  && new File(data, "disc.bin").length() == 2,
-              "a commit cut off after the swap brings the save over");
-
-        // Cut off while the previous folder was being removed.
-        Files.createDirectories(previous.toPath());
-        Files.write(new File(previous, "disc.bin").toPath(), new byte[] {1});
-        ShimmyGameData.recover(files, cfg);
-        check(save.isFile() && !previous.exists(), "the rest of the previous folder goes, the save stays");
-        ShimmyGameData.recover(files, cfg);
-        check(save.isFile(), "recover without an open commit changes nothing");
-
-        // A link that points nowhere is removed with its folder.
-        File stale = ShimmyGameData.begin(files, cfg);
-        Files.createSymbolicLink(new File(stale, "link").toPath(), new File("no-such-target").toPath());
-        check(ShimmyGameData.begin(files, cfg).list().length == 0, "begin removes a link that points nowhere");
-        deleteRecursive(files);
-    }
-
-    private static void testMediaCopies() throws IOException {
-        File cache = freshDir("cache");
-        File a = ShimmyGameData.mediaCopy(cache, "Disc 1 (USA).iso");
-        File b = ShimmyGameData.mediaCopy(cache, "../../evil.iso");
-        check(a.getParentFile().equals(cache) && a.getName().startsWith(ShimmyGameData.MEDIA_COPY_PREFIX)
-                  && a.getName().endsWith("Disc_1__USA_.iso"),
-              "a media copy sits in cacheDir under a safe name: " + a.getName());
-        check(b.getParentFile().equals(cache) && !b.getName().contains("/"), "a picked name never leaves cacheDir");
-        check(ShimmyGameData.mediaCopy(cache, "Disc 1 (USA).iso").equals(a), "the same pick maps to one copy");
-        check(!ShimmyGameData.mediaCopy(cache, "Disc_1__USA_.iso").equals(a),
-              "two names that read alike once made safe keep two copies");
-        Files.write(a.toPath(), new byte[] {1});
-        Files.write(b.toPath(), new byte[] {2});
-        Files.write(new File(cache, "unrelated.bin").toPath(), new byte[] {3});
-        check(ShimmyGameData.clearMediaCopies(cache) == 2, "clear removes every media copy");
-        check(new File(cache, "unrelated.bin").isFile(), "unrelated cache files stay");
-        deleteRecursive(cache);
-    }
-
-    // ---- Setup state ----
-
-    private static ShimmyMediaSelection picks(boolean multi, String... names) {
-        ShimmyMediaSelection sel = new ShimmyMediaSelection(multi);
-        for (String name : names) {
-            boolean pal = name.contains("pal");
-            sel.add(name, new File(name), ShimmyMediaExtractor.ValidationResult.ok(
-                pal ? "eu" : "us", pal ? "Europe (PAL)" : "North America (US)"));
-        }
-        return sel;
-    }
-
-    private static ShimmyWizardState readyState(ShimmyGameConfig cfg, ShimmyMediaSelection sel) {
-        ShimmyWizardState st = new ShimmyWizardState(cfg);
-        st.setMediaValidation(sel.displayName(), sel.aggregate());
-        st.setRoms(sel);
-        return st;
-    }
-
-    private static void testWizardState() throws IOException {
-        ShimmyGameConfig mw = config(MONKEYWARS_PROPS);
-        ShimmyWizardState st = new ShimmyWizardState(mw);
-        check(st.getStep() == ShimmyWizardState.Step.WELCOME, "the setup starts at Welcome");
-        check(st.isPickEnabled() && !st.canInstall(), "Install waits for valid media");
-        check(st.getSupportLink() == null && st.getSuccessText() == null, "no badge and no sentence before setup");
-
-        st.setMediaValidation("bad.bin", ShimmyMediaExtractor.ValidationResult.error("Bad checksum"));
-        check(!st.isMediaValid() && !st.canNext() && st.getMediaStatus().equals("Bad checksum"),
-              "invalid media blocks Next and shows why");
-        st.setMediaValidation("x.z64", null);
-        check(st.getMediaStatus().equals("Selected media could not be validated."), "no verdict reads plainly");
-        st.setMediaValidation("game_us.z64", ShimmyMediaExtractor.ValidationResult.ok("us", "North America (US)"));
-        check(st.isMediaValid() && st.canNext() && st.getEditionKey().equals("us")
-                  && st.getMediaStatus().equals("Verified: North America (US)"),
-              "valid media enables Next");
-
-        st.beginExtract();
-        check(st.getStep() == ShimmyWizardState.Step.INSTALLING && !st.isPickEnabled() && !st.canInstall(),
-              "extraction locks the media picker and Install");
-        st.updateProgress(140, "Copying");
-        check(st.getProgressPercent() == 100 && st.getProgressStage().equals("Copying"), "progress clamps");
-        st.finishFailure("Disk full.");
-        check(st.getStep() == ShimmyWizardState.Step.OPTIONS && st.canInstall()
-                  && st.getErrorMessage().equals("Disk full.") && st.getProgressPercent() == 0,
-              "a failed setup returns to Install Options with the error, ready to retry");
-        check(st.getSupportLink() == null && st.getSuccessText() == null, "a failed setup shows no badge");
-        st.finishFailure(null);
-        check(st.getErrorMessage().equals("Setup failed."), "an unnamed failure reads plainly");
-        check(ShimmyWizardState.cause(new IOException("Disk full.")).equals("Disk full.")
-                  && ShimmyWizardState.cause(new SecurityException()).equals("SecurityException")
-                  && ShimmyWizardState.cause(new IOException(" ")).equals("IOException"),
-              "a failure without a text names its type");
-
-        st.beginExtract();
-        check(st.getErrorMessage().isEmpty(), "a retry clears the old error");
-        st.finishSuccess();
-        check(st.getStep() == ShimmyWizardState.Step.COMPLETE && st.getProgressPercent() == 100,
-              "a finished setup reaches Complete");
-        check(!st.isPickEnabled() && !st.canInstall(), "Complete locks the picker and Install");
-        check("https://example.org/support".equals(st.getSupportLink()), "Complete shows the port's support link");
-        check("MonkeyWars is ready to play.".equals(st.getSuccessText()), "Complete says the game is ready to play");
-
-        boolean refused = false;
-        try {
-            new ShimmyWizardState(null);
-        } catch (IllegalArgumentException expected) {
-            refused = true;
-        }
-        check(refused, "the setup state needs a config");
-    }
-
-    // The five steps in order with their titles and Next labels.
-    private static void testFiveStepFlow() throws IOException {
-        ShimmyWizardState.Step[] steps = ShimmyWizardState.Step.values();
-        check(steps.length == 5, "the wizard has five steps");
-        String[] titles = {"Welcome", "Parsing", "Install Options", "Installing", "Complete"};
-        for (int i = 0; i < 5; i++) {
-            check(steps[i].getTitle().equals(titles[i]), "step " + (i + 1) + " is " + titles[i]);
-        }
-        ShimmyWizardState st = readyState(config(MONKEYWARS_PROPS), picks(false, "game_us.z64"));
-        check(st.getStep() == ShimmyWizardState.Step.WELCOME && st.nextLabel().equals("Next") && !st.canBack(),
-              "Welcome starts with Next and no Back");
-        check(st.next() && st.getStep() == ShimmyWizardState.Step.PARSING, "Next goes to Parsing");
-        check(st.canBack() && !st.canNext() && !st.next(), "Parsing has Back and holds Next until parsed");
-        st.parseRun();
-        check(st.isParseComplete() && st.canNext(), "Parsing completes and opens Next");
-        check(st.next() && st.getStep() == ShimmyWizardState.Step.OPTIONS, "Next goes to Install Options");
-        check(st.canBack() && st.nextLabel().equals("Install"), "Install Options has Back and Install");
-        check(st.next() && st.getStep() == ShimmyWizardState.Step.INSTALLING, "Install goes to Installing");
-        check(!st.canBack() && !st.canNext(), "Installing holds Back and Next");
-
-        ShimmyWizardState back = readyState(config(MONKEYWARS_PROPS), picks(false, "game_us.z64"));
-        back.next();
-        back.parseRun();
-        back.next();
-        check(back.back() && back.getStep() == ShimmyWizardState.Step.PARSING, "Back goes to Parsing");
-        check(back.back() && back.getStep() == ShimmyWizardState.Step.WELCOME, "Back goes to Welcome");
-        check(back.getParseLog().isEmpty() && !back.isParseComplete() && back.getParsePercent() == 0,
-              "Back to Welcome clears the parse");
-    }
-
-    // Each ROM logs its own entries and one bar covers all of them.
-    private static void testMultiRomParseLog() throws IOException {
-        ShimmyWizardState st = readyState(config(MONKEYWARS_PROPS), picks(true, "parse_us.iso", "parse_pal.iso"));
-        check(st.getRomCount() == 2, "two ROMs to parse");
-        check(st.next() && st.getParsePercent() == 0 && st.getParseLog().isEmpty(), "Parsing starts empty at 0");
-        check(st.parseStep() && st.getParseLog().get(0).text.contains("Loading ROM")
-                  && st.getParseLog().get(0).text.contains("parse_us.iso"),
-              "the first entry says Loading ROM with the file name");
-        check(st.getParsePercent() == 12, "one of eight phases is 12 percent");
-        check(st.parseStep() && st.getParseLog().get(1).text.contains("Finding headers"), "second phase finds headers");
-        check(st.parseStep() && st.getParseLog().get(2).text.contains("Matching version")
-                  && st.getParseLog().get(2).text.contains("North America (US)"),
-              "third phase matches the edition");
-        check(st.parseStep() && st.getParseLog().get(3).text.contains("Mapping blobs"), "fourth phase maps blobs");
-        check(st.getParsePercent() == 50 && !st.isParseComplete() && !st.canNext(), "ROM 1 done is 50 percent");
-        check(st.getParseLog().size() == 4 && st.getParseLog().get(3).rom == 0,
-              "ROM 1 has four entries and ROM 2 none yet");
-        st.parseRun();
-        check(st.getParsePercent() == 100 && st.isParseComplete(), "the bar reaches 100 percent");
-        check(!st.parseStep(), "no phase runs after the end");
-        check(st.getParseLog().size() == 8, "eight entries across both ROMs");
-        check(st.getParseLog().get(4).rom == 1 && st.getParseLog().get(4).text.contains("parse_pal.iso")
-                  && st.getParseLog().get(6).text.contains("Europe (PAL)"),
-              "ROM 2 entries name ROM 2 and its edition");
-        String all = st.parseLogText();
-        check(all.contains("parse_us.iso") && all.contains("parse_pal.iso") && all.split("\n").length == 8,
-              "the textarea text holds one line per entry");
-        for (ShimmyWizardState.LogEntry entry : st.getParseLog()) {
-            check(entry.text.startsWith(entry.rom == 0 ? "parse_us.iso" : "parse_pal.iso"),
-                  "an entry names the ROM it belongs to");
-        }
-    }
-
-    private static void testOverallProgressMath() throws IOException {
-        check(new ShimmyWizardState(config(MONKEYWARS_PROPS)).getParsePercent() == 0, "no ROM is 0 percent");
-        for (int n = 1; n <= 3; n++) {
-            String[] names = new String[n];
-            for (int i = 0; i < n; i++) {
-                names[i] = "math_" + i + ".iso";
-            }
-            ShimmyWizardState st = readyState(config(MONKEYWARS_PROPS), picks(true, names));
-            st.next();
-            int last = 0;
-            for (int phase = 1; phase <= n * 4; phase++) {
-                check(st.parseStep(), "a phase runs");
-                int want = phase * 100 / (n * 4);
-                check(st.getParsePercent() == want && want >= last, "the overall percent is phases done over all");
-                last = want;
-            }
-            check(last == 100 && st.isParseComplete() && st.getParseLog().size() == n * 4,
-                  n + " ROMs end at 100 percent with four entries each");
-        }
-    }
-
-    // A finished extraction moves itself to Complete, where Launch waits.
-    private static void testExtractionAutoForward() throws IOException {
-        ShimmyWizardState st = readyState(config(MONKEYWARS_PROPS), picks(false, "forward_us.z64"));
-        st.next();
-        st.parseRun();
-        st.next();
-        check(st.next() && st.getStep() == ShimmyWizardState.Step.INSTALLING, "Install starts extraction");
-        st.updateProgress(60, "Extracting");
-        check(st.getStep() == ShimmyWizardState.Step.INSTALLING, "progress alone stays on Installing");
-        st.finishSuccess();
-        check(st.getStep() == ShimmyWizardState.Step.COMPLETE && st.getProgressPercent() == 100,
-              "success forwards to Complete with no tap");
-        check(st.nextLabel().equals("Launch") && st.canNext() && !st.canBack(), "Complete offers Launch");
-        check(st.next() == false, "Launch is the last step");
-    }
+    // ---- Player facing copy ----
 
     private static void testPlayerFacingCopy() throws IOException {
         String summary = ShimmyCrashReport.summary(null);
@@ -655,21 +229,6 @@ public final class ShimmyAndroidTests {
         check(!summary.contains("unless") && !summary.contains("Nothing is sent") && !summary.contains("anywhere"),
               "the crash summary carries no reassurance filler");
         check(!namesLibrary(summary), "the crash summary never names the library");
-        check(!namesLibrary(ShimmyGameConfig.SUPPORT_BADGE_LABEL), "the support badge label never names the library");
-        check(ShimmyGameConfig.SUPPORT_BADGE_LABEL.equals("Support me on Ko-fi"),
-              "the support badge's accessible name is its text");
-        check(ShimmyGameConfig.SUPPORT_BADGE_ASSET.equals("shimmy-kofi-badge.png"),
-              "the support badge ships as a game asset");
-        check(ShimmyGameConfig.SUPPORT_BADGE_WIDTH_DP == 197 && ShimmyGameConfig.SUPPORT_BADGE_HEIGHT_DP == 28,
-              "the support badge keeps the SVG size");
-        ShimmyWizardState st = new ShimmyWizardState(config(DUTYFREE_PROPS));
-        for (ShimmyWizardState.Step step : ShimmyWizardState.Step.values()) {
-            check(!namesLibrary(step.getTitle()), "step titles never name the library: " + step.getTitle());
-        }
-        st.setMediaValidation("d.iso", ShimmyMediaExtractor.ValidationResult.ok());
-        st.beginExtract();
-        st.finishSuccess();
-        check(!namesLibrary(st.getSuccessText()), "the success sentence never names the library");
     }
 
     // ---- Crash reporter ----
@@ -774,89 +333,6 @@ public final class ShimmyAndroidTests {
               "a record that cannot be bundled stays pending");
     }
 
-    // ---- Media selection and extraction ----
-
-    private static void testMediaSelection() {
-        File a = new File("a.z64");
-        File b = new File("b.z64");
-        ShimmyMediaSelection single = new ShimmyMediaSelection(false);
-        check(!single.isValid() && single.aggregate().errorMessage.equals("No media selected."), "empty selection");
-        single.add("a.z64", a, ShimmyMediaExtractor.ValidationResult.ok("us", "US 1.0"));
-        single.add("b.z64", b, ShimmyMediaExtractor.ValidationResult.ok("eu", "EU 1.0"));
-        check(single.items().size() == 1 && single.files().get(0) == b, "single media replaces the pick");
-        check(single.aggregate().editionKey.equals("eu"), "single aggregate is the one verdict");
-
-        ShimmyMediaSelection multi = new ShimmyMediaSelection(true);
-        multi.add("a.z64", a, ShimmyMediaExtractor.ValidationResult.ok("us", "US 1.0"));
-        multi.add("b.z64", b, ShimmyMediaExtractor.ValidationResult.ok("eu", ""));
-        check(multi.items().size() == 2 && multi.isValid(), "multi media appends picks");
-        ShimmyMediaExtractor.ValidationResult agg = multi.aggregate();
-        check(agg.valid && agg.editionKey.equals("us,eu"), "multi aggregate joins keys with commas");
-        check(agg.editionLabel.equals("US 1.0, b.z64"), "multi aggregate joins labels, name for a blank label");
-        check(multi.describe().equals("a.z64 - US 1.0\nb.z64 - verified"), "multi list lines");
-        check(multi.displayName().equals("a.z64, b.z64"), "multi display name");
-
-        multi.add("a.z64", a, ShimmyMediaExtractor.ValidationResult.error("Bad dump."));
-        check(multi.items().size() == 2 && !multi.isValid(), "a re-pick of the same name replaces it");
-        check(multi.aggregate().errorMessage.equals("a.z64: Bad dump."), "the refused pick names itself");
-        check(multi.describe().startsWith("a.z64 - Bad dump."), "the list shows why a pick was refused");
-        multi.clear();
-        check(multi.isEmpty() && !multi.isValid(), "Clear empties the list");
-    }
-
-    /** Records every call a single file extractor gets. */
-    private static final class RecordingExtractor implements ShimmyMediaExtractor {
-        final List<String> calls = new ArrayList<>();
-
-        @Override
-        public ValidationResult validateMedia(File sourceFile) {
-            return ValidationResult.ok("k", "Label");
-        }
-
-        @Override
-        public void extractMedia(File sourceFile, File stageDir, String expectedEdition, ProgressListener progress) {
-            calls.add(sourceFile.getName() + "@" + expectedEdition);
-            if (progress != null) {
-                progress.onProgress(0, "start " + sourceFile.getName());
-                progress.onProgress(50, "half " + sourceFile.getName());
-                progress.onProgress(100, "done " + sourceFile.getName());
-            }
-        }
-    }
-
-    private static void testMultiFileExtractor() throws IOException {
-        RecordingExtractor ex = new RecordingExtractor();
-        List<File> files = Arrays.asList(new File("one.z64"), new File("two.z64"), new File("three.z64"));
-        final List<Integer> pcts = new ArrayList<>();
-        final List<String> stages = new ArrayList<>();
-        ex.extractMediaSet(files, new File("stage"), "a,b,c", (pct, stage) -> {
-            pcts.add(pct);
-            stages.add(stage);
-        });
-        check(ex.calls.equals(Arrays.asList("one.z64@a", "two.z64@b", "three.z64@c")),
-              "the default set extraction runs each file with its own edition key");
-        check(pcts.get(0) == 0 && pcts.get(pcts.size() - 1) == 100, "set progress spans 0 to 100");
-        boolean rising = true;
-        for (int i = 1; i < pcts.size(); i++) {
-            rising &= pcts.get(i) >= pcts.get(i - 1);
-        }
-        check(rising, "set progress never goes back");
-        check(pcts.contains(50) && stages.contains("half two.z64"), "the middle file owns the middle third");
-
-        ex.calls.clear();
-        ex.extractMediaSet(Arrays.asList(new File("x.iso"), new File("y.iso")), new File("stage"), "us", null);
-        check(ex.calls.equals(Arrays.asList("x.iso@us", "y.iso@us")),
-              "a single key that does not split per file goes to every file");
-
-        boolean empty = false;
-        try {
-            ex.extractMediaSet(Collections.<File>emptyList(), new File("stage"), "", null);
-        } catch (IOException expected) {
-            empty = expected.getMessage().contains("at least one");
-        }
-        check(empty, "an empty set is refused");
-    }
-
     // ---- Host APK assembler ----
 
     private static void writeBaseApk(File base) throws IOException {
@@ -882,8 +358,8 @@ public final class ShimmyAndroidTests {
             Files.write(dex.toPath(), "DEX".getBytes(StandardCharsets.UTF_8));
             File so = new File(dir, "libgame.so");
             Files.write(so.toPath(), new byte[5000]);
-            File extractor = new File(dir, "libextract.so");
-            Files.write(extractor.toPath(), new byte[3333]);
+            File audio = new File(dir, "libaudio.so");
+            Files.write(audio.toPath(), new byte[3333]);
             File props = new File(dir, "g.properties");
             Files.write(props.toPath(), "gameId=g\n".getBytes(StandardCharsets.UTF_8));
             File docs = new File(dir, "docs");
@@ -894,18 +370,18 @@ public final class ShimmyAndroidTests {
 
             List<String> a = ShimmyApkPack.run(new String[] {"assemble", "--base", base.getPath(),
                 "--out", unsigned.getPath(), "--dex", dex.getPath(),
-                "--lib", "arm64-v8a=" + extractor.getPath(), "--lib", "arm64-v8a=" + so.getPath(),
+                "--lib", "arm64-v8a=" + audio.getPath(), "--lib", "arm64-v8a=" + so.getPath(),
                 "--lib", "arm64-v8a=" + so.getPath(), "--lib", "x86_64=" + so.getPath(),
                 "--asset", "shimmy-game.properties=" + props.getPath(), "--asset-dir", "docs=" + docs.getPath()});
             check(a.get(0).contains("(10 entries)"), "one assembly holds base, DEX, libraries and assets: " + a);
             String[] want = {"--entry", "classes.dex", "--entry", "lib/arm64-v8a/libgame.so",
-                "--entry", "lib/arm64-v8a/libextract.so", "--entry", "lib/x86_64/libgame.so",
+                "--entry", "lib/arm64-v8a/libaudio.so", "--entry", "lib/x86_64/libgame.so",
                 "--entry", "assets/shimmy-game.properties", "--entry", "assets/docs/sub/b.txt"};
             List<String> v = ShimmyApkPack.run(concat(new String[] {"verify", "--apk", unsigned.getPath()}, want));
             check(v.get(0).startsWith("verified ") && v.get(0).contains("10 entries"), "assembled APK verifies: " + v);
 
             try (ZipFile zf = new ZipFile(unsigned)) {
-                check(zf.getEntry("lib/arm64-v8a/libextract.so").getMethod() == ZipEntry.STORED
+                check(zf.getEntry("lib/arm64-v8a/libaudio.so").getMethod() == ZipEntry.STORED
                           && zf.getEntry("lib/arm64-v8a/libgame.so").getMethod() == ZipEntry.STORED,
                       "native libraries are stored");
                 check(zf.getEntry("resources.arsc").getMethod() == ZipEntry.STORED, "resources.arsc is stored");
@@ -919,7 +395,7 @@ public final class ShimmyAndroidTests {
             Map<String, Long> offsets = dataOffsets(unsigned);
             check(offsets.get("lib/arm64-v8a/libgame.so") % ShimmyApkPack.ALIGN_LIB == 0
                       && offsets.get("lib/x86_64/libgame.so") % ShimmyApkPack.ALIGN_LIB == 0
-                      && offsets.get("lib/arm64-v8a/libextract.so") % ShimmyApkPack.ALIGN_LIB == 0,
+                      && offsets.get("lib/arm64-v8a/libaudio.so") % ShimmyApkPack.ALIGN_LIB == 0,
                   "every native library is 16 KiB aligned");
             check(offsets.get("resources.arsc") % 4 == 0 && offsets.get("assets/docs/readme.txt") % 4 == 0,
                   "every other stored entry is 4 byte aligned");
@@ -1143,11 +619,6 @@ public final class ShimmyAndroidTests {
               "the launcher shows no window and locks no orientation");
         check(body.indexOf("android.intent.category.LAUNCHER") == body.lastIndexOf("android.intent.category.LAUNCHER"),
               "the APK has exactly one launcher icon");
-        String setup = activity(body, "io.shimmy.installer.ShimmySetupActivity");
-        check(setup.contains("android:exported=\"false\"") && setup.contains("@style/Theme.Shimmy.DayNight"),
-              "the setup is private and uses the Material 3 DayNight theme");
-        check(setup.contains("orientation") && setup.contains("screenSize"),
-              "the setup survives rotation without losing a running extraction");
         String game = activity(body, "@SHIMMY_GAME_ACTIVITY@");
         check(game.contains("android:exported=\"false\"") && game.contains("@SHIMMY_GAME_ACTIVITY_META@"),
               "the game Activity is private and takes its library meta-data");
@@ -1178,21 +649,20 @@ public final class ShimmyAndroidTests {
         for (String gone : new String[] {"ShimmyLocalSigningKey", "ShimmyApkV2Signer", "ShimmyApkZipBuilder",
                                          "ShimmyApkFileProvider", "ShimmyGameApk", "ShimmyUninstallActivity",
                                          "ShimmyUninstallPlan", "ShimmyInstallerActivity", "ShimmyAndroidConfig",
-                                         "ShimmyVersion"}) {
+                                         "ShimmyVersion", "ShimmySetupActivity", "ShimmyWizardState",
+                                         "ShimmyGameData", "ShimmyMediaExtractor", "ShimmyMediaSelection",
+                                         "ShimmyNativeExtractor"}) {
             check(!new File(javaDir, gone + ".java").exists(), gone + " is deleted");
         }
-        check(new File(javaDir, "ShimmySetupActivity.java").isFile(), "the setup Activity ships in the kit");
 
         List<File> sources = new ArrayList<>();
         collectSources(new File(root, "android/java"), sources);
         collectSources(new File(root, "android/sdl"), sources);
         collectSources(new File(root, "android/templates"), sources);
-        collectSources(new File(root, "android/res"), sources);
         collectSources(new File(root, "android/tools"), sources);
         sources.add(new File(root, "cmake/ShimmyAndroidApk.cmake"));
         sources.add(new File(root, "CMakeLists.txt"));
-        sources.add(new File(root, "include/shimmy/android_jni.h"));
-        check(sources.size() > 15, "the Android sources are found: " + sources.size());
+        check(sources.size() >= 13, "the Android sources are found: " + sources.size());
         String[] banned = {
             "REQUEST_INSTALL_PACKAGES", "REQUEST_DELETE_PACKAGES", "PackageInstaller", "ACTION_INSTALL_PACKAGE",
             "ACTION_DELETE", "ACTION_UNINSTALL_PACKAGE", "application/vnd.android.package-archive",
@@ -1201,7 +671,9 @@ public final class ShimmyAndroidTests {
             "ShimmyGameApk", "ShimmyUninstallActivity", "ShimmyUninstallPlan", "ShimmyInstallerActivity",
             "ShimmyAndroidConfig", "ShimmyVersion", "AndroidManifest.installer", "game-template.apk",
             "GAME_TEMPLATE_OUTPUT", "INSTALLER_PACKAGE_ID", "GENERATED_KEY", "nativeExtractIconPng",
-            "ShimmyAndroidIcon", "unpackAssetDir"};
+            "ShimmyAndroidIcon", "unpackAssetDir", "ShimmySetupActivity", "ShimmyGameData", "NativeExtractor",
+            "MediaExtractor", "MediaSelection", "extractorLibrary", "EXTRACTOR_", "MEDIA_", "DATA_MARKER_FILE",
+            "PACK_SCHEMA_VERSION"};
         for (File src : sources) {
             String body = read(src);
             if (src.getName().equals("CMakeLists.txt")) {
@@ -1219,76 +691,5 @@ public final class ShimmyAndroidTests {
               "the APK is signed by apksigner with the caller's keystore or the explicit test key");
         check(!cmake.contains("--debug") && !cmake.contains("-g:") && cmake.contains("--release"),
               "d8 builds a release DEX");
-    }
-
-    // ---- JNI fixture ----
-
-    /** Runs the C fixture built on android_jni.h through ShimmyNativeExtractor. */
-    private static void testNativeExtractorFixture() throws IOException {
-        File dir = Files.createTempDirectory("shimmy_jni_").toFile();
-        try {
-            ShimmyNativeExtractor ex = new ShimmyNativeExtractor("shimmy_jni_fixture");
-            File good1 = new File(dir, "one.z64");
-            File good2 = new File(dir, "two.z64");
-            File bad = new File(dir, "notes.txt");
-            File broken = new File(dir, "broken.z64");
-            Files.write(good1.toPath(), "GOOD:us:US 1.0\n".getBytes(StandardCharsets.UTF_8));
-            Files.write(good2.toPath(), "GOOD:eu:EU 1.1".getBytes(StandardCharsets.UTF_8));
-            Files.write(bad.toPath(), "hello".getBytes(StandardCharsets.UTF_8));
-            Files.write(broken.toPath(), "GOOD:jp:JP FAIL".getBytes(StandardCharsets.UTF_8));
-
-            ShimmyMediaExtractor.ValidationResult ok = ex.validateMedia(good1);
-            check(ok.valid && ok.editionKey.equals("us") && ok.editionLabel.equals("US 1.0"),
-                  "native validate fills the edition");
-            ShimmyMediaExtractor.ValidationResult no = ex.validateMedia(bad);
-            check(!no.valid && no.errorMessage.equals("Not a fixture dump: notes.txt"),
-                  "native validate passes the C error through: " + no.errorMessage);
-            check(!ex.validateMedia(new File(dir, "absent.z64")).valid, "a missing file is refused before C");
-
-            // The setup path: extract into the partial folder, then commit it as the game data folder.
-            File files = new File(dir, "files");
-            ShimmyGameConfig cfg = config(MONKEYWARS_PROPS + "dataMarkerFile=packs/ROMS\n");
-            File stage = ShimmyGameData.begin(files, cfg);
-            final List<Integer> pcts = new ArrayList<>();
-            final List<String> stages = new ArrayList<>();
-            ex.extractMediaSet(Arrays.asList(good1, good2), stage, "us,eu", (pct, s) -> {
-                pcts.add(pct);
-                stages.add(s);
-            });
-            check(new File(stage, "packs/0.bin").isFile() && new File(stage, "packs/1.bin").isFile(),
-                  "native extraction writes every file of the set");
-            String roms = read(new File(stage, "packs/ROMS"));
-            check(roms.equals("edition=us,eu\none.z64\ntwo.z64\n"), "native extraction sees paths and edition: " + roms);
-            check(pcts.equals(Arrays.asList(0, 50, 100)) && stages.get(2).equals("Dumps copied"),
-                  "C progress reaches the Java listener: " + pcts);
-            ShimmyGameData.commit(files, cfg, "2.0.0");
-            check(ShimmyGameData.isReady(files, cfg) && new File(files, "game/packs/1.bin").isFile(),
-                  "the extracted data is committed into filesDir/game");
-            stage.mkdirs();
-
-            boolean failed = false;
-            try {
-                ex.extractMediaSet(Arrays.asList(good1, broken), stage, "", null);
-            } catch (IOException expected) {
-                failed = expected.getMessage().equals("Dump broken.z64 is damaged.");
-            }
-            check(failed, "a C extraction error becomes the IOException message");
-
-            boolean stopped = false;
-            try {
-                ex.extractMediaSet(Collections.singletonList(good1), stage, "", (pct, s) -> {
-                    throw new IllegalStateException("Setup was closed.");
-                });
-            } catch (IllegalStateException expected) {
-                stopped = expected.getMessage().equals("Setup was closed.");
-            }
-            check(stopped, "a closed setup stops C extraction and the exception reaches Java");
-
-            ex.extractMedia(good2, stage, "eu", null);
-            check(read(new File(stage, "packs/ROMS")).equals("edition=eu\ntwo.z64\n"),
-                  "single file extraction runs through the set entry point");
-        } finally {
-            deleteRecursive(dir);
-        }
     }
 }

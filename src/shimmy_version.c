@@ -216,17 +216,6 @@ ShimmyVersionSummary shimmy_compare_versions(const char *installed, const char *
     return s;
 }
 
-const ShimmyEdition *shimmy_find_edition(const ShimmyGameDescriptor *desc, const char *key)
-{
-    if (!desc || !desc->editions || desc->edition_count == 0 || !key || !key[0])
-        return NULL;
-    for (size_t i = 0; i < desc->edition_count; ++i) {
-        if (desc->editions[i].key && strcmp(desc->editions[i].key, key) == 0)
-            return &desc->editions[i];
-    }
-    return NULL;
-}
-
 const char *shimmy_display_title(const ShimmyGameDescriptor *desc)
 {
     if (desc && desc->title && desc->title[0])
@@ -239,22 +228,6 @@ const char *shimmy_support_url(const ShimmyGameDescriptor *desc)
     if (desc && desc->support_url && desc->support_url[0])
         return desc->support_url;
     return SHIMMY_DEFAULT_SUPPORT_URL;
-}
-
-bool shimmy_detect_installed_version(const ShimmyGameDescriptor *desc,
-                                     const char *install_dir,
-                                     const char *edition_key,
-                                     char *out_version,
-                                     size_t out_cap)
-{
-    if (out_version && out_cap > 0)
-        out_version[0] = '\0';
-    if (!install_dir || !install_dir[0] || !out_version || out_cap == 0)
-        return false;
-    const char *effective_edition = NULL;
-    if (desc && desc->editions && desc->edition_count > 0 && edition_key && edition_key[0])
-        effective_edition = edition_key;
-    return shimmy_read_version_file(install_dir, effective_edition, out_version, out_cap);
 }
 
 ShimmyPlatform shimmy_platform_current(void)

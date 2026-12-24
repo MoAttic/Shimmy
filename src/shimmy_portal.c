@@ -203,44 +203,6 @@ static bool dict_add_bytestring(DBusMessageIter *dict, const char *key, const ch
            append_entry_end(dict, &entry, &var);
 }
 
-static bool dict_add_filters(DBusMessageIter *dict, const char *label, const char *filter)
-{
-    const DBusLib *L = &g_dbus;
-    DBusMessageIter entry, var, filters, one, patterns, pat;
-    if (!append_entry_begin(dict, &entry, &var, "filters", "a(sa(us))") ||
-        !L->dbus_message_iter_open_container(&var, DBUS_TYPE_ARRAY, "(sa(us))", &filters) ||
-        !L->dbus_message_iter_open_container(&filters, DBUS_TYPE_STRUCT, NULL, &one) ||
-        !L->dbus_message_iter_append_basic(&one, DBUS_TYPE_STRING, &label) ||
-        !L->dbus_message_iter_open_container(&one, DBUS_TYPE_ARRAY, "(us)", &patterns))
-        return false;
-
-    const char *p = filter;
-    while (*p) {
-        const char *end = strchr(p, ';');
-        size_t len = end ? (size_t)(end - p) : strlen(p);
-        if (len > 0 && len < 128) {
-            char glob[128];
-            memcpy(glob, p, len);
-            glob[len] = '\0';
-            const char *gp = glob;
-            dbus_uint32_t kind = 0;
-            if (!L->dbus_message_iter_open_container(&patterns, DBUS_TYPE_STRUCT, NULL, &pat) ||
-                !L->dbus_message_iter_append_basic(&pat, DBUS_TYPE_UINT32, &kind) ||
-                !L->dbus_message_iter_append_basic(&pat, DBUS_TYPE_STRING, &gp) ||
-                !L->dbus_message_iter_close_container(&patterns, &pat))
-                return false;
-        }
-        if (!end)
-            break;
-        p = end + 1;
-    }
-
-    return L->dbus_message_iter_close_container(&one, &patterns) &&
-           L->dbus_message_iter_close_container(&filters, &one) &&
-           L->dbus_message_iter_close_container(&var, &filters) &&
-           append_entry_end(dict, &entry, &var);
-}
-
 static uint32_t portal_version(DBusConnection *conn, char *err, size_t err_cap)
 {
     const DBusLib *L = &g_dbus;
@@ -380,14 +342,10 @@ static DBusMessage *build_open_file(const ShimmyPortalRequest *req, const char *
               L->dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &dict) &&
               dict_add_string(&dict, "handle_token", token) &&
               dict_add_bool(&dict, "modal", true) &&
-              dict_add_string(&dict, "accept_label", "Select");
-    if (ok && req->folder)
-        ok = dict_add_bool(&dict, "directory", true);
+              dict_add_string(&dict, "accept_label", "Select") &&
+              dict_add_bool(&dict, "directory", true);
     if (ok && req->current_folder && req->current_folder[0] == '/')
         ok = dict_add_bytestring(&dict, "current_folder", req->current_folder);
-    if (ok && !req->folder && req->filter && req->filter[0])
-        ok = dict_add_filters(&dict, (req->filter_label && req->filter_label[0]) ? req->filter_label : "Media",
-                              req->filter);
     if (ok)
         ok = L->dbus_message_iter_close_container(&it, &dict);
     if (!ok) {
@@ -430,7 +388,7 @@ ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
     uint32_t version = portal_version(conn, err, err_cap);
     if (version == 0)
         goto done;
-    if (req->folder && version < 3) {
+    if (version < 3) {
         snprintf(err, err_cap, "portal: FileChooser version %u cannot choose folders", (unsigned)version);
         goto done;
     }

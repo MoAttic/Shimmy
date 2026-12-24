@@ -14,7 +14,7 @@ enum {
 typedef struct {
     const ShimmyGameDescriptor *desc;
     /* The sidebar brand: desc with game_icon_png set to <install_dir>/<id>.png when the install
-     * saved one, so the sidebar shows the game's extracted icon. */
+     * saved one, so the sidebar shows the game's own icon. */
     ShimmyGameDescriptor brand;
     uint8_t *installed_icon_png;
     ShimmyPaths paths;

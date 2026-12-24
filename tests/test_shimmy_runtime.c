@@ -178,7 +178,7 @@ static void config(void) {
 }
 
 static void on_upload(void *arg, const char *path, uint64_t size) {
-    CHECK(!strcmp(path, "persist/inbox/rom.bin") && size == 12);
+    CHECK(!strcmp(path, "persist/inbox/sample.bin") && size == 12);
     ++*(int *)arg;
 }
 
@@ -198,10 +198,10 @@ static void persist(void) {
 
     int uploads = 0;
     shimmy_files_on_upload(on_upload, &uploads);
-    shimmy_files_upload_done("persist/inbox/rom.bin", 12);
+    shimmy_files_upload_done("persist/inbox/sample.bin", 12);
     CHECK(uploads == 1);
     shimmy_files_on_upload(NULL, NULL);
-    shimmy_files_upload_done("persist/inbox/rom.bin", 12);
+    shimmy_files_upload_done("persist/inbox/sample.bin", 12);
     CHECK(uploads == 1);
 }
 

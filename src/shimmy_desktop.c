@@ -128,33 +128,16 @@ bool shimmy_path_holds_preserved(const char *rel_path,
     return any_entry_relates(rel_path, preserved_paths, preserved_count, rel_path_is_ancestor_of_entry);
 }
 
-static bool build_version_path(const char *install_dir,
-                               const char *edition_key,
-                               char *out_path,
-                               size_t out_cap)
-{
-    if (!install_dir || !install_dir[0] || !out_path || out_cap == 0)
-        return false;
-    if (edition_key && edition_key[0]) {
-        char sub[1024];
-        if (!shimmy_fs_join(sub, sizeof sub, install_dir, edition_key))
-            return false;
-        return shimmy_fs_join(out_path, out_cap, sub, "version.txt");
-    }
-    return shimmy_fs_join(out_path, out_cap, install_dir, "version.txt");
-}
-
 bool shimmy_read_version_file(const char *install_dir,
-                              const char *edition_key,
                               char *out_version,
                               size_t out_cap)
 {
     if (out_version && out_cap > 0)
         out_version[0] = '\0';
-    if (!out_version || out_cap == 0)
+    if (!install_dir || !install_dir[0] || !out_version || out_cap == 0)
         return false;
     char path[1024];
-    if (!build_version_path(install_dir, edition_key, path, sizeof path))
+    if (!shimmy_fs_join(path, sizeof path, install_dir, "version.txt"))
         return false;
     char buf[256];
     if (shimmy_fs_read_text(path, buf, sizeof buf) < 0)
@@ -226,7 +209,6 @@ bool shimmy_desktop_mkdir_p(const char *path, char *err, size_t err_cap)
 }
 
 bool shimmy_write_version_file(const char *install_dir,
-                               const char *edition_key,
                                const char *version,
                                char *err,
                                size_t err_cap)
@@ -235,16 +217,10 @@ bool shimmy_write_version_file(const char *install_dir,
         set_err(err, err_cap, "invalid version file parameters");
         return false;
     }
-    char dir[1024];
-    if (!((edition_key && edition_key[0]) ? shimmy_fs_join(dir, sizeof dir, install_dir, edition_key)
-                                          : shimmy_fs_copy_path(dir, sizeof dir, install_dir))) {
-        set_err(err, err_cap, "version.txt path too long");
-        return false;
-    }
-    if (!shimmy_desktop_mkdir_p(dir, err, err_cap))
+    if (!shimmy_desktop_mkdir_p(install_dir, err, err_cap))
         return false;
     char path[1024];
-    if (!shimmy_fs_join(path, sizeof path, dir, "version.txt")) {
+    if (!shimmy_fs_join(path, sizeof path, install_dir, "version.txt")) {
         set_err(err, err_cap, "version.txt path too long");
         return false;
     }
@@ -340,77 +316,6 @@ bool shimmy_desktop_clean_binary_path(const ShimmyGameDescriptor *desc,
 #else
     return shimmy_fs_join(out_path, out_cap, install_dir, exe);
 #endif
-}
-
-typedef struct {
-    const char *src_dir;
-    const char *dst_dir;
-    const char *rel;
-    const char *const *preserved_paths;
-    size_t preserved_count;
-    char *err;
-    size_t err_cap;
-    bool ok;
-} CopyWalk;
-
-static bool copy_tree(const CopyWalk *walk);
-
-static bool copy_entry(const char *name, bool is_dir, void *userdata)
-{
-    CopyWalk *w = (CopyWalk *)userdata;
-    char src[1024];
-    char dst[1024];
-    char rel[1024];
-    int n = snprintf(rel, sizeof rel, "%s%s%s", w->rel, w->rel[0] ? "/" : "", name);
-    w->ok = false;
-    if (n < 0 || (size_t)n >= sizeof rel || !shimmy_fs_join(src, sizeof src, w->src_dir, name) ||
-        !shimmy_fs_join(dst, sizeof dst, w->dst_dir, name)) {
-        set_err(w->err, w->err_cap, "staged path too long");
-        return false;
-    }
-    if (is_dir) {
-        CopyWalk child = *w;
-        child.src_dir = src;
-        child.dst_dir = dst;
-        child.rel = rel;
-        w->ok = copy_tree(&child);
-    } else {
-        w->ok = (shimmy_path_is_preserved(rel, w->preserved_paths, w->preserved_count) && shimmy_fs_exists(dst)) ||
-                shimmy_fs_copy_file(src, dst, w->err, w->err_cap);
-    }
-    return w->ok;
-}
-
-static bool copy_tree(const CopyWalk *walk)
-{
-    if (!shimmy_fs_is_dir(walk->src_dir)) {
-        set_err(walk->err, walk->err_cap, "staged folder is missing");
-        return false;
-    }
-    if (!shimmy_desktop_mkdir_p(walk->dst_dir, walk->err, walk->err_cap))
-        return false;
-    CopyWalk w = *walk;
-    w.ok = true;
-    if (!shimmy_fs_list(w.src_dir, copy_entry, &w)) {
-        set_err(w.err, w.err_cap, "cannot list a staged folder");
-        return false;
-    }
-    return w.ok;
-}
-
-bool shimmy_desktop_install_staged(const char *stage_dir,
-                                   const char *target_dir,
-                                   const char *const *preserved_paths,
-                                   size_t preserved_count,
-                                   char *err,
-                                   size_t err_cap)
-{
-    if (!stage_dir || !stage_dir[0] || !target_dir || !target_dir[0]) {
-        set_err(err, err_cap, "invalid stage or target directory");
-        return false;
-    }
-    CopyWalk walk = {stage_dir, target_dir, "", preserved_paths, preserved_count, err, err_cap, true};
-    return copy_tree(&walk);
 }
 
 /* --- Desktop Entry Exec quoting (freedesktop Desktop Entry Specification, "The Exec key") ---
@@ -1457,65 +1362,4 @@ bool shimmy_desktop_save_install_icons(const char *install_dir,
     }
     return shimmy_desktop_save_shortcut_icon(install_dir, id, png_bytes, png_size, true,
                                              shortcut_path, shortcut_cap, err, err_cap);
-}
-
-static bool wildcard_match_ci(const char *pattern, const char *str)
-{
-    while (*pattern) {
-        if (*pattern == '*') {
-            while (*pattern == '*')
-                ++pattern;
-            if (!*pattern)
-                return true;
-            while (*str) {
-                if (wildcard_match_ci(pattern, str))
-                    return true;
-                ++str;
-            }
-            return false;
-        }
-        if (!*str)
-            return false;
-        if (*pattern != '?' && tolower((unsigned char)*pattern) != tolower((unsigned char)*str))
-            return false;
-        ++pattern;
-        ++str;
-    }
-    return *str == '\0';
-}
-
-bool shimmy_match_media_filter(const char *filename, const char *media_filter)
-{
-    if (!filename || !filename[0])
-        return false;
-    if (!media_filter || !media_filter[0])
-        return true;
-
-    const char *base = filename;
-    for (const char *p = filename; *p; ++p) {
-        if (*p == '/' || *p == '\\')
-            base = p + 1;
-    }
-
-    const char *p = media_filter;
-    while (*p) {
-        while (*p == ';' || *p == ' ')
-            ++p;
-        if (!*p)
-            break;
-        char pat[128];
-        size_t i = 0;
-        while (*p && *p != ';') {
-            if (i + 1 < sizeof pat)
-                pat[i++] = *p;
-            ++p;
-        }
-        while (i > 0 && pat[i - 1] == ' ')
-            --i;
-        pat[i] = '\0';
-        /* "*.*" means every file, as in a Windows file dialog. */
-        if (pat[0] && (strcmp(pat, "*.*") == 0 || wildcard_match_ci(pat, base)))
-            return true;
-    }
-    return false;
 }

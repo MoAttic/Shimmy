@@ -29,14 +29,6 @@ static void check(bool cond, const char *msg)
     }
 }
 
-static void write_text_file(const char *path, const char *text)
-{
-    FILE *f = fopen(path, "wb");
-    check(f != NULL, "open text file for write");
-    fputs(text, f);
-    fclose(f);
-}
-
 static bool read_text_file(const char *path, char *out, size_t cap)
 {
     FILE *f = fopen(path, "rb");
@@ -267,39 +259,16 @@ int main(void)
     shimmy_fs_remove_tree(tmp_root, NULL, 0);
     check(shimmy_desktop_mkdir_p(tmp_root, err, sizeof err), "create test tmp root");
 
-    /* 1. Root and per-edition version.txt read/write & detection */
-    static const ShimmyEdition editions[] = {
-        {"us", "US Edition"},
-        {"eu", "EU Edition"}
-    };
-    ShimmyGameDescriptor single_desc = {
-        .id = "sample",
-        .title = "Sample Game",
-        .version = "1.2.0"
-    };
-    ShimmyGameDescriptor multi_desc = {
-        .id = "sample",
-        .title = "Sample Game",
-        .version = "1.2.0",
-        .editions = editions,
-        .edition_count = 2
-    };
+    const ShimmyGameDescriptor single_desc = {.id = "sample", .title = "Sample Game", .version = "1.2.0"};
 
+    /* version.txt read and write */
     char ver[128];
-    check(!shimmy_detect_installed_version(&single_desc, tmp_root, NULL, ver, sizeof ver), "no root version yet");
-    check(shimmy_write_version_file(tmp_root, NULL, "1.1.0", err, sizeof err), "write root version.txt");
-    check(shimmy_detect_installed_version(&single_desc, tmp_root, NULL, ver, sizeof ver), "detect root version");
-    check(strcmp(ver, "1.1.0") == 0, "root version value matches");
+    check(!shimmy_read_version_file(tmp_root, ver, sizeof ver), "no version yet");
+    check(shimmy_write_version_file(tmp_root, "1.1.0", err, sizeof err), "write version.txt");
+    check(shimmy_read_version_file(tmp_root, ver, sizeof ver) && strcmp(ver, "1.1.0") == 0, "read it back");
+    check(!shimmy_read_version_file("", ver, sizeof ver), "no folder has no version");
 
-    check(!shimmy_detect_installed_version(&multi_desc, tmp_root, "us", ver, sizeof ver), "no us edition version yet");
-    check(shimmy_write_version_file(tmp_root, "us", "1.0.5", err, sizeof err), "write us edition version.txt");
-    check(shimmy_write_version_file(tmp_root, "eu", "1.3.0", err, sizeof err), "write eu edition version.txt");
-    check(shimmy_detect_installed_version(&multi_desc, tmp_root, "us", ver, sizeof ver), "detect us version");
-    check(strcmp(ver, "1.0.5") == 0, "us version value matches");
-    check(shimmy_detect_installed_version(&multi_desc, tmp_root, "eu", ver, sizeof ver), "detect eu version");
-    check(strcmp(ver, "1.3.0") == 0, "eu version value matches");
-
-    /* 2. Preserved user paths matching */
+    /* Preserved user paths matching */
     static const char *const preserved[] = {"saves", "memcards", "mods", "settings.ini"};
     check(shimmy_path_is_preserved("saves/slot1.sav", preserved, 4), "saves subdir preserved");
     check(shimmy_path_is_preserved("./memcards/card0.mpk", preserved, 4), "memcards preserved with ./");
@@ -320,44 +289,8 @@ int main(void)
     long_rel[sizeof long_rel - 1] = '\0';
     check(shimmy_path_is_preserved(long_rel, preserved, 4), "a path too long to compare is kept");
 
-    /* 3. Safe in-place upgrade preserving preserved_user_paths */
     char target_dir[640];
-    char stage_dir[640];
     snprintf(target_dir, sizeof target_dir, "%s/install", tmp_root);
-    snprintf(stage_dir, sizeof stage_dir, "%s/stage", tmp_root);
-
-    char pbuf[768];
-    snprintf(pbuf, sizeof pbuf, "%s/saves", target_dir);
-    check(shimmy_desktop_mkdir_p(pbuf, err, sizeof err), "mkdir saves");
-    snprintf(pbuf, sizeof pbuf, "%s/saves/player1.sav", target_dir);
-    write_text_file(pbuf, "ORIGINAL_SAVE_DATA");
-    snprintf(pbuf, sizeof pbuf, "%s/settings.ini", target_dir);
-    write_text_file(pbuf, "volume=80\n");
-    snprintf(pbuf, sizeof pbuf, "%s/game.pak", target_dir);
-    write_text_file(pbuf, "OLD_PAK_V1");
-
-    snprintf(pbuf, sizeof pbuf, "%s/saves", stage_dir);
-    check(shimmy_desktop_mkdir_p(pbuf, err, sizeof err), "mkdir staged saves");
-    snprintf(pbuf, sizeof pbuf, "%s/saves/player1.sav", stage_dir);
-    write_text_file(pbuf, "CLOBBERED_SAVE");
-    snprintf(pbuf, sizeof pbuf, "%s/settings.ini", stage_dir);
-    write_text_file(pbuf, "volume=10\n");
-    snprintf(pbuf, sizeof pbuf, "%s/game.pak", stage_dir);
-    write_text_file(pbuf, "NEW_PAK_V2");
-
-    check(shimmy_desktop_install_staged(stage_dir, target_dir, preserved, 4, err, sizeof err),
-          "in-place staged upgrade");
-
-    char content[128];
-    snprintf(pbuf, sizeof pbuf, "%s/saves/player1.sav", target_dir);
-    check(read_text_file(pbuf, content, sizeof content) && strcmp(content, "ORIGINAL_SAVE_DATA") == 0,
-          "save file untouched by in-place upgrade");
-    snprintf(pbuf, sizeof pbuf, "%s/settings.ini", target_dir);
-    check(read_text_file(pbuf, content, sizeof content) && strcmp(content, "volume=80\n") == 0,
-          "settings.ini untouched by in-place upgrade");
-    snprintf(pbuf, sizeof pbuf, "%s/game.pak", target_dir);
-    check(read_text_file(pbuf, content, sizeof content) && strcmp(content, "NEW_PAK_V2") == 0,
-          "managed game.pak updated by in-place upgrade");
 
     /* A path that does not fit is refused, never cut to the name of another folder. */
     char deep[1100];
@@ -365,14 +298,11 @@ int main(void)
     memset(deep + deep_n, 'd', sizeof deep - (size_t)deep_n - 1);
     deep[sizeof deep - 1] = '\0';
     check(!shimmy_desktop_mkdir_p(deep, err, sizeof err), "an overlong folder is refused");
-    check(!shimmy_write_version_file(deep, NULL, "1.0", err, sizeof err), "an overlong install folder is refused");
-    check(!shimmy_desktop_install_staged(deep, target_dir, NULL, 0, err, sizeof err), "an overlong stage is refused");
-    snprintf(pbuf, sizeof pbuf, "%s/no-stage", tmp_root);
-    check(!shimmy_desktop_install_staged(pbuf, target_dir, NULL, 0, err, sizeof err), "a missing stage is refused");
+    check(!shimmy_write_version_file(deep, "1.0", err, sizeof err), "an overlong install folder is refused");
     char small[4];
-    check(!shimmy_read_version_file(target_dir, NULL, small, sizeof small), "no version file yet");
-    check(shimmy_write_version_file(target_dir, NULL, "10.20.30", err, sizeof err), "write a longer version");
-    check(!shimmy_read_version_file(target_dir, NULL, small, sizeof small), "a version that does not fit is refused");
+    check(!shimmy_read_version_file(target_dir, small, sizeof small), "no version file yet");
+    check(shimmy_write_version_file(target_dir, "10.20.30", err, sizeof err), "write a longer version");
+    check(!shimmy_read_version_file(target_dir, small, sizeof small), "a version that does not fit is refused");
 
     char stem[64];
     check(shimmy_desktop_shortcut_stem("Quest: Part 2?", stem, sizeof stem) && strcmp(stem, "Quest- Part 2-") == 0,
@@ -409,7 +339,7 @@ int main(void)
                                                     "sample", err, sizeof err),
           "refuse .desktop with flags");
 
-    /* 5. Hicolor icon PNG write and media filter matching */
+    /* Hicolor icon PNG write */
     uint8_t tiny_rgba[4 * 4 * 4];
     memset(tiny_rgba, 0xCC, sizeof tiny_rgba);
     char png_path[640];
@@ -432,11 +362,7 @@ int main(void)
 
     test_windows_shortcut_icon(tmp_root, png_bytes, png_sz);
 
-    check(shimmy_match_media_filter("game.Z64", "*.z64;*.v64;*.iso"), "case-insensitive media filter match");
-    check(shimmy_match_media_filter("/dir/disc.chd", "*.iso;*.bin;*.chd"), "basename media filter match");
-    check(!shimmy_match_media_filter("readme.txt", "*.z64;*.iso"), "media filter rejects non-matching");
-
-    /* 6. Default user data path resolution */
+    /* Default user data path resolution */
     char user_dir[512];
 #if !defined(_WIN32)
     setenv("XDG_DATA_HOME", tmp_root, 1);

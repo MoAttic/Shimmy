@@ -7,7 +7,7 @@
 #   shimmy_add_web_bundle(TARGET game
 #       [TITLE "Game"]            page title
 #       [PERSIST_DIR /persist]    where the port mounts OPFS with shimmy_files_persist_mount
-#       [INBOX_ACCEPT ".z64,.n64"] file types the drop zone offers; leave out for no drop zone
+#       [INBOX_ACCEPT ".sav,.zip"] file types the drop zone offers; leave out for no drop zone
 #       [CHUNK_MIB 4]             File.slice chunk size
 #       [INITIAL_MEMORY_MIB 256]
 #       [PRELOAD_DIR dir])        a folder packed into /data with --preload-file

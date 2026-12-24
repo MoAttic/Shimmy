@@ -41,8 +41,6 @@ int main(void)
         .title = "Render Test Game",
         .version = "1.4.0",
         .accent_rgb = 0xF04820u,
-        .media_label = "ROM image",
-        .media_filter = "*.z64;*.iso",
         .preserved_user_paths = preserved,
         .preserved_user_path_count = 2
     };
@@ -88,9 +86,6 @@ int main(void)
 
     ShimmyWizardState st;
     shimmy_wizard_init(&st, &desc);
-    snprintf(st.media_path, sizeof st.media_path, "/media/example.z64");
-    st.media_valid = true;
-    snprintf(st.media_status, sizeof st.media_status, "Verified: North America (US)");
     snprintf(st.install_dir, sizeof st.install_dir, "/players/user/.local/share/render-test");
     snprintf(st.installed_binary_path, sizeof st.installed_binary_path,
              "/players/user/.local/share/render-test/render-test");
@@ -98,17 +93,12 @@ int main(void)
     uint64_t step_hashes[SHIMMY_STEP_COUNT];
     ShimmyRenderOptions opts = {SHIMMY_CTRL_NEXT, SHIMMY_CTRL_NONE};
 
-    /* Render all 5 wizard steps headlessly and verify distinctness, 2-pane contrast, and hit regions. */
+    /* Render every wizard step headlessly and verify distinctness, 2-pane contrast, and hit regions. */
     for (int i = 0; i < (int)SHIMMY_STEP_COUNT; ++i) {
         st.step = (ShimmyWizardStep)i;
-        if (st.step == SHIMMY_STEP_PARSING) {
-            snprintf(st.media_path, sizeof st.media_path, "/players/user/render_us.z64");
-            shimmy_wizard_parse_reset(&st);
-            shimmy_wizard_parse_step(&st);
-            shimmy_wizard_parse_step(&st);
-        } else if (st.step == SHIMMY_STEP_INSTALL) {
+        if (st.step == SHIMMY_STEP_INSTALL) {
             st.progress_percent = 64;
-            snprintf(st.progress_stage, sizeof st.progress_stage, "Extracting assets...");
+            snprintf(st.progress_stage, sizeof st.progress_stage, "Installing standalone game binary...");
         } else if (st.step == SHIMMY_STEP_COMPLETE) {
             st.install_succeeded = true;
         }
@@ -145,40 +135,24 @@ int main(void)
         get_pixel(rgba, w, layout.content_rect.x + 40, SHIMMY_RENDER_HEADER_DIVIDER_Y, div_px);
         check(div_px[0] == 0xE2 && div_px[1] == 0xE8 && div_px[2] == 0xF0, "the title divider sits right under the title");
 
-        /* Parsing draws its log lines and one overall bar at the bottom of the body. */
-        if (st.step == SHIMMY_STEP_PARSING) {
-            int bar_y = h - 68 - 16 - 20 + 10;
-            uint8_t track[4], filled[4];
-            get_pixel(rgba, w, w - 42, bar_y, track);
-            check(track[0] == 0xE2 && track[1] == 0xE8 && track[2] == 0xF0, "a half read ROM leaves the bar track empty");
-            while (shimmy_wizard_parse_step(&st)) {
-            }
-            check(shimmy_render_wizard(ctx, &st, &opts, rgba, w, h, &layout), "render finished parse");
-            get_pixel(rgba, w, w - 42, bar_y, filled);
-            check(filled[0] == 0xF0 && filled[1] == 0x48 && filled[2] == 0x20, "the finished parse fills the bar");
-            bool next_on = false;
-            for (size_t r = 0; r < layout.region_count; ++r)
-                if (layout.regions[r].id == SHIMMY_CTRL_NEXT && layout.regions[r].enabled)
-                    next_on = true;
-            check(next_on, "Next opens once the parse is complete");
-            shimmy_wizard_parse_reset(&st);
-            shimmy_wizard_parse_step(&st);
-            shimmy_wizard_parse_step(&st);
-        }
-
         /* Verify hit-test finds interactive controls on interactive steps */
         if (st.step == SHIMMY_STEP_WELCOME) {
-            bool found_browse = false;
+            bool next_on = false;
             for (size_t r = 0; r < layout.region_count; ++r) {
-                if (layout.regions[r].id == SHIMMY_CTRL_BROWSE_MEDIA) {
-                    int mx = layout.regions[r].rect.x + layout.regions[r].rect.w / 2;
-                    int my = layout.regions[r].rect.y + layout.regions[r].rect.h / 2;
-                    check(shimmy_render_hit_test(&layout, mx, my) == SHIMMY_CTRL_BROWSE_MEDIA,
-                          "hit test finds Browse button");
-                    found_browse = true;
-                }
+                check(layout.regions[r].id == SHIMMY_CTRL_CANCEL || layout.regions[r].id == SHIMMY_CTRL_BACK ||
+                          layout.regions[r].id == SHIMMY_CTRL_NEXT,
+                      "Welcome asks for nothing");
+                next_on = next_on || (layout.regions[r].id == SHIMMY_CTRL_NEXT && layout.regions[r].enabled);
             }
-            check(found_browse, "Welcome exposes Browse hit region");
+            check(next_on, "Next is open on Welcome");
+            int ink = 0;
+            for (int y = SHIMMY_RENDER_BODY_Y; y < SHIMMY_RENDER_BODY_Y + 20; ++y)
+                for (int x = layout.content_rect.x + 32; x < w - 32; ++x) {
+                    uint8_t p[4];
+                    get_pixel(rgba, w, x, y, p);
+                    ink += p[0] < 0x80;
+                }
+            check(ink > 40, "Welcome says what it installs");
         }
         if (st.step == SHIMMY_STEP_OPTIONS) {
             ShimmyRect desk = {0}, menu = {0}, portable = {0};
@@ -373,27 +347,6 @@ int main(void)
     check(px_warn[0] > px_warn[1] && px_warn[1] > px_warn[2], "downgrade warning badge dot is amber");
     check(memcmp(px_pos, px_neu, 3) != 0 && memcmp(px_neu, px_warn, 3) != 0,
           "all three version badge tones are visually distinct");
-
-    /* In place first run: the sidebar rail leaves out Install Options, so Complete moves up a slot. */
-    {
-        ShimmyGameDescriptor in_place_desc = desc;
-        in_place_desc.first_run_dir = ".";
-        ShimmyWizardState ist;
-        shimmy_wizard_init(&ist, &in_place_desc);
-        check(ist.in_place, "first_run_dir makes the wizard state in place");
-        ShimmyRenderLayout nl, il;
-        uint8_t normal_slot4[4], in_slot3[4], in_slot4[4];
-        st.step = SHIMMY_STEP_COMPLETE;
-        ist.step = SHIMMY_STEP_COMPLETE;
-        check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &nl), "render the normal Complete step");
-        get_pixel(rgba, w, 18, 176 + 46 * 4 + 12, normal_slot4);
-        check(shimmy_render_wizard(ctx, &ist, NULL, rgba, w, h, &il), "render the in place Complete step");
-        get_pixel(rgba, w, 18, 176 + 46 * 3 + 12, in_slot3);
-        get_pixel(rgba, w, 18, 176 + 46 * 4 + 12, in_slot4);
-        check(memcmp(normal_slot4, in_slot3, 3) == 0, "in place Complete takes the fourth rail slot");
-        check(memcmp(normal_slot4, in_slot4, 3) != 0, "the fifth rail slot is empty in place");
-        shimmy_wizard_destroy(&ist);
-    }
 
     shimmy_wizard_destroy(&st);
     shimmy_render_destroy(ctx);

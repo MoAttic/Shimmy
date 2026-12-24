@@ -17,13 +17,10 @@ typedef enum {
 typedef struct {
     const char *parent_window; /* "wayland:<handle>", "x11:<xid>" or "" */
     const char *title;
-    bool folder;
     const char *current_folder; /* Absolute directory or NULL */
-    const char *filter_label;   /* e.g. "ROM files" */
-    const char *filter;         /* Semicolon list like "*.z64;*.iso", NULL for none */
 } ShimmyPortalRequest;
 
-/* Shows the portal file chooser and blocks this thread until the user answers.
+/* Shows the portal folder chooser and blocks this thread until the user answers.
  * UNAVAILABLE names the cause in err so the caller can fall back to the in-app picker. */
 ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
                                       char *out_path,

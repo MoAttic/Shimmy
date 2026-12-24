@@ -27,7 +27,7 @@ EM_JS(int, abort_requested, (void), { return typeof location !== "undefined" && 
 
 static void on_upload(void *arg, const char *path, uint64_t size) {
     (void)arg;
-    /* The smoke program simulates rom.bin itself. A file dropped on the page arrives here too. */
+    /* The smoke program simulates sample.bin itself. A file dropped on the page arrives here too. */
     CHECK(!strncmp(path, "/persist/inbox/", 15) && size > 0);
     uploaded++;
 }
@@ -75,10 +75,10 @@ int main(void) {
         CHECK(shimmy_config_save_path("/persist/settings", s, 3));
         s[1].value.integer = 0;
         CHECK(shimmy_config_load_path("/persist/settings", s, 3) && s[1].value.integer == 7);
-        FILE *f = fopen("/persist/inbox/rom.bin", "wb");
+        FILE *f = fopen("/persist/inbox/sample.bin", "wb");
         CHECK(f && fwrite("hello world\n", 1, 12, f) == 12 && !fclose(f));
         shimmy_files_on_upload(on_upload, NULL);
-        shimmy_files_upload_done("/persist/inbox/rom.bin", 12);
+        shimmy_files_upload_done("/persist/inbox/sample.bin", 12);
         CHECK(uploaded == 1);
     }
 

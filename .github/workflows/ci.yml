@@ -1,6 +1,6 @@
 # ci-blocks: generator Shimmy ci/render@1cdf3e0db304  assembly ci/Assembly@441cb8fe44d1
-# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@567e0f19c881 Android@6a62f0d6876b Wasm@f4d9cd46bf98
-# ci-blocks: body sha256 6677b81dce04  edit ci/Assembly or the block, never this file
+# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@567e0f19c881 Android@1b6d95842042 Wasm@f4d9cd46bf98
+# ci-blocks: body sha256 5e5212ad25c9  edit ci/Assembly or the block, never this file
 name: CI
 
 on:
@@ -129,7 +129,7 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install the JDK and build tools
         run: |
-          apt-get install -y --no-install-recommends cmake make gcc g++ libc6-dev curl unzip llvm \
+          apt-get install -y --no-install-recommends cmake make gcc libc6-dev curl unzip llvm \
             openjdk-21-jdk-headless
           echo "JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" >> "$GITHUB_ENV"
       - name: Install the Android command line tools by pinned sha256
@@ -159,11 +159,7 @@ jobs:
         run: |
           cmake -DANDROID_SDK="${ANDROID_HOME}" -DWORK="$PWD/build-android/apk" \
             -P tests/android/shimmy_android_apk_test.cmake
-      - name: Compile android_jni.h as C++ against the JDK jni.h
-        run: |
-          g++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -x c++ -Iinclude \
-            -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" tests/android/shimmy_jni_fixture.c
-      - name: Run pure-JVM Android helper unit tests with the JNI fixture
+      - name: Run pure-JVM Android helper unit tests
         run: |
           cmake -B build-jvm -DCMAKE_BUILD_TYPE=Release -DSHIMMY_BUILD_GUI=OFF
           cmake --build build-jvm --target shimmy_android_jvm_tests --parallel

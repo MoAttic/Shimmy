@@ -3,10 +3,10 @@
 # Declarative Android packaging for Shimmy ports. A port names its facts and native libraries and
 # this file builds the one APK the port ships: it writes assets/shimmy-game.properties, renders the
 # manifest, compiles Shimmy's Java (and SDL3's, for an SDL game) to DEX with javac and d8, compiles
-# and links resources with aapt2, assembles the APK with the extractor and game native libraries,
+# and links resources with aapt2, assembles the APK with the game native libraries,
 # signs it with apksigner and verifies it. The APK needs no installer, installs nothing and asks
-# for no permission. Its first start runs the setup that extracts the player's media into app
-# private storage. The port repository carries no Java, no Python and no shell script.
+# for no permission. The port finds and prepares its own game data. The port repository carries no
+# Java, no Python and no shell script.
 #
 # Every step runs with execute_process, so call it from a cmake -P packaging script:
 #
@@ -15,13 +15,10 @@
 #     WORK_DIR <dir>  OUTPUT <game.apk>
 #     VERSION_NAME 1.2.0  VERSION_CODE 12
 #     GAME_ID dutyfree2000  TITLE DutyFree2000  PACKAGE_ID org.dutyfree2000
-#     [ACCENT_RGB 0x2563EB] [MEDIA_LABEL "Disc image"] [MEDIA_EXTENSIONS iso bin chd] [MULTI_MEDIA]
-#     [LOGO_PNG <png>] [ICON_PNG <png>] [ISSUE_URL <url>] [SUPPORT_URL <url>]
-#     EXTRACTOR_LIBRARY dfextract  [EXTRACTOR_NATIVE_LIBS [<abi>=]<libdfextract.so> ...]
+#     [ACCENT_RGB 0x2563EB] [ICON_PNG <png>] [ISSUE_URL <url>] [CAPTURE_STDERR_LOG]
 #     GAME_ACTIVITY NATIVE|SDL  GAME_NATIVE_LIBS [<abi>=]<libgame.so> ...
 #     [GAME_NATIVE_LIBRARY dutyfree2000]        # required for NATIVE, the android.app.lib_name
 #     [SDL_JAVA_DIR <SDL3>/android-project/app/src/main/java]   # required for SDL
-#     [DATA_DIR game] [DATA_MARKER_FILE disc.bin] [PACK_SCHEMA_VERSION 1] [CAPTURE_STDERR_LOG]
 #     [GAME_ASSET_DIRS <prefix>=<dir> ...] [GAME_ASSETS <name>=<file> ...]
 #     [GAME_FEATURES_XML "<uses-feature .../>"]
 #     (KEYSTORE <file> (KEYSTORE_PASSWORD_ENV <VAR> | KEYSTORE_PASSWORD_FILE <file>)
@@ -45,11 +42,6 @@
 # manager extracts one copy per library into app storage at install, so the installed size is the
 # uncompressed libraries plus the APK. The 16 KiB ELF segment alignment (p_align) is a property of
 # the linked library and holds in both modes, so a 16 KiB page device runs either.
-#
-# EXTRACTOR_LIBRARY names the library that defines SHIMMY_ANDROID_EXTRACTOR from
-# include/shimmy/android_jni.h. It ships from EXTRACTOR_NATIVE_LIBS, or from GAME_NATIVE_LIBS when
-# the game library carries the extractor itself. The setup extracts into filesDir/<DATA_DIR> and
-# the game reads its data there. DATA_MARKER_FILE names a file the extraction must leave in it.
 #
 # A build target can run it as a script too, with the same arguments in SHIMMY_APK_ARGS:
 #   cmake "-DSHIMMY_APK_ARGS=WORK_DIR;...;GAME_ACTIVITY;NATIVE" -P <shimmy>/cmake/ShimmyAndroidApk.cmake
@@ -269,20 +261,19 @@ function(_shimmy_apk_strip_lib prefix src outdir out)
 endfunction()
 
 function(shimmy_android_apk)
-    set(options MULTI_MEDIA CAPTURE_STDERR_LOG TEST_KEY ALLOW_UNSTRIPPED COMPRESS_NATIVE_LIBS)
-    set(one STRIP_TOOL WORK_DIR OUTPUT VERSION_NAME VERSION_CODE GAME_ID TITLE PACKAGE_ID ACCENT_RGB MEDIA_LABEL
-        LOGO_PNG ICON_PNG ISSUE_URL SUPPORT_URL EXTRACTOR_LIBRARY GAME_ACTIVITY GAME_NATIVE_LIBRARY
-        SDL_JAVA_DIR DATA_DIR DATA_MARKER_FILE PACK_SCHEMA_VERSION GAME_FEATURES_XML KEYSTORE KEYSTORE_PASSWORD_ENV
+    set(options CAPTURE_STDERR_LOG TEST_KEY ALLOW_UNSTRIPPED COMPRESS_NATIVE_LIBS)
+    set(one STRIP_TOOL WORK_DIR OUTPUT VERSION_NAME VERSION_CODE GAME_ID TITLE PACKAGE_ID ACCENT_RGB
+        ICON_PNG ISSUE_URL GAME_ACTIVITY GAME_NATIVE_LIBRARY SDL_JAVA_DIR GAME_FEATURES_XML KEYSTORE KEYSTORE_PASSWORD_ENV
         KEYSTORE_PASSWORD_FILE KEY_ALIAS KEY_PASSWORD_ENV KEY_PASSWORD_FILE
         ABI MIN_SDK TARGET_SDK ANDROID_SDK BUILD_TOOLS ANDROID_JAR)
-    set(multi MEDIA_EXTENSIONS EXTRACTOR_NATIVE_LIBS GAME_NATIVE_LIBS GAME_ASSET_DIRS GAME_ASSETS)
+    set(multi GAME_NATIVE_LIBS GAME_ASSET_DIRS GAME_ASSETS)
     cmake_parse_arguments(A "${options}" "${one}" "${multi}" ${ARGN})
     if(A_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "shimmy_android_apk: unknown arguments ${A_UNPARSED_ARGUMENTS}")
     endif()
     _shimmy_apk_require(A WORK_DIR OUTPUT VERSION_NAME VERSION_CODE GAME_ID TITLE PACKAGE_ID
-        EXTRACTOR_LIBRARY GAME_ACTIVITY GAME_NATIVE_LIBS)
-    foreach(pair "ABI;arm64-v8a" "MIN_SDK;26" "TARGET_SDK;35" "ACCENT_RGB;0x2563EB" "DATA_DIR;game")
+        GAME_ACTIVITY GAME_NATIVE_LIBS)
+    foreach(pair "ABI;arm64-v8a" "MIN_SDK;26" "TARGET_SDK;35" "ACCENT_RGB;0x2563EB")
         list(GET pair 0 k)
         list(GET pair 1 v)
         if("${A_${k}}" STREQUAL "")
@@ -337,34 +328,20 @@ function(shimmy_android_apk)
     set(host "${work}/host")
     set(adir "${work}/apk")
     file(REMOVE_RECURSE "${host}" "${adir}")
-    file(MAKE_DIRECTORY "${host}" "${adir}/res" "${adir}/assets")
+    file(MAKE_DIRECTORY "${host}" "${adir}/assets")
 
     # Host APK assembler. It runs only on this machine and never ships in the APK.
     _shimmy_apk_run("${A_JAVAC}" --release 11 -nowarn -d "${host}" "${shimmy}/android/tools/ShimmyApkPack.java")
     set(pack "${A_JAVA}" -cp "${host}" io.shimmy.installer.ShimmyApkPack)
 
     # Declarative config.
-    string(REPLACE ";" "," extensions "${A_MEDIA_EXTENSIONS}")
-    if(A_MULTI_MEDIA)
-        set(multi_media true)
-    else()
-        set(multi_media false)
-    endif()
     if(A_CAPTURE_STDERR_LOG)
         set(capture true)
     else()
         set(capture false)
     endif()
-    set(logo_asset "")
-    if(A_LOGO_PNG)
-        get_filename_component(logo_asset "${A_LOGO_PNG}" NAME)
-    endif()
     _shimmy_apk_write_props("${adir}/assets/shimmy-game.properties"
-        gameId "${A_GAME_ID}" title "${A_TITLE}" extractorLibrary "${A_EXTRACTOR_LIBRARY}"
-        accentRgb "${A_ACCENT_RGB}" issueUrl "${A_ISSUE_URL}" supportUrl "${A_SUPPORT_URL}"
-        mediaLabel "${A_MEDIA_LABEL}" mediaExtensions "${extensions}" multiMedia "${multi_media}"
-        logoAsset "${logo_asset}" dataDir "${A_DATA_DIR}" dataMarkerFile "${A_DATA_MARKER_FILE}"
-        packSchemaVersion "${A_PACK_SCHEMA_VERSION}"
+        gameId "${A_GAME_ID}" title "${A_TITLE}" accentRgb "${A_ACCENT_RGB}" issueUrl "${A_ISSUE_URL}"
         captureStderrLog "${capture}" targetActivityClass "${game_activity}")
 
     # Manifest and resources.
@@ -386,9 +363,6 @@ function(shimmy_android_apk)
         configure_file("${A_ICON_PNG}" "${adir}/res/mipmap-xxxhdpi/ic_launcher.png" COPYONLY)
     endif()
     configure_file("${shimmy}/android/templates/AndroidManifest.game.xml.in" "${adir}/AndroidManifest.xml" @ONLY)
-    foreach(mode values values-night)
-        configure_file("${shimmy}/android/res/${mode}/styles.xml" "${adir}/res/${mode}/styles.xml" COPYONLY)
-    endforeach()
 
     # DEX: every Shimmy Activity, plus SDL3's Java and the SDL Activity for SDL games.
     file(GLOB java_sources "${jsrc}/*.java")
@@ -410,21 +384,20 @@ function(shimmy_android_apk)
         message(FATAL_ERROR "shimmy_android_apk: d8 wrote no classes.dex into ${adir}/dex")
     endif()
 
-    # aapt2 compiles and links the manifest and resources into the base APK.
-    _shimmy_apk_run("${A_AAPT2}" compile --dir "${adir}/res" -o "${adir}/res.zip")
+    # aapt2 links the manifest, and the launcher icon when the port has one, into the base APK.
+    set(resources "")
+    if(A_ICON_PNG)
+        set(resources "${adir}/res.zip")
+        _shimmy_apk_run("${A_AAPT2}" compile --dir "${adir}/res" -o "${resources}")
+    endif()
     _shimmy_apk_run("${A_AAPT2}" link -I "${A_JAR}" --manifest "${adir}/AndroidManifest.xml"
         --min-sdk-version ${A_MIN_SDK} --target-sdk-version ${A_TARGET_SDK}
-        -o "${adir}/base.apk" "${adir}/res.zip")
+        -o "${adir}/base.apk" ${resources})
 
-    # One assembly: DEX, the extractor and game native libraries, and the assets.
+    # One assembly: DEX, the game native libraries and the assets.
     set(args --base "${adir}/base.apk" --out "${adir}/unsigned.apk" --dex "${adir}/dex/classes.dex"
-        --asset "shimmy-game.properties=${adir}/assets/shimmy-game.properties"
-        --asset "shimmy-kofi-badge.png=${shimmy}/assets/kofi-badge-4x.png")
-    set(entries --entry classes.dex --entry assets/shimmy-game.properties --entry assets/shimmy-kofi-badge.png)
-    if(A_LOGO_PNG)
-        list(APPEND args --asset "${logo_asset}=${A_LOGO_PNG}")
-        list(APPEND entries --entry "assets/${logo_asset}")
-    endif()
+        --asset "shimmy-game.properties=${adir}/assets/shimmy-game.properties")
+    set(entries --entry classes.dex --entry assets/shimmy-game.properties)
     foreach(asset IN LISTS A_GAME_ASSETS)
         list(APPEND args --asset "${asset}")
     endforeach()
@@ -432,7 +405,7 @@ function(shimmy_android_apk)
         list(APPEND args --asset-dir "${dir}")
     endforeach()
     set(abis "")
-    foreach(lib IN LISTS A_EXTRACTOR_NATIVE_LIBS A_GAME_NATIVE_LIBS)
+    foreach(lib IN LISTS A_GAME_NATIVE_LIBS)
         _shimmy_apk_lib_split("${lib}" "${A_ABI}" lib_abi lib_path)
         _shimmy_apk_strip_lib(A "${lib_path}" "${adir}/stripped/${lib_abi}" lib_path)
         get_filename_component(name "${lib_path}" NAME)
@@ -441,12 +414,11 @@ function(shimmy_android_apk)
         list(APPEND abis "${lib_abi}")
     endforeach()
     list(REMOVE_DUPLICATES abis)
-    foreach(abi IN LISTS abis)
-        list(APPEND entries --entry "lib/${abi}/lib${A_EXTRACTOR_LIBRARY}.so")
-        if(A_GAME_ACTIVITY STREQUAL "NATIVE")
+    if(A_GAME_ACTIVITY STREQUAL "NATIVE")
+        foreach(abi IN LISTS abis)
             list(APPEND entries --entry "lib/${abi}/lib${A_GAME_NATIVE_LIBRARY}.so")
-        endif()
-    endforeach()
+        endforeach()
+    endif()
     _shimmy_apk_run(${pack} assemble ${args} ${lib_mode})
     _shimmy_apk_run(${pack} verify --apk "${adir}/unsigned.apk" ${entries} ${verify_mode})
 

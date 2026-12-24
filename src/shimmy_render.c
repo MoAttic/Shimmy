@@ -404,90 +404,6 @@ static void draw_button(ShimmyRenderContext *ctx,
     shimmy_draw_text(ctx, rgba, w, h, tx, rect.y + (rect.h - 14) / 2, 14, text, label, rect.w - 16);
 }
 
-#define MEDIA_ROW_H 26
-#define MEDIA_ROWS_MAX 5
-
-/* Multi-media Welcome: the validated list on the left, Browse and Clear on the right, and the
- * status banner under them. The list shows as many rows as fit above the action bar. */
-static void draw_media_list_step(ShimmyRenderContext *ctx,
-                                 const ShimmyWizardState *state,
-                                 ShimmyControlId hovered,
-                                 uint8_t *rgba,
-                                 int width,
-                                 int height,
-                                 int cx,
-                                 int cw,
-                                 int body_y,
-                                 ShimmyRenderLayout *layout)
-{
-    const ShimmyGameDescriptor *desc = state->desc;
-    char lbl[320];
-    snprintf(lbl, sizeof lbl, "Welcome. Browse for your %s (%s).",
-             desc->media_label ? desc->media_label : "Game media",
-             desc->media_filter ? desc->media_filter : "*");
-    shimmy_draw_text(ctx, rgba, width, height, cx, body_y, 14, 0x1E293Bu, lbl, cw);
-
-    int status_h = 58;
-    int room = (height - 68) - 14 - status_h - 14 - (body_y + 28) - 8;
-    int rows = room / MEDIA_ROW_H;
-    if (rows > MEDIA_ROWS_MAX)
-        rows = MEDIA_ROWS_MAX;
-    if (rows < 2)
-        rows = 2;
-
-    ShimmyRect list = {cx, body_y + 28, cw - 116, rows * MEDIA_ROW_H + 8};
-    shimmy_draw_rounded_rect(rgba, width, height, list, 6, 0xFFFFFFFFu);
-    shimmy_draw_stroke_rect(rgba, width, height, list, 0xFFCBD5E1u);
-    if (state->media_count == 0) {
-        shimmy_draw_text(ctx, rgba, width, height, list.x + 10, list.y + 10, 13, 0x94A3B8u,
-                         "No media added yet.", list.w - 20);
-    }
-    size_t shown = state->media_count;
-    bool more = shown > (size_t)rows;
-    if (more)
-        shown = (size_t)rows - 1;
-    char row[SHIMMY_PATH_MAX + 160];
-    for (size_t i = 0; i < shown; ++i) {
-        int ry = list.y + 4 + (int)i * MEDIA_ROW_H;
-        if (i > 0) {
-            ShimmyRect sep = {list.x + 8, ry, list.w - 16, 1};
-            shimmy_draw_fill_rect(rgba, width, height, sep, 0xFFF1F5F9u);
-        }
-        ShimmyRect dot = {list.x + 10, ry + 9, 8, 8};
-        shimmy_draw_rounded_rect(rgba, width, height, dot, 4, 0xFF16A34Au);
-        shimmy_wizard_media_row_text(&state->media_items[i], row, sizeof row);
-        shimmy_draw_text(ctx, rgba, width, height, list.x + 26, ry + 6, 13, 0x0F172Au, row, list.w - 36);
-    }
-    if (more) {
-        char tail[64];
-        snprintf(tail, sizeof tail, "%zu more media items.", state->media_count - shown);
-        int ry = list.y + 4 + (int)shown * MEDIA_ROW_H;
-        shimmy_draw_text(ctx, rgba, width, height, list.x + 26, ry + 6, 13, 0x475569u, tail, list.w - 36);
-    }
-
-    bool can_add = state->media_count < SHIMMY_MAX_MEDIA_ITEMS;
-    ShimmyRect add = {cx + cw - 106, body_y + 28, 106, 36};
-    draw_button(ctx, rgba, width, height, add, "Browse...", 0xFFFFFFu, 0x0F172Au, 0xCBD5E1u,
-                hovered == SHIMMY_CTRL_BROWSE_MEDIA, can_add);
-    add_hit(layout, SHIMMY_CTRL_BROWSE_MEDIA, add, can_add);
-
-    bool can_clear = state->media_count > 0;
-    ShimmyRect clear = {cx + cw - 106, body_y + 72, 106, 36};
-    draw_button(ctx, rgba, width, height, clear, "Clear", 0xFFFFFFu, 0x0F172Au, 0xCBD5E1u,
-                hovered == SHIMMY_CTRL_CLEAR_MEDIA, can_clear);
-    add_hit(layout, SHIMMY_CTRL_CLEAR_MEDIA, clear, can_clear);
-
-    ShimmyRect status_box = {cx, list.y + list.h + 14, cw, status_h};
-    uint32_t s_bg = state->media_error ? 0xFEF2F2u : (state->media_valid ? 0xE7F7EEu : 0xF1F5F9u);
-    uint32_t s_bd = state->media_error ? 0xFCA5A5u : (state->media_valid ? 0x86EFACu : 0xCBD5E1u);
-    uint32_t s_fg = state->media_error ? 0x991B1Bu : (state->media_valid ? 0x14532Du : 0x475569u);
-    shimmy_draw_rounded_rect(rgba, width, height, status_box, 8, 0xFF000000u | s_bg);
-    shimmy_draw_stroke_rect(rgba, width, height, status_box, 0xFF000000u | s_bd);
-    const char *msg = state->media_status[0] ? state->media_status : "Add original game media to continue.";
-    shimmy_draw_text(ctx, rgba, width, height, status_box.x + 14, status_box.y + 20, 14, s_fg, msg,
-                     status_box.w - 28);
-}
-
 static void draw_checkbox(ShimmyRenderContext *ctx,
                           uint8_t *rgba,
                           int w,
@@ -614,14 +530,10 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
     shimmy_draw_text(ctx, rgba_out, width, height, pill_rect.x + 12, pill_rect.y + 6, 13, 0xCBD5E1u,
                      ver_pill, pill_rect.w - 24);
 
-    /* 5-step progress rail on sidebar */
+    /* Step progress rail on the sidebar */
     int rail_y = 176;
-    int rail_n = 0;
     for (int i = 0; i < (int)SHIMMY_STEP_COUNT; ++i) {
         ShimmyWizardStep s = (ShimmyWizardStep)i;
-        /* An in place first run has no options page, so the rail leaves it out. */
-        if (state->in_place && s == SHIMMY_STEP_OPTIONS)
-            continue;
         bool active = (s == state->step);
         bool done = (i < (int)state->step) || (state->step == SHIMMY_STEP_COMPLETE && state->install_succeeded);
 
@@ -635,7 +547,7 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
         shimmy_draw_rounded_rect(rgba_out, width, height, dot, 12, 0xFF000000u | dot_bg);
 
         char num[16];
-        snprintf(num, sizeof num, "%d", ++rail_n);
+        snprintf(num, sizeof num, "%d", i + 1);
         uint32_t num_fg = active ? shimmy_contrast_rgb(accent) : (done ? 0xFFFFFFu : 0x94A3B8u);
         shimmy_draw_text(ctx, rgba_out, width, height, dot.x + 8, dot.y + 5, 13, num_fg, num, 14);
 
@@ -657,47 +569,10 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
     /* Right pane step content */
     int body_y = SHIMMY_RENDER_BODY_Y;
 
-    if (state->step == SHIMMY_STEP_WELCOME && desc->multi_media) {
-        draw_media_list_step(ctx, state, hovered, rgba_out, width, height, cx, cw, body_y, layout_out);
-    } else if (state->step == SHIMMY_STEP_WELCOME) {
-        char lbl[320];
-        snprintf(lbl, sizeof lbl, "Welcome. Browse for your %s (%s).",
-                 desc->media_label ? desc->media_label : "Game media",
-                 desc->media_filter ? desc->media_filter : "*");
-        shimmy_draw_text(ctx, rgba_out, width, height, cx, body_y, 14, 0x1E293Bu, lbl, cw);
-
-        ShimmyRect field = {cx, body_y + 28, cw - 116, 36};
-        ShimmyRect browse = {cx + cw - 106, body_y + 28, 106, 36};
-        shimmy_draw_rounded_rect(rgba_out, width, height, field, 6, 0xFFFFFFFFu);
-        shimmy_draw_stroke_rect(rgba_out, width, height, field,
-                                focused == SHIMMY_CTRL_MEDIA_FIELD ? (0xFF000000u | accent) : 0xFFCBD5E1u);
-        shimmy_draw_text(ctx, rgba_out, width, height, field.x + 10, field.y + 10, 13,
-                         state->media_path[0] ? 0x0F172Au : 0x94A3B8u,
-                         state->media_path[0] ? state->media_path : "Choose a ROM or disc image...",
-                         field.w - 20);
-        add_hit(layout_out, SHIMMY_CTRL_MEDIA_FIELD, field, true);
-
-        draw_button(ctx, rgba_out, width, height, browse, "Browse...", 0xFFFFFFu, 0x0F172Au, 0xCBD5E1u,
-                    hovered == SHIMMY_CTRL_BROWSE_MEDIA, true);
-        add_hit(layout_out, SHIMMY_CTRL_BROWSE_MEDIA, browse, true);
-
-        /* Media validation banner */
-        ShimmyRect status_box = {cx, body_y + 84, cw, 58};
-        uint32_t s_bg = state->media_valid ? 0xE7F7EEu : (state->media_path[0] ? 0xFEF2F2u : 0xF1F5F9u);
-        uint32_t s_bd = state->media_valid ? 0x86EFACu : (state->media_path[0] ? 0xFCA5A5u : 0xCBD5E1u);
-        uint32_t s_fg = state->media_valid ? 0x14532Du : (state->media_path[0] ? 0x991B1Bu : 0x475569u);
-        shimmy_draw_rounded_rect(rgba_out, width, height, status_box, 8, 0xFF000000u | s_bg);
-        shimmy_draw_stroke_rect(rgba_out, width, height, status_box, 0xFF000000u | s_bd);
-        const char *msg = state->media_status[0] ? state->media_status
-                                                 : "Select original game media to continue.";
-        shimmy_draw_text(ctx, rgba_out, width, height, status_box.x + 14, status_box.y + 20, 14, s_fg,
-                         msg, status_box.w - 28);
-        if (state->in_place) {
-            char where[SHIMMY_PATH_MAX + 32];
-            snprintf(where, sizeof where, "Extracts into: %s", state->install_dir);
-            shimmy_draw_text(ctx, rgba_out, width, height, cx, status_box.y + status_box.h + 16, 13, 0x475569u,
-                             where, cw);
-        }
+    if (state->step == SHIMMY_STEP_WELCOME) {
+        char welcome[320];
+        shimmy_wizard_welcome_text(state, welcome, sizeof welcome);
+        shimmy_draw_text(ctx, rgba_out, width, height, cx, body_y, 14, 0x1E293Bu, welcome, cw);
     } else if (state->step == SHIMMY_STEP_OPTIONS) {
         shimmy_draw_text(ctx, rgba_out, width, height, cx, body_y, 14, 0x1E293Bu, "Install folder", cw);
 
@@ -745,49 +620,6 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
         draw_checkbox(ctx, rgba_out, width, height, chk_portable, state->portable_mode, accent,
                       "Install portable mode");
         add_hit(layout_out, SHIMMY_CTRL_TOGGLE_PORTABLE, chk_portable, true);
-    } else if (state->step == SHIMMY_STEP_PARSING) {
-        size_t roms = shimmy_wizard_rom_count(state);
-        char head[96];
-        snprintf(head, sizeof head, "Reading %zu ROM%s or disc%s.", roms, roms == 1 ? "" : "s",
-                 roms == 1 ? "" : "s");
-        shimmy_draw_text(ctx, rgba_out, width, height, cx, body_y, 14, 0x1E293Bu, head, cw - 60);
-
-        int pct = shimmy_wizard_parse_percent(state);
-        char pct_txt[16];
-        snprintf(pct_txt, sizeof pct_txt, "%d%%", pct);
-        shimmy_draw_text(ctx, rgba_out, width, height, cx + cw - 48, body_y, 14, accent, pct_txt, 48);
-
-        /* The one overall bar sits at the bottom of the body, the log fills the room above it. */
-        int bar_top = height - 68 - 16 - 20;
-        ShimmyRect log = {cx, body_y + 28, cw, bar_top - 12 - (body_y + 28)};
-        shimmy_draw_rounded_rect(rgba_out, width, height, log, 6, 0xFFFFFFFFu);
-        shimmy_draw_stroke_rect(rgba_out, width, height, log, 0xFFCBD5E1u);
-        int line_h = 20;
-        int cap = (log.h - 16) / line_h;
-        if (cap < 1)
-            cap = 1;
-        int total = (int)state->parse_log_count;
-        if (total == 0) {
-            shimmy_draw_text(ctx, rgba_out, width, height, log.x + 12, log.y + 10, 13, 0x94A3B8u,
-                             "Waiting to read the first ROM.", log.w - 24);
-        }
-        int last = total - state->parse_log_scroll;
-        if (last < 0)
-            last = 0;
-        int first = last > cap ? last - cap : 0;
-        for (int i = first; i < last; ++i) {
-            uint32_t fg = (state->parse_log[i].rom % 2 == 0) ? 0x0F172Au : 0x334155u;
-            shimmy_draw_text(ctx, rgba_out, width, height, log.x + 12, log.y + 8 + (i - first) * line_h + 2, 13, fg,
-                             state->parse_log[i].text, log.w - 24);
-        }
-
-        ShimmyRect track = {cx, bar_top, cw, 20};
-        shimmy_draw_rounded_rect(rgba_out, width, height, track, 10, 0xFFE2E8F0u);
-        int fill_w = (cw * pct) / 100;
-        if (fill_w > 0) {
-            ShimmyRect fill = {cx, bar_top, fill_w, 20};
-            shimmy_draw_rounded_rect(rgba_out, width, height, fill, 10, 0xFF000000u | accent);
-        }
     } else if (state->step == SHIMMY_STEP_INSTALL) {
         char pct_buf[64];
         int pct = state->progress_percent;

@@ -12,10 +12,9 @@
                                       io.shimmy.installer.ShimmySdlGameActivity
        @SHIMMY_GAME_ACTIVITY_META@    The android.app.lib_name meta-data of a NativeActivity (or empty)
      ShimmyLaunchActivity is the launcher. It reads assets/shimmy-game.properties, shows a pending
-     crash report, starts ShimmySetupActivity while the game data folder is empty, and otherwise
-     starts the game Activity. The setup reads the player's media through the system file picker,
-     so the game asks for no permission. hasFragileUserData lets Android's own uninstall offer
-     Keep app data, which keeps the extracted game data for a later reinstall.
+     crash report, and otherwise starts the game Activity. The game asks for no permission.
+     hasFragileUserData lets Android's own uninstall offer Keep app data, which keeps the saves and
+     the game data for a later reinstall.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="@SHIMMY_PACKAGE_ID@"
@@ -43,12 +42,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <activity
-            android:name="io.shimmy.installer.ShimmySetupActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Shimmy.DayNight"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
 
         <activity
             android:name="@SHIMMY_GAME_ACTIVITY@"

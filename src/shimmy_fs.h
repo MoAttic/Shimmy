@@ -50,9 +50,6 @@ bool shimmy_fs_write(const char *path, const void *data, size_t len, char *err, 
 /* Copies path into out. False, with out empty, when it does not fit: a cut path names another file. */
 bool shimmy_fs_copy_path(char *out, size_t cap, const char *path);
 
-/* Copies one file over dst and keeps its permission bits. */
-bool shimmy_fs_copy_file(const char *src, const char *dst, char *err, size_t err_cap);
-
 /* Opens a file for binary reading with a UTF-8 path. NULL when it cannot open. */
 FILE *shimmy_fs_open_read(const char *path);
 

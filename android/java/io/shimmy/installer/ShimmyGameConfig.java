@@ -8,10 +8,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 
@@ -19,9 +15,7 @@ import java.util.Properties;
  * Immutable settings of a game APK, read from {@code assets/shimmy-game.properties}, which
  * {@code cmake/ShimmyAndroidApk.cmake} writes.
  *
- * <p>Keys: gameId, title, extractorLibrary, accentRgb, issueUrl, supportUrl, mediaLabel,
- * mediaExtensions (comma separated), multiMedia, logoAsset, dataDir (default {@link #DEFAULT_DATA_DIR}),
- * dataMarkerFile, packSchemaVersion (default 1), captureStderrLog (default false) and targetActivityClass (default
+ * <p>Keys: gameId, title, accentRgb, issueUrl, captureStderrLog (default false) and targetActivityClass (default
  * {@link #DEFAULT_TARGET_ACTIVITY}).
  */
 public final class ShimmyGameConfig {
@@ -31,64 +25,19 @@ public final class ShimmyGameConfig {
     /** The Activity ShimmyLaunchActivity starts when the port names none. */
     public static final String DEFAULT_TARGET_ACTIVITY = "io.shimmy.installer.ShimmyNativeGameActivity";
 
-    /** The folder under filesDir the setup fills when the port names none. */
-    public static final String DEFAULT_DATA_DIR = "game";
-
-    /** Support page the Ko-fi badge opens at the end of setup when a port names none. */
-    public static final String DEFAULT_SUPPORT_URL = "https://ko-fi.com/moalawi";
-
-    /**
-     * The clickable Ko-fi support badge, a PNG rasterized from the badge SVG that every game APK
-     * carries in its assets. Nothing is fetched at run time.
-     */
-    public static final String SUPPORT_BADGE_ASSET = "shimmy-kofi-badge.png";
-    /** The badge's accessible name, the text it shows. */
-    public static final String SUPPORT_BADGE_LABEL = "Support me on Ko-fi";
-    /** The badge's size in dp, the size of the badge SVG. */
-    public static final int SUPPORT_BADGE_WIDTH_DP = 197;
-    public static final int SUPPORT_BADGE_HEIGHT_DP = 28;
-
-    private static final String RELATIVE_PATH = "[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*";
-
     private final String gameId;
     private final String title;
-    private final String extractorLibrary;
     private final int accentRgb;
     private final String issueUrl;
-    private final String supportUrl;
-    private final String mediaLabel;
-    private final List<String> mediaExtensions;
-    private final boolean multiMedia;
-    private final String logoAsset;
-    private final String dataDir;
-    private final String dataMarkerFile;
-    private final int packSchemaVersion;
     private final boolean captureStderrLog;
     private final String targetActivityClass;
 
     private ShimmyGameConfig(Properties p) {
         this.gameId = required(p, "gameId");
         this.title = required(p, "title");
-        this.extractorLibrary = required(p, "extractorLibrary");
-        if (!extractorLibrary.matches("[A-Za-z0-9_.+-]+")) {
-            throw new IllegalArgumentException("extractorLibrary is a library name without lib and .so, not "
-                + extractorLibrary);
-        }
         String accent = trimmed(p, "accentRgb");
         this.accentRgb = accent == null ? 0x2563EB : parseRgb(accent, "accentRgb");
         this.issueUrl = trimmed(p, "issueUrl");
-        String support = trimmed(p, "supportUrl");
-        this.supportUrl = support == null ? DEFAULT_SUPPORT_URL : support;
-        String label = trimmed(p, "mediaLabel");
-        this.mediaLabel = label == null ? "Game media" : label;
-        List<String> exts = new ArrayList<>();
-        Collections.addAll(exts, splitList(p.getProperty("mediaExtensions")));
-        this.mediaExtensions = Collections.unmodifiableList(exts);
-        this.multiMedia = parseBoolean(p.getProperty("multiMedia"), false, "multiMedia");
-        this.logoAsset = trimmed(p, "logoAsset");
-        this.dataDir = relativePath(p, "dataDir", DEFAULT_DATA_DIR);
-        this.dataMarkerFile = relativePath(p, "dataMarkerFile", null);
-        this.packSchemaVersion = parsePackSchema(p.getProperty("packSchemaVersion"));
         this.captureStderrLog = parseBoolean(p.getProperty("captureStderrLog"), false, "captureStderrLog");
         String target = trimmed(p, "targetActivityClass");
         if (target == null) {
@@ -141,11 +90,6 @@ public final class ShimmyGameConfig {
         return title;
     }
 
-    /** The native extractor library name, without lib and .so. */
-    public String getExtractorLibrary() {
-        return extractorLibrary;
-    }
-
     public int getAccentRgb() {
         return accentRgb;
     }
@@ -159,86 +103,14 @@ public final class ShimmyGameConfig {
         return issueUrl;
     }
 
-    /** The port's support page, or {@link #DEFAULT_SUPPORT_URL} when it names none. */
-    public String getSupportUrl() {
-        return supportUrl;
-    }
-
-    public String getMediaLabel() {
-        return mediaLabel;
-    }
-
-    public List<String> getMediaExtensions() {
-        return mediaExtensions;
-    }
-
-    /** True when the player may pick several media files, such as several ROM dumps. */
-    public boolean isMultiMedia() {
-        return multiMedia;
-    }
-
-    /** PNG asset the setup header shows, or null to show the launcher icon. */
-    public String getLogoAsset() {
-        return logoAsset;
-    }
-
-    /** Folder under filesDir that the setup fills and the game reads. */
-    public String getDataDir() {
-        return dataDir;
-    }
-
-    /** File inside the data folder that must exist for the game to start, or null. */
-    public String getDataMarkerFile() {
-        return dataMarkerFile;
-    }
-
-    /**
-     * Layout version of the extracted data folder. A release that changes that layout raises it, and
-     * the setup then replaces the old data and keeps user/. A release that only changes code keeps it.
-     */
-    public int getPackSchemaVersion() {
-        return packSchemaVersion;
-    }
-
-    static int parsePackSchema(String text) {
-        if (text == null || text.trim().isEmpty()) {
-            return 1;
-        }
-        try {
-            int v = Integer.parseInt(text.trim());
-            if (v >= 1) {
-                return v;
-            }
-        } catch (NumberFormatException ignored) {
-            // falls through to the message below
-        }
-        throw new IllegalArgumentException("packSchemaVersion must be a positive whole number, not " + text.trim());
-    }
-
     /** True when the game Activity copies native stderr to runtime.log and previous.log. */
     public boolean isCaptureStderrLog() {
         return captureStderrLog;
     }
 
-    /** The Activity ShimmyLaunchActivity starts once the game data is in place. */
+    /** The Activity ShimmyLaunchActivity starts. */
     public String getTargetActivityClass() {
         return targetActivityClass;
-    }
-
-    private static String relativePath(Properties p, String key, String fallback) {
-        String v = trimmed(p, key);
-        if (v == null) {
-            return fallback;
-        }
-        while (v.endsWith("/")) {
-            v = v.substring(0, v.length() - 1);
-        }
-        // A single dot names the parent itself, and the setup replaces the folder it is given.
-        if (!v.matches(RELATIVE_PATH) || v.contains("..") || Arrays.asList(v.split("/")).contains(".")) {
-            throw new IllegalArgumentException(key + " must be a relative path inside filesDir, not "
-                + p.getProperty(key));
-        }
-        return v;
     }
 
     /** Parses 0xRRGGBB, #RRGGBB or RRGGBB. */
@@ -267,19 +139,6 @@ public final class ShimmyGameConfig {
             return false;
         }
         throw new IllegalArgumentException(key + " must be true or false, not " + text);
-    }
-
-    static String[] splitList(String text) {
-        if (blankToNull(text) == null) {
-            return new String[0];
-        }
-        List<String> out = new ArrayList<>();
-        for (String part : text.split("[,;]")) {
-            if (!part.trim().isEmpty()) {
-                out.add(part.trim());
-            }
-        }
-        return out.toArray(new String[0]);
     }
 
     static String blankToNull(String s) {

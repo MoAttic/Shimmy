@@ -101,7 +101,6 @@ set(SHIMMY_SOURCES
     src/shimmy_png.c
     src/shimmy_fs.c
     src/shimmy_paths.c
-    src/shimmy_firstrun.c
     src/shimmy_crash.c
     src/shimmy_crash_record.c
     src/shimmy_crash_ui.c
@@ -218,7 +217,6 @@ if(WIN32)
     target_compile_definitions(shimmy PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
     target_link_libraries(shimmy PUBLIC
         comctl32
-        comdlg32
         shell32
         ole32
         uuid
@@ -403,8 +401,7 @@ if(BUILD_TESTING)
     add_test(NAME test_shimmy_ui_layout COMMAND test_shimmy_ui_layout)
     shimmy_add_c_test(test_shimmy_paths tests/test_shimmy_paths.c "${SHIMMY_TEST_SCRATCH}/paths")
     if(UNIX)
-        # These two tests drive POSIX folders, environment and shell tools, so they run on Unix only.
-        shimmy_add_c_test(test_shimmy_firstrun tests/test_shimmy_firstrun.c "${SHIMMY_TEST_SCRATCH}/firstrun")
+        # These tests drive POSIX folders, environment and shell tools, so they run on Unix only.
         shimmy_add_c_test(test_shimmy_manifest tests/test_shimmy_manifest.c "${SHIMMY_TEST_SCRATCH}/manifest")
         shimmy_add_c_test(test_shimmy_portable_archive tests/test_shimmy_portable_archive.c
             "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyPortableArchive.cmake"
@@ -441,8 +438,7 @@ if(BUILD_TESTING)
             set(SHIMMY_ANDROID_JVM_SOURCES)
             # The pure Java helpers. android/tests/stubs/jvm stands in for the four android.content
             # types the config reader touches.
-            foreach(name ShimmyGameConfig ShimmyGameData ShimmyWizardState ShimmyMediaExtractor
-                         ShimmyMediaSelection ShimmyNativeExtractor ShimmyCrashReport ShimmyCrashStore)
+            foreach(name ShimmyGameConfig ShimmyCrashReport ShimmyCrashStore)
                 list(APPEND SHIMMY_ANDROID_JVM_SOURCES "${SHIMMY_ANDROID_JAVA_DIR}/${name}.java")
             endforeach()
             file(GLOB_RECURSE SHIMMY_ANDROID_JVM_STUBS "${CMAKE_CURRENT_SOURCE_DIR}/android/tests/stubs/jvm/*.java")
@@ -463,32 +459,9 @@ if(BUILD_TESTING)
                 DEPENDS "${SHIMMY_ANDROID_CLASSES_DIR}/ShimmyAndroidTests.class"
             )
 
-            # The JNI header runs for real: a fixture library built on android_jni.h is loaded by
-            # ShimmyNativeExtractor on this JVM. The JDK that holds javac holds jni.h.
-            get_filename_component(SHIMMY_JDK_BIN "${SHIMMY_JAVAC}" REALPATH)
-            get_filename_component(SHIMMY_JDK_BIN "${SHIMMY_JDK_BIN}" DIRECTORY)
-            find_path(SHIMMY_JNI_INCLUDE_DIR jni.h
-                HINTS "$ENV{JAVA_HOME}/include" "${SHIMMY_JDK_BIN}/../include" NO_DEFAULT_PATH)
-            set(SHIMMY_JVM_ARGS)
-            if(SHIMMY_JNI_INCLUDE_DIR)
-                if(WIN32)
-                    set(SHIMMY_JNI_MD_DIR "${SHIMMY_JNI_INCLUDE_DIR}/win32")
-                elseif(APPLE)
-                    set(SHIMMY_JNI_MD_DIR "${SHIMMY_JNI_INCLUDE_DIR}/darwin")
-                else()
-                    set(SHIMMY_JNI_MD_DIR "${SHIMMY_JNI_INCLUDE_DIR}/linux")
-                endif()
-                add_library(shimmy_jni_fixture SHARED tests/android/shimmy_jni_fixture.c)
-                target_include_directories(shimmy_jni_fixture PRIVATE
-                    "${CMAKE_CURRENT_SOURCE_DIR}/include" "${SHIMMY_JNI_INCLUDE_DIR}" "${SHIMMY_JNI_MD_DIR}")
-                shimmy_warnings(shimmy_jni_fixture)
-                add_dependencies(shimmy_android_jvm_tests shimmy_jni_fixture)
-                set(SHIMMY_JVM_ARGS "-Djava.library.path=$<TARGET_FILE_DIR:shimmy_jni_fixture>"
-                    -Dshimmy.jni.fixture=1)
-            endif()
             add_test(
                 NAME test_shimmy_android_jvm
-                COMMAND "${SHIMMY_JAVA}" ${SHIMMY_JVM_ARGS}
+                COMMAND "${SHIMMY_JAVA}"
                     "-Dshimmy.source.dir=${CMAKE_CURRENT_SOURCE_DIR}"
                     -cp "${SHIMMY_ANDROID_CLASSES_DIR}" ShimmyAndroidTests
             )

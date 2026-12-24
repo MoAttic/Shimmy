@@ -22,15 +22,13 @@ bool shimmy_path_holds_preserved(const char *rel_path,
                                  const char *const *preserved_paths,
                                  size_t preserved_count);
 
-/* Reads version.txt from install_dir (or install_dir/<edition_key> when edition_key is set). */
+/* Reads version.txt from install_dir. Answers false when there is none or it does not fit. */
 bool shimmy_read_version_file(const char *install_dir,
-                              const char *edition_key,
                               char *out_version,
                               size_t out_cap);
 
-/* Writes version.txt into install_dir (or install_dir/<edition_key> when edition_key is set). */
+/* Writes version.txt into install_dir. */
 bool shimmy_write_version_file(const char *install_dir,
-                               const char *edition_key,
                                const char *version,
                                char *err,
                                size_t err_cap);
@@ -50,14 +48,6 @@ bool shimmy_desktop_clean_binary_path(const ShimmyGameDescriptor *desc,
 
 /* Creates directories recursively. */
 bool shimmy_desktop_mkdir_p(const char *path, char *err, size_t err_cap);
-
-/* Copies staged files into target_dir while leaving existing preserved_paths untouched. */
-bool shimmy_desktop_install_staged(const char *stage_dir,
-                                   const char *target_dir,
-                                   const char *const *preserved_paths,
-                                   size_t preserved_count,
-                                   char *err,
-                                   size_t err_cap);
 
 /* Checks that a shortcut target names exactly one executable with zero arguments, flags or
  * field codes. exec_or_path is either:
@@ -196,9 +186,6 @@ bool shimmy_write_rgba_png(const char *path,
                            int height,
                            char *err,
                            size_t err_cap);
-
-/* Checks if filename matches a semicolon-delimited filter like "*.z64;*.iso;*.zip". */
-bool shimmy_match_media_filter(const char *filename, const char *media_filter);
 
 #ifdef __cplusplus
 }

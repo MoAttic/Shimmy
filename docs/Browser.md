@@ -29,7 +29,7 @@ ctest --test-dir build-wasm --output-on-failure
 A port adds its bundle with `shimmy_add_web_bundle` from `cmake/ShimmyWebBundle.cmake`.
 
 ```cmake
-shimmy_add_web_bundle(TARGET game TITLE "Game" INBOX_ACCEPT ".z64,.n64")
+shimmy_add_web_bundle(TARGET game TITLE "Game" INBOX_ACCEPT ".sav,.zip")
 ```
 
 - `TARGET` MUST name an existing executable.

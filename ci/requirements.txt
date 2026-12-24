@@ -28,14 +28,13 @@ mingw64 apt cmake
 mingw64 apt make
 mingw64 apt gcc-mingw-w64-x86-64
 
-# The Java helpers, the APK packaging and the JNI fixture.
+# The Java helpers and the APK packaging.
 android toolchain android-cmdline-tools=17093898
 android toolchain android-platform=android-35
 android toolchain android-build-tools=35.0.0
 android apt cmake
 android apt make
 android apt gcc
-android apt g++ # the JNI header check as C++
 android apt libc6-dev
 android apt curl
 android apt unzip

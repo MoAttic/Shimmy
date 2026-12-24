@@ -132,12 +132,11 @@ public final class ShimmyCrashStore {
         return newest;
     }
 
+    /** Removes a half made bundle and its two files. A folder that stays is skipped by uniqueDir. */
     private static void discard(File dir) {
-        try {
-            ShimmyGameData.deleteRecursive(dir);
-        } catch (IOException e) {
-            // A folder that stays is skipped by uniqueDir.
-        }
+        new File(dir, REPORT_FILE).delete();
+        new File(dir, RAW_FILE).delete();
+        dir.delete();
     }
 
     private static File uniqueDir(File parent, String base) {

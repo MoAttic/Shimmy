@@ -15,8 +15,8 @@ typedef int (*ShimmyRunGuiFn)(const ShimmyGameDescriptor *desc);
  * NULL restores shimmy_run_gui. */
 void shimmy_installer_set_gui_runner(ShimmyRunGuiFn run_gui);
 
-/* Copies the state a worker thread works on into the state a window shows. The window owns the log
- * scroll and the launch checkbox, so both stay. The caller holds the lock that guards work. */
+/* Copies the state a worker thread works on into the state a window shows. The window owns the
+ * launch checkbox, so that one stays. The caller holds the lock that guards work. */
 void shimmy_wizard_publish(ShimmyWizardState *view, const ShimmyWizardState *work);
 
 #ifdef __cplusplus

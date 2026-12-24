@@ -5,6 +5,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "shimmy/linux_backend.h"
+#include "shimmy/desktop.h"
 #include "shimmy/render.h"
 #include "shimmy/shimmy.h"
 #include "shimmy/wizard.h"
@@ -35,8 +36,6 @@ static const ShimmyGameDescriptor k_desc = {
     .title = "Backend Test",
     .version = "1.0.0",
     .accent_rgb = 0x2563EBu,
-    .media_label = "ROM files",
-    .media_filter = "*.z64",
 };
 
 /* ---- in-process fake backends ---- */
@@ -400,8 +399,8 @@ static void test_default_wayland_then_x11(void)
 static void test_portal_helpers(void)
 {
     char out[256];
-    check(shimmy_portal_uri_to_path("file:///players/a%20b/rom.z64", out, sizeof out) &&
-              strcmp(out, "/players/a b/rom.z64") == 0,
+    check(shimmy_portal_uri_to_path("file:///players/a%20b/game", out, sizeof out) &&
+              strcmp(out, "/players/a b/game") == 0,
           "file URI decodes escapes");
     check(shimmy_portal_uri_to_path("file://localhost/share/x", out, sizeof out) && strcmp(out, "/share/x") == 0,
           "localhost file URI decodes");
@@ -415,20 +414,6 @@ static void test_portal_helpers(void)
 }
 
 /* ---- wizard session: the Finish screen's support link ---- */
-
-static bool ok_validate(const char *path, char *ek, size_t ekc, char *el, size_t elc, char *err, size_t errc,
-                        void *ud)
-{
-    (void)path;
-    (void)ek;
-    (void)ekc;
-    (void)el;
-    (void)elc;
-    (void)err;
-    (void)errc;
-    (void)ud;
-    return true;
-}
 
 static bool ok_shortcuts(const ShimmyGameDescriptor *desc, const char *dir, const char *bin, const char *icon,
                          bool desktop, bool menu, char *err, size_t errc, void *ud)
@@ -451,9 +436,6 @@ static const ShimmyGameDescriptor k_link_desc = {
     .title = "Link Test",
     .version = "1.0.0",
     .accent_rgb = 0xE11D48u,
-    .media_label = "ROM files",
-    .media_filter = "*.z64",
-    .validate_media = ok_validate,
     .register_shortcuts = ok_shortcuts,
 };
 
@@ -468,8 +450,6 @@ typedef struct {
     int closes;
     int hand_on;
     int hand_off;
-    int wait_parse_at; /* The event index held until the Parsing bar shows full. */
-    bool parse_seen;
 } WizardScript;
 
 static WizardScript g_ws;
@@ -490,8 +470,6 @@ static bool ws_dispatch(ShimmyLinuxWindow *w)
     if (g_ws.next < g_ws.count) {
         if (g_ws.next == g_ws.wait_at && !g_ws.finish_seen)
             return true;
-        if (g_ws.next == g_ws.wait_parse_at && !g_ws.parse_seen)
-            return true;
         w->on_event(w->userdata, &g_ws.events[g_ws.next++]);
         return true;
     }
@@ -506,12 +484,6 @@ static bool ws_present(ShimmyLinuxWindow *w, const uint8_t *rgba, int width, int
 {
     (void)w;
     g_ws.presents++;
-    /* Parsing is done when its one overall bar is filled at the right end of the track. */
-    if (width > 40 && height > 90) {
-        const uint8_t *bp = rgba + ((size_t)(height - 68 - 16 - 20 + 10) * (size_t)width + (size_t)(width - 42)) * 4u;
-        if (bp[0] == 0xE1 && bp[1] == 0x1D && bp[2] == 0x48)
-            g_ws.parse_seen = true;
-    }
     int ux = g_ws.link.x;
     int uy = g_ws.link.y;
     if (ux >= 0 && uy >= 0 && ux < width && uy < height) {
@@ -593,7 +565,7 @@ static ShimmyLinuxEvent ws_click(int x, int y)
     return ev;
 }
 
-/* Types a media path, walks the wizard through a real install on the worker thread, then clicks
+/* Edits the install folder, walks the wizard through a real install on the worker thread, then clicks
  * the support link on the Finish screen. The opener seam records the browser request. */
 static void test_session_support_link(void)
 {
@@ -622,14 +594,13 @@ static void test_session_support_link(void)
     check(g_ws.link.x > 0, "the Finish frame has a support link rect");
 
     int n = 0;
-    g_ws.events[n++] = ws_key(SHIMMY_KEY_TAB);
+    g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Install Options */
+    g_ws.events[n++] = ws_key(SHIMMY_KEY_TAB);    /* focuses the folder field */
     g_ws.events[n].type = SHIMMY_LEV_TEXT;
-    snprintf(g_ws.events[n++].text, sizeof g_ws.events[0].text, "a.z64");
-    g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* validates the typed media */
+    snprintf(g_ws.events[n++].text, sizeof g_ws.events[0].text, "-ab");
+    g_ws.events[n++] = ws_key(SHIMMY_KEY_BACKSPACE);
+    g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* takes the typed folder */
     g_ws.events[n++] = ws_click(5, 5);            /* clears the field focus */
-    g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Parsing */
-    g_ws.wait_parse_at = n;
-    g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Install Options once the parse ends */
     g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Install */
     g_ws.wait_at = n;
     g_ws.events[n++] = ws_motion(g_ws.link.x + g_ws.link.w / 2, g_ws.link.y + g_ws.link.h / 2);
@@ -655,6 +626,10 @@ static void test_session_support_link(void)
     check(g_ws.hand_on == 1 && g_ws.hand_off == 1,
           "the pointer turns into a hand over the badge and back to the arrow off it");
     check(g_ws.closes == 1, "the session closed its window once");
+    char typed[600], version[32];
+    snprintf(typed, sizeof typed, "%s/linktest-a", data_home);
+    check(shimmy_read_version_file(typed, version, sizeof version) && strcmp(version, "1.0.0") == 0,
+          "the game went into the folder that was typed");
 
     shimmy_fs_remove_tree(data_home, NULL, 0);
     unsetenv("XDG_DATA_HOME");

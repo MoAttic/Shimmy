@@ -5,7 +5,7 @@
 #   Linux    <Product>-<Version>-Linux-x86_64-Portable.tar.gz
 #
 # The archive holds four files at its top level: the clean game binary, portable.txt, README.txt
-# and LICENSE. portable.txt beside the binary makes the game extract and save in that folder.
+# and LICENSE. portable.txt beside the binary makes the game keep everything in that folder.
 #
 # Two ways in, one file:
 #   include() it, then call shimmy_add_portable_archive(...) from a build.
@@ -116,7 +116,6 @@ function(shimmy_portable_archive_build)
 "${title} ${VERSION} Portable
 
 Run ${binary_name}. portable.txt sits beside it, so the game keeps everything in this folder.
-On the first run the game looks here for your own game media and extracts it beside the binary.
 Saves and settings stay in the user folder. Delete portable.txt to use the per-user folders instead.
 Keep your saves when you update: unpack the new archive over this folder.
 ")

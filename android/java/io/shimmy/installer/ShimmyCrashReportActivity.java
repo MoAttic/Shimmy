@@ -75,7 +75,6 @@ public final class ShimmyCrashReportActivity extends Activity {
         scroll.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        /* A plain report card: no setup header, so the screen never looks like setup. */
         LinearLayout body = ui.cardLayout();
         body.addView(ui.text(title + " closed unexpectedly", 19, ui.primaryText(), true));
         if (!version.isEmpty()) {
