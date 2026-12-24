@@ -380,32 +380,32 @@ int main(void)
     check(!shimmy_desktop_shortcut_stem("", stem, sizeof stem), "an empty title names no shortcut");
 
     /* 4. Argument-free shortcut validation and .desktop generation */
-    check(shimmy_desktop_validate_clean_exec("/opt/games/sample/sample_game", err, sizeof err),
+    check(shimmy_desktop_validate_clean_exec("/games/sample/sample_game", err, sizeof err),
           "clean binary path accepted");
-    check(!shimmy_desktop_validate_clean_exec("/opt/games/sample/sample_game --user-dir /tmp", err, sizeof err),
+    check(!shimmy_desktop_validate_clean_exec("/games/sample/sample_game --user-dir /tmp", err, sizeof err),
           "flag argument rejected");
-    check(!shimmy_desktop_validate_clean_exec("/opt/games/sample/sample_game -fullscreen", err, sizeof err),
+    check(!shimmy_desktop_validate_clean_exec("/games/sample/sample_game -fullscreen", err, sizeof err),
           "short flag rejected");
-    check(!shimmy_desktop_validate_clean_exec("/opt/games/sample/sample_game %u", err, sizeof err),
+    check(!shimmy_desktop_validate_clean_exec("/games/sample/sample_game %u", err, sizeof err),
           "desktop field code rejected");
 
     char desktop_path[640];
     snprintf(desktop_path, sizeof desktop_path, "%s/sample.desktop", tmp_root);
     check(shimmy_desktop_write_linux_desktop_entry(desktop_path, &single_desc,
-                                                   "/opt/games/sample/sample_game",
-                                                   "/opt/games/sample",
+                                                   "/games/sample/sample_game",
+                                                   "/games/sample",
                                                    "sample", err, sizeof err),
           "write clean .desktop file");
     char desktop_text[1024];
     check(read_text_file(desktop_path, desktop_text, sizeof desktop_text), "read .desktop file");
-    check(strstr(desktop_text, "Exec=/opt/games/sample/sample_game\n") != NULL,
+    check(strstr(desktop_text, "Exec=/games/sample/sample_game\n") != NULL,
           "Exec has exact binary path with zero arguments");
     check(strstr(desktop_text, "--") == NULL, "zero flags in .desktop file");
 
     /* Reject writing .desktop with flags */
     check(!shimmy_desktop_write_linux_desktop_entry(desktop_path, &single_desc,
-                                                    "/opt/games/sample/sample_game --user-dir /home/u",
-                                                    "/opt/games/sample",
+                                                    "/games/sample/sample_game --user-dir /players/u",
+                                                    "/games/sample",
                                                     "sample", err, sizeof err),
           "refuse .desktop with flags");
 

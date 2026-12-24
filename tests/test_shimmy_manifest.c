@@ -412,8 +412,8 @@ static void test_manifest_roundtrip_and_refusals(void)
         "{\"manifest_format\": 1, \"game_id\": \"\\ud800\"}",
         "{\"manifest_format\": 1, \"future\": oops}",
         "{\"manifest_format\": 1, \"future\": }",
-        "{\"manifest_format\": 1, \"packs\": [{\"edition_key\": "
-        "\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\"}]}",
+        ("{\"manifest_format\": 1, \"packs\": [{\"edition_key\": "
+         "\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\"}]}"),
     };
     for (size_t i = 0; i < sizeof refused / sizeof refused[0]; ++i) {
         put(p, refused[i]);

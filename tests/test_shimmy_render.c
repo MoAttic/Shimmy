@@ -91,9 +91,9 @@ int main(void)
     snprintf(st.media_path, sizeof st.media_path, "/media/example.z64");
     st.media_valid = true;
     snprintf(st.media_status, sizeof st.media_status, "Verified: North America (US)");
-    snprintf(st.install_dir, sizeof st.install_dir, "/home/user/.local/share/render-test");
+    snprintf(st.install_dir, sizeof st.install_dir, "/players/user/.local/share/render-test");
     snprintf(st.installed_binary_path, sizeof st.installed_binary_path,
-             "/home/user/.local/share/render-test/render-test");
+             "/players/user/.local/share/render-test/render-test");
 
     uint64_t step_hashes[SHIMMY_STEP_COUNT];
     ShimmyRenderOptions opts = {SHIMMY_CTRL_NEXT, SHIMMY_CTRL_NONE};
@@ -102,7 +102,7 @@ int main(void)
     for (int i = 0; i < (int)SHIMMY_STEP_COUNT; ++i) {
         st.step = (ShimmyWizardStep)i;
         if (st.step == SHIMMY_STEP_PARSING) {
-            snprintf(st.media_path, sizeof st.media_path, "/home/user/render_us.z64");
+            snprintf(st.media_path, sizeof st.media_path, "/players/user/render_us.z64");
             shimmy_wizard_parse_reset(&st);
             shimmy_wizard_parse_step(&st);
             shimmy_wizard_parse_step(&st);

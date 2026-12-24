@@ -73,7 +73,7 @@ static void test_portable_resolution(const char *scratch)
     check(shimmy_paths_write_portable_marker(dir, NULL, 0), "portable marker written");
 
     /* Portable ignores every OS location, even when they are set. */
-    ShimmyPathEnv env = {"/home/player", "/home/player/data", "/home/player/state", "C:\\Users\\player\\AppData\\Local", NULL, NULL};
+    ShimmyPathEnv env = {"/players/player", "/players/player/data", "/players/player/state", "C:\\Users\\player\\AppData\\Local", NULL, NULL};
     ShimmyPaths p;
     char err[256];
     check(shimmy_paths_resolve_with(&k_desc, dir, &env, &p, err, sizeof err), "portable resolves");
@@ -116,21 +116,21 @@ static void test_standard_resolution(const char *scratch)
     check(!shimmy_paths_resolve_with(&k_desc, dir, &none, &p, err, sizeof err), "no LOCALAPPDATA is refused");
     check(strstr(err, "LOCALAPPDATA") != NULL, "refusal names LOCALAPPDATA");
 #else
-    ShimmyPathEnv env = {"/home/player", NULL, NULL, NULL, NULL, NULL};
+    ShimmyPathEnv env = {"/players/player", NULL, NULL, NULL, NULL, NULL};
     check(shimmy_paths_resolve_with(&k_desc, dir, &env, &p, err, sizeof err), "standard resolves from HOME");
     check(p.mode == SHIMMY_INSTALL_STANDARD, "standard mode");
-    check_str(p.user_dir, "/home/player/.local/share/example-game", "HOME data folder");
-    check_str(p.crash_dir, "/home/player/.local/share/example-game/crashes", "HOME unified crash folder");
+    check_str(p.user_dir, "/players/player/.local/share/example-game", "HOME data folder");
+    check_str(p.crash_dir, "/players/player/.local/share/example-game/crashes", "HOME unified crash folder");
 
-    ShimmyPathEnv xdg = {"/home/player", "/xdg/data/", "/xdg/state", NULL, NULL, NULL};
+    ShimmyPathEnv xdg = {"/players/player", "/xdg/data/", "/xdg/state", NULL, NULL, NULL};
     check(shimmy_paths_resolve_with(&k_desc, dir, &xdg, &p, err, sizeof err), "standard resolves from XDG");
     check_str(p.user_dir, "/xdg/data/example-game", "XDG_DATA_HOME user folder");
     check_str(p.crash_dir, "/xdg/data/example-game/crashes", "XDG_DATA_HOME unified crash folder");
 
-    ShimmyPathEnv relative = {"/home/player", "relative/data", "relative/state", NULL, NULL, NULL};
+    ShimmyPathEnv relative = {"/players/player", "relative/data", "relative/state", NULL, NULL, NULL};
     check(shimmy_paths_resolve_with(&k_desc, dir, &relative, &p, err, sizeof err), "relative XDG resolves");
-    check_str(p.user_dir, "/home/player/.local/share/example-game", "relative XDG_DATA_HOME is ignored");
-    check_str(p.crash_dir, "/home/player/.local/share/example-game/crashes", "relative XDG crash folder falls back to HOME");
+    check_str(p.user_dir, "/players/player/.local/share/example-game", "relative XDG_DATA_HOME is ignored");
+    check_str(p.crash_dir, "/players/player/.local/share/example-game/crashes", "relative XDG crash folder falls back to HOME");
 
     ShimmyPathEnv none = {NULL, NULL, NULL, NULL, NULL, NULL};
     check(!shimmy_paths_resolve_with(&k_desc, dir, &none, &p, err, sizeof err), "no HOME and no XDG is refused");
@@ -152,7 +152,7 @@ static void test_user_root_precedence(const char *scratch)
 
     ShimmyPathEnv env;
     memset(&env, 0, sizeof env);
-    env.home = "/home/player";
+    env.home = "/players/player";
     env.xdg_data_home = "/xdg/data";
     env.xdg_state_home = "/xdg/state";
     env.local_app_data = "C:\\Users\\player\\AppData\\Local";
@@ -214,7 +214,7 @@ static void test_user_root_trailing_slashes(const char *scratch)
     check(shimmy_desktop_mkdir_p(dir, NULL, 0), "slashes folder created");
     ShimmyPathEnv env;
     memset(&env, 0, sizeof env);
-    env.home = "/home/player";
+    env.home = "/players/player";
 
     env.launcher_data = "/rl/data///";
     check(shimmy_paths_resolve_user_with(&k_desc, dir, NULL, &env, &p, err, sizeof err), "slashed launcher resolves");
@@ -254,7 +254,7 @@ static void test_user_root_empty_and_unset(const char *scratch)
     check(shimmy_paths_write_portable_marker(dir, NULL, 0), "emptyenv marker written");
     ShimmyPathEnv env;
     memset(&env, 0, sizeof env);
-    env.home = "/home/player";
+    env.home = "/players/player";
 
     env.launcher_data = "";
     check(shimmy_paths_resolve_user_with(&k_desc, dir, NULL, &env, &p, err, sizeof err), "empty launcher resolves");

@@ -51,45 +51,45 @@ typedef struct {
 
 /* Raw install paths a consumer resolves on disk. Each is valid as is. */
 static const char *const k_valid_raw[] = {
-    "/opt/games/sample/sample_game",
+    "/games/sample/sample_game",
     "sample_game",
-    "/home/u/My Games/Sample Game/sample_game",
-    "/home/u/Games/Tom & Jerry/game",
-    "/home/u/Games/Tom&Jerry/game",
-    "/home/u/Ann's Games/game",
-    "/home/u/Tom & Jerry's Big Adventure/bin/game",
-    "/home/u/Games (x86)/PROGRA~1/game#2",
-    "/home/u/what?/star*/game",
-    "/home/u/back\\slash/game",
+    "/players/u/My Games/Sample Game/sample_game",
+    "/players/u/Games/Tom & Jerry/game",
+    "/players/u/Games/Tom&Jerry/game",
+    "/players/u/Ann's Games/game",
+    "/players/u/Tom & Jerry's Big Adventure/bin/game",
+    "/players/u/Games (x86)/PROGRA~1/game#2",
+    "/players/u/what?/star*/game",
+    "/players/u/back\\slash/game",
     "C:\\Program Files (x86)\\Sample Game\\sample.exe",
     "C:\\Users\\Ann's PC\\AppData\\Local\\Tom & Jerry\\game.exe",
-    "/opt/100%/game",
-    "/opt/50%-off/game",
-    "/opt/a-b/game-x",
-    "/home/u/Gr\xC3\xBC\xC3\x9F" "e/\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0/game",
-    "/home/u/\xF0\x9F\x8E\xAE Games/caf\xC3\xA9 game",
+    "/games/100%/game",
+    "/games/50%-off/game",
+    "/games/a-b/game-x",
+    ("/players/u/Gr\xC3\xBC\xC3\x9F" "e/\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0/game"),
+    "/players/u/\xF0\x9F\x8E\xAE Games/caf\xC3\xA9 game",
 };
 
 /* Desktop Entry Exec values with one quoted argument, as written after "Exec=". */
 static const ExecCase k_valid_quoted[] = {
-    {"\"/home/u/My Games/game\"", "/home/u/My Games/game"},
-    {"\"/home/u/Tom & Jerry's/game\"", "/home/u/Tom & Jerry's/game"},
-    {"\"/opt/semi;colon|pipe<lt>gt/game\"", "/opt/semi;colon|pipe<lt>gt/game"},
+    {"\"/players/u/My Games/game\"", "/players/u/My Games/game"},
+    {"\"/players/u/Tom & Jerry's/game\"", "/players/u/Tom & Jerry's/game"},
+    {"\"/games/semi;colon|pipe<lt>gt/game\"", "/games/semi;colon|pipe<lt>gt/game"},
     /* Unambiguous file form of an escaped double quote: \\" */
-    {"\"/home/u/The \\\\\"Best\\\\\" Game/game\"", "/home/u/The \"Best\" Game/game"},
+    {"\"/players/u/The \\\\\"Best\\\\\" Game/game\"", "/players/u/The \"Best\" Game/game"},
     /* Quoting rule form straight from the spec text: \" */
-    {"\"/home/u/The \\\"Best\\\" Game/game\"", "/home/u/The \"Best\" Game/game"},
+    {"\"/players/u/The \\\"Best\\\" Game/game\"", "/players/u/The \"Best\" Game/game"},
     /* A literal backslash is four backslashes in the file. */
-    {"\"/opt/back\\\\\\\\slash/game\"", "/opt/back\\slash/game"},
+    {"\"/games/back\\\\\\\\slash/game\"", "/games/back\\slash/game"},
     {"\"C:\\\\\\\\Games\\\\\\\\Tom & Jerry\\\\\\\\game.exe\"", "C:\\Games\\Tom & Jerry\\game.exe"},
-    {"\"/opt/\\\\$HOME/game\"", "/opt/$HOME/game"},
-    {"\"/opt/\\\\`tick\\\\`/game\"", "/opt/`tick`/game"},
-    {"\"/opt/100%%/game\"", "/opt/100%/game"},
-    {"\"/opt/100%%free/game\"", "/opt/100%free/game"},
-    {"\"/opt/My\\sGames/game\"", "/opt/My Games/game"},
-    {"\"/home/u/\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0 & Ann's/game\"",
-     "/home/u/\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0 & Ann's/game"},
-    {"\"/opt/games/sample/sample_game\"", "/opt/games/sample/sample_game"},
+    {"\"/games/\\\\$HOME/game\"", "/games/$HOME/game"},
+    {"\"/games/\\\\`tick\\\\`/game\"", "/games/`tick`/game"},
+    {"\"/games/100%%/game\"", "/games/100%/game"},
+    {"\"/games/100%%free/game\"", "/games/100%free/game"},
+    {"\"/games/My\\sGames/game\"", "/games/My Games/game"},
+    {"\"/players/u/\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0 & Ann's/game\"",
+     "/players/u/\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0 & Ann's/game"},
+    {"\"/games/sample/sample_game\"", "/games/sample/sample_game"},
 };
 
 static const char *const k_rejected[] = {
@@ -97,72 +97,72 @@ static const char *const k_rejected[] = {
     "",
     "\"\"",
     /* Extra arguments and flags, raw */
-    "/opt/games/sample/sample_game --install",
-    "/opt/games/sample/sample_game --user-dir /tmp",
-    "/opt/games/sample/sample_game -fullscreen",
-    "/opt/games/sample/sample_game ",
-    " /opt/games/sample/sample_game",
+    "/games/sample/sample_game --install",
+    "/games/sample/sample_game --user-dir /tmp",
+    "/games/sample/sample_game -fullscreen",
+    "/games/sample/sample_game ",
+    " /games/sample/sample_game",
     /* Extra arguments and flags after a quoted executable */
-    "\"/opt/games/sample/sample_game\" --install",
-    "\"/opt/games/sample/sample_game\" -x",
-    "\"/opt/games/sample/sample_game\" \"--install\"",
-    "\"/opt/games/sample/sample_game\"\"--install\"",
-    "\"/opt/games/sample/sample_game\" ",
-    "\"/opt/games/sample/sample_game\" %u",
-    "\"/opt/games/sample/sample_game\" extra",
-    "\"/opt/games/sample/sample_game --install\"",
-    "\" /opt/games/sample/sample_game\"",
-    "\"/opt/games/sample/sample_game\\s\"",
+    "\"/games/sample/sample_game\" --install",
+    "\"/games/sample/sample_game\" -x",
+    "\"/games/sample/sample_game\" \"--install\"",
+    "\"/games/sample/sample_game\"\"--install\"",
+    "\"/games/sample/sample_game\" ",
+    "\"/games/sample/sample_game\" %u",
+    "\"/games/sample/sample_game\" extra",
+    "\"/games/sample/sample_game --install\"",
+    "\" /games/sample/sample_game\"",
+    "\"/games/sample/sample_game\\s\"",
     /* Field codes */
-    "/opt/games/sample/sample_game %u",
-    "/opt/games/sample/sample_game %F",
-    "/opt/games/sample/sample_game%f",
-    "/opt/%k/game",
-    "\"/opt/games/sample/sample_game%u\"",
-    "\"/opt/%f/game\"",
-    "\"/opt/100%/game\"",
-    "\"/opt/games/sample/sample_game%\"",
+    "/games/sample/sample_game %u",
+    "/games/sample/sample_game %F",
+    "/games/sample/sample_game%f",
+    "/games/%k/game",
+    "\"/games/sample/sample_game%u\"",
+    "\"/games/%f/game\"",
+    "\"/games/100%/game\"",
+    "\"/games/sample/sample_game%\"",
     /* Unescaped quotes */
-    "/opt/My \"Best\" Game/game",
-    "/opt/games/sample/sample_game\"",
-    "\"/opt/games/sample/sample_game",
-    "\"/opt/a\"b\"",
-    "\"/opt/a\" \"b\"",
-    "\"/opt/games/sample/sample_game\\\"",
-    "\"/opt/games/sample/sample_game\\\\\"",
+    "/games/My \"Best\" Game/game",
+    "/games/sample/sample_game\"",
+    "\"/games/sample/sample_game",
+    "\"/games/a\"b\"",
+    "\"/games/a\" \"b\"",
+    "\"/games/sample/sample_game\\\"",
+    "\"/games/sample/sample_game\\\\\"",
     /* Unescaped shell reserved characters */
-    "/opt/game;id",
-    "/opt/game|id",
-    "/opt/$(id)/game",
-    "/opt/`id`/game",
-    "/opt/game>out",
-    "/opt/game<in",
-    "\"/opt/$(id)/game\"",
-    "\"/opt/`id`/game\"",
+    "/games/game;id",
+    "/games/game|id",
+    "/games/$(id)/game",
+    "/games/`id`/game",
+    "/games/game>out",
+    "/games/game<in",
+    "\"/games/$(id)/game\"",
+    "\"/games/`id`/game\"",
     /* Invalid escapes inside the quotes */
-    "\"/opt/a\\qb/game\"",
-    "\"/opt/a\\\\qb/game\"",
+    "\"/games/a\\qb/game\"",
+    "\"/games/a\\\\qb/game\"",
     /* Control characters, raw and through string escapes */
-    "/opt/ga\nme",
-    "/opt/ga\rme",
-    "/opt/ga\tme",
-    "/opt/ga\x01me",
-    "/opt/ga\x1bme",
-    "/opt/ga\x7fme",
-    "\"/opt/ga\nme\"",
-    "\"/opt/ga\\nme\"",
-    "\"/opt/ga\\tme\"",
-    "\"/opt/ga\\rme\"",
-    "\"/opt/game\"\n--install",
+    "/games/ga\nme",
+    "/games/ga\rme",
+    "/games/ga\tme",
+    "/games/ga\x01me",
+    "/games/ga\x1bme",
+    "/games/ga\x7fme",
+    "\"/games/ga\nme\"",
+    "\"/games/ga\\nme\"",
+    "\"/games/ga\\tme\"",
+    "\"/games/ga\\rme\"",
+    "\"/games/game\"\n--install",
     /* Equal sign is not allowed in a Desktop Entry executable path */
-    "/opt/key=value/game",
-    "\"/opt/key=value/game\"",
+    "/games/key=value/game",
+    "\"/games/key=value/game\"",
     /* Invalid UTF-8 */
-    "/opt/\xC3\x28/game",
-    "/opt/\xC0\xAF/game",
-    "/opt/\xED\xA0\x80/game",
-    "/opt/\xF5\x80\x80\x80/game",
-    "/opt/\xE3\x82/game",
+    "/games/\xC3\x28/game",
+    "/games/\xC0\xAF/game",
+    "/games/\xED\xA0\x80/game",
+    "/games/\xF5\x80\x80\x80/game",
+    "/games/\xE3\x82/game",
 };
 
 static void test_validate_and_decode(void)
@@ -198,9 +198,9 @@ static void test_validate_and_decode(void)
               "rejected decode leaves an empty path", in);
     }
 
-    check(!shimmy_desktop_exec_to_path("/opt/games/sample/sample_game", path, 8, err, sizeof err),
+    check(!shimmy_desktop_exec_to_path("/games/sample/sample_game", path, 8, err, sizeof err),
           "decode refuses a short buffer", "cap 8");
-    check(!shimmy_desktop_exec_to_path("\"/opt/games/sample/sample_game\"", path, 8, err, sizeof err),
+    check(!shimmy_desktop_exec_to_path("\"/games/sample/sample_game\"", path, 8, err, sizeof err),
           "quoted decode refuses a short buffer", "cap 8");
 }
 
@@ -210,17 +210,17 @@ typedef struct {
 } FormatCase;
 
 static const FormatCase k_format[] = {
-    {"/opt/games/sample/sample_game", "/opt/games/sample/sample_game"},
-    {"/opt/a-b_c.d/game+1", "/opt/a-b_c.d/game+1"},
-    {"/home/u/My Games/game", "\"/home/u/My Games/game\""},
-    {"/home/u/Tom & Jerry's/game", "\"/home/u/Tom & Jerry's/game\""},
-    {"/home/u/Games (x86)/game", "\"/home/u/Games (x86)/game\""},
-    {"/home/u/back\\slash/game", "\"/home/u/back\\\\\\\\slash/game\""},
-    {"/opt/100%/game", "\"/opt/100%%/game\""},
-    {"\"/home/u/The \\\"Best\\\" Game/game\"", "\"/home/u/The \\\\\"Best\\\\\" Game/game\""},
-    {"\"/opt/\\\\$HOME/\\\\`x\\\\`/game\"", "\"/opt/\\\\$HOME/\\\\`x\\\\`/game\""},
-    {"\"/opt/games/sample/sample_game\"", "/opt/games/sample/sample_game"},
-    {"/home/u/\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0/game", "/home/u/\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0/game"},
+    {"/games/sample/sample_game", "/games/sample/sample_game"},
+    {"/games/a-b_c.d/game+1", "/games/a-b_c.d/game+1"},
+    {"/players/u/My Games/game", "\"/players/u/My Games/game\""},
+    {"/players/u/Tom & Jerry's/game", "\"/players/u/Tom & Jerry's/game\""},
+    {"/players/u/Games (x86)/game", "\"/players/u/Games (x86)/game\""},
+    {"/players/u/back\\slash/game", "\"/players/u/back\\\\\\\\slash/game\""},
+    {"/games/100%/game", "\"/games/100%%/game\""},
+    {"\"/players/u/The \\\"Best\\\" Game/game\"", "\"/players/u/The \\\\\"Best\\\\\" Game/game\""},
+    {"\"/games/\\\\$HOME/\\\\`x\\\\`/game\"", "\"/games/\\\\$HOME/\\\\`x\\\\`/game\""},
+    {"\"/games/sample/sample_game\"", "/games/sample/sample_game"},
+    {"/players/u/\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0/game", "/players/u/\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0/game"},
 };
 
 static void test_format(void)
@@ -262,7 +262,7 @@ static void test_format(void)
         check(!shimmy_desktop_format_exec(in, exec, sizeof exec, err, sizeof err) && exec[0] == '\0',
               "format refuses a rejected input", in);
     }
-    check(!shimmy_desktop_format_exec("/home/u/My Games/game", exec, 10, err, sizeof err) && exec[0] == '\0',
+    check(!shimmy_desktop_format_exec("/players/u/My Games/game", exec, 10, err, sizeof err) && exec[0] == '\0',
           "format refuses a short buffer", "cap 10");
 }
 
@@ -279,33 +279,33 @@ static void test_desktop_entry(const char *tmp_root)
     snprintf(desktop_path, sizeof desktop_path, "%s/quoted.desktop", tmp_root);
 
     check(shimmy_desktop_write_linux_desktop_entry(desktop_path, &desc,
-                                                   "/home/u/Tom & Jerry's Games/back\\slash 100%/game",
-                                                   "/home/u/Tom & Jerry's Games/back\\slash 100%",
+                                                   "/players/u/Tom & Jerry's Games/back\\slash 100%/game",
+                                                   "/players/u/Tom & Jerry's Games/back\\slash 100%",
                                                    "sample", err, sizeof err),
           "write .desktop for a raw path with reserved characters", err);
     check(read_text_file(desktop_path, text, sizeof text), "read .desktop", desktop_path);
-    check(strstr(text, "\nExec=\"/home/u/Tom & Jerry's Games/back\\\\\\\\slash 100%%/game\"\n") != NULL,
+    check(strstr(text, "\nExec=\"/players/u/Tom & Jerry's Games/back\\\\\\\\slash 100%%/game\"\n") != NULL,
           "Exec is one quoted argument with spec escapes", text);
-    check(strstr(text, "\nPath=/home/u/Tom & Jerry's Games/back\\\\slash 100%\n") != NULL,
+    check(strstr(text, "\nPath=/players/u/Tom & Jerry's Games/back\\\\slash 100%\n") != NULL,
           "Path gets string escapes", text);
     check(strstr(text, "\nName=Sample\\nExec=/bin/false\n") != NULL, "Name newline is escaped", text);
     check(strstr(text, "\nExec=/bin/false") == NULL, "Name cannot inject an Exec key", text);
 
     check(shimmy_desktop_write_linux_desktop_entry(desktop_path, &desc,
-                                                   "\"/home/u/The \\\\\"Best\\\\\" Game/game\"",
+                                                   "\"/players/u/The \\\\\"Best\\\\\" Game/game\"",
                                                    NULL, NULL, err, sizeof err),
           "write .desktop for a quoted Exec value", err);
     check(read_text_file(desktop_path, text, sizeof text), "read .desktop", desktop_path);
-    check(strstr(text, "\nExec=\"/home/u/The \\\\\"Best\\\\\" Game/game\"\n") != NULL,
+    check(strstr(text, "\nExec=\"/players/u/The \\\\\"Best\\\\\" Game/game\"\n") != NULL,
           "quoted Exec value written in the unambiguous form", text);
     check(strstr(text, "\nIcon=sample\n") != NULL, "Icon falls back to the game id", text);
 
     check(!shimmy_desktop_write_linux_desktop_entry(desktop_path, &desc,
-                                                    "\"/home/u/Tom & Jerry's/game\" --install",
+                                                    "\"/players/u/Tom & Jerry's/game\" --install",
                                                     NULL, NULL, err, sizeof err),
           "refuse .desktop with an argument after the quoted executable", err);
     check(!shimmy_desktop_write_linux_desktop_entry(desktop_path, &desc,
-                                                    "/home/u/game %u", NULL, NULL, err, sizeof err),
+                                                    "/players/u/game %u", NULL, NULL, err, sizeof err),
           "refuse .desktop with a field code", err);
 }
 

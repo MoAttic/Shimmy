@@ -400,12 +400,12 @@ static void test_default_wayland_then_x11(void)
 static void test_portal_helpers(void)
 {
     char out[256];
-    check(shimmy_portal_uri_to_path("file:///home/a%20b/rom.z64", out, sizeof out) &&
-              strcmp(out, "/home/a b/rom.z64") == 0,
+    check(shimmy_portal_uri_to_path("file:///players/a%20b/rom.z64", out, sizeof out) &&
+              strcmp(out, "/players/a b/rom.z64") == 0,
           "file URI decodes escapes");
-    check(shimmy_portal_uri_to_path("file://localhost/srv/x", out, sizeof out) && strcmp(out, "/srv/x") == 0,
+    check(shimmy_portal_uri_to_path("file://localhost/share/x", out, sizeof out) && strcmp(out, "/share/x") == 0,
           "localhost file URI decodes");
-    check(!shimmy_portal_uri_to_path("https://example.lan/x", out, sizeof out), "non file URI is refused");
+    check(!shimmy_portal_uri_to_path("https://example.org/x", out, sizeof out), "non file URI is refused");
     check(!shimmy_portal_uri_to_path("file:///bad%2", out, sizeof out), "short escape is refused");
     check(!shimmy_portal_uri_to_path("file:///nul%00x", out, sizeof out), "NUL escape is refused");
     check(!shimmy_portal_uri_to_path("file:///long/path", out, 6), "small output is refused");

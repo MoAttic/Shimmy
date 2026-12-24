@@ -514,9 +514,9 @@ static void test_args(const char *scratch)
           "--uninstall alone opens the dialog");
 
     char *silent_keep[] = {(char *)"game", (char *)"--uninstall", (char *)"--silent", (char *)"--keep-user-data",
-                           (char *)"--install-dir", (char *)"/opt/game", NULL};
+                           (char *)"--install-dir", (char *)"/games/game", NULL};
     check(shimmy_uninstall_parse_args(6, silent_keep, &a, err, sizeof err) && a.silent && a.choice_given &&
-              a.choice == SHIMMY_UNINSTALL_KEEP_USER_DATA && strcmp(a.install_dir, "/opt/game") == 0,
+              a.choice == SHIMMY_UNINSTALL_KEEP_USER_DATA && strcmp(a.install_dir, "/games/game") == 0,
           "silent keep parses");
 
     char *eq[] = {(char *)"game", (char *)"--uninstall", (char *)"--remove-everything", (char *)"--install-dir=/x y", NULL};
