@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/shimmy-banner-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/shimmy-banner-light.png">
-    <img alt="Shimmy" src="docs/assets/shimmy-banner-light.png" width="320">
+    <img alt="Shimmy" src="docs/assets/shimmy-banner-light.png" width="380">
   </picture>
 </p>
 
