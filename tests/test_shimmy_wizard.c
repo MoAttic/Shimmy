@@ -405,6 +405,66 @@ static void test_folder_field_and_publish(const char *tmp_root)
     check(view.progress_percent == 40 && !view.launch_on_finish, "a window takes progress and keeps the launch choice");
 }
 
+/* Writes the headers of a PE program for a machine, with the PE header at offset at. */
+static void write_pe(const char *path, unsigned machine, uint32_t at)
+{
+    size_t len = (size_t)at + 6;
+    uint8_t *image = (uint8_t *)calloc(len, 1);
+    check(image != NULL, "allocate a PE header");
+    image[0] = 'M';
+    image[1] = 'Z';
+    for (int i = 0; i < 4; ++i)
+        image[0x3C + i] = (uint8_t)(at >> (8 * i));
+    image[at] = 'P';
+    image[at + 1] = 'E';
+    image[at + 4] = (uint8_t)(machine & 0xFFu);
+    image[at + 5] = (uint8_t)(machine >> 8);
+    char err[256];
+    check(shimmy_fs_write(path, image, len, err, sizeof err), "write a PE header");
+    free(image);
+}
+
+static void test_arch_switch_banner(const char *tmp_root)
+{
+    char dir[640], binary[700], err[256];
+    snprintf(dir, sizeof dir, "%s/arch", tmp_root);
+    check(shimmy_desktop_mkdir_p(dir, err, sizeof err), "mkdir arch switch");
+    ShimmyGameDescriptor desc = {.id = "archgame", .title = "Arch Game", .version = "2.0.0"};
+    check(shimmy_desktop_clean_binary_path(&desc, dir, binary, sizeof binary), "installed program path");
+    check(shimmy_program_arch(binary) == NULL, "no program, no processor");
+
+    const bool is64 = shimmy_build_arch() && strcmp(shimmy_build_arch(), "64-bit") == 0;
+    write_pe(binary, is64 ? 0x014Cu : 0x8664u, 0x2000u);
+    check(shimmy_program_arch(binary) && strcmp(shimmy_program_arch(binary), is64 ? "32-bit" : "64-bit") == 0,
+          "a late PE header is read");
+    write_pe(binary, is64 ? 0x014Cu : 0x8664u, 0x40u);
+    check(shimmy_program_arch(binary) && strcmp(shimmy_program_arch(binary), is64 ? "32-bit" : "64-bit") == 0,
+          "PE machine read");
+    check(shimmy_write_version_file(dir, "2.0.0", err, sizeof err), "seed the same version");
+
+    ShimmyWizardState st;
+    shimmy_wizard_init(&st, &desc);
+    shimmy_wizard_set_destination(&st, dir);
+    char what[128], versions[280], want[128];
+    shimmy_wizard_version_lines(&st, what, sizeof what, versions, sizeof versions);
+    snprintf(want, sizeof want, "Switch from %s to %s:", is64 ? "32-bit" : "64-bit", shimmy_build_arch());
+    check(strcmp(what, want) == 0, "the same version over another processor says the switch");
+    check(strcmp(versions, "2.0.0 -> 2.0.0") == 0, "versions sit on their own line");
+
+    check(shimmy_write_version_file(dir, "1.0.0", err, sizeof err), "seed an older version");
+    shimmy_wizard_refresh_version(&st);
+    shimmy_wizard_version_lines(&st, what, sizeof what, versions, sizeof versions);
+    snprintf(want, sizeof want, "Upgrade and switch from %s to %s:", is64 ? "32-bit" : "64-bit", shimmy_build_arch());
+    check(strcmp(what, want) == 0, "an upgrade over another processor says both");
+
+    write_pe(binary, is64 ? 0x8664u : 0x014Cu, 0x40u);
+    check(shimmy_write_version_file(dir, "2.0.0", err, sizeof err), "seed the same version again");
+    shimmy_wizard_refresh_version(&st);
+    shimmy_wizard_version_lines(&st, what, sizeof what, versions, sizeof versions);
+    check(strcmp(what, "Reinstall same version:") == 0, "the same processor reads as a reinstall");
+    shimmy_wizard_destroy(&st);
+}
+
 int main(void)
 {
     static const char tmp_root[] = MEMFS_ROOT;
@@ -486,6 +546,7 @@ int main(void)
     test_install_auto_forward(tmp_root);
     test_installer_main(tmp_root);
     test_folder_field_and_publish(tmp_root);
+    test_arch_switch_banner(tmp_root);
 
     shimmy_wizard_destroy(&st);
     memfs_stop();

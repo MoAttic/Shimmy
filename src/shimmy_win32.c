@@ -256,21 +256,19 @@ static void draw_version_badge_gdi(HDC hdc, Win32Wizard *w, RECT r)
     DeleteObject(dbr);
     DeleteObject(dpen);
 
-    char msg[256];
-    const char *lbl = w->state.version_summary.label ? w->state.version_summary.label : "Install";
-    const char *tver = (w->state.desc && w->state.desc->version) ? w->state.desc->version : "";
-    if (w->state.installed_version[0])
-        snprintf(msg, sizeof msg, "%s: %s -> %s", lbl, w->state.installed_version, tver);
-    else
-        snprintf(msg, sizeof msg, "%s: %s", lbl, tver);
-
-    wchar_t wmsg[256];
-    shimmy_win32_text(msg, wmsg, 256);
+    char what[128], versions[280];
+    shimmy_wizard_version_lines(&w->state, what, sizeof what, versions, sizeof versions);
+    wchar_t wwhat[128], wversions[280];
+    shimmy_win32_text(what, wwhat, 128);
+    shimmy_win32_text(versions, wversions, 280);
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, fg);
     SelectObject(hdc, w->font_bold);
-    RECT tr = {r.left + 36, r.top + 13, r.right - 12, r.bottom - 8};
-    DrawTextW(hdc, wmsg, -1, &tr, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+    RECT first = {r.left + 36, r.top + 6, r.right - 12, r.top + 25};
+    DrawTextW(hdc, wwhat, -1, &first, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+    SelectObject(hdc, w->font_regular);
+    RECT second = {r.left + 36, r.top + 25, r.right - 12, r.bottom - 3};
+    DrawTextW(hdc, wversions, -1, &second, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
 static void paint_wizard(HWND hwnd, Win32Wizard *w)

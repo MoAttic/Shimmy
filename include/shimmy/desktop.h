@@ -46,6 +46,13 @@ bool shimmy_desktop_clean_binary_path(const ShimmyGameDescriptor *desc,
                                       char *out_path,
                                       size_t out_cap);
 
+/* The processor a program file is built for, read from its PE or ELF header: "64-bit", "32-bit", "ARM64" or
+ * "32-bit ARM". NULL when the file cannot be read or is no program of those. */
+const char *shimmy_program_arch(const char *path);
+
+/* The processor this build runs on, in the words of shimmy_program_arch. NULL on any other. */
+const char *shimmy_build_arch(void);
+
 /* Creates directories recursively. */
 bool shimmy_desktop_mkdir_p(const char *path, char *err, size_t err_cap);
 

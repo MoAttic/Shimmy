@@ -68,11 +68,36 @@ bool shimmy_wizard_success_text(const ShimmyWizardState *state, char *out, size_
     return true;
 }
 
+void shimmy_wizard_version_lines(const ShimmyWizardState *state, char *what, size_t what_cap, char *versions,
+                                 size_t versions_cap)
+{
+    if (!state || !what || !what_cap || !versions || !versions_cap)
+        return;
+    const char *label = state->version_summary.label ? state->version_summary.label : "Install";
+    const char *target = (state->desc && state->desc->version) ? state->desc->version : "";
+    const char *from = state->installed_arch;
+    const char *to = shimmy_build_arch();
+    if (!from || !to || strcmp(from, to) == 0)
+        snprintf(what, what_cap, "%s:", label);
+    else if (state->version_summary.relation == SHIMMY_VER_SAME)
+        snprintf(what, what_cap, "Switch from %s to %s:", from, to);
+    else
+        snprintf(what, what_cap, "%s and switch from %s to %s:", label, from, to);
+    if (state->installed_version[0])
+        snprintf(versions, versions_cap, "%s -> %s", state->installed_version, target);
+    else
+        snprintf(versions, versions_cap, "%s", target);
+}
+
 void shimmy_wizard_refresh_version(ShimmyWizardState *state)
 {
     if (!state || !state->desc)
         return;
     state->installed_version[0] = '\0';
+    state->installed_arch = NULL;
+    char binary[SHIMMY_PATH_MAX];
+    if (shimmy_desktop_clean_binary_path(state->desc, state->install_dir, binary, sizeof binary))
+        state->installed_arch = shimmy_program_arch(binary);
     shimmy_read_version_file(state->install_dir, state->installed_version, sizeof state->installed_version);
     state->version_summary = shimmy_compare_versions(
         state->installed_version[0] ? state->installed_version : NULL,

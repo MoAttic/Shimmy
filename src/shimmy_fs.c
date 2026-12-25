@@ -189,6 +189,11 @@ static long read_terminated(const char *path, bool tail, char *out, size_t cap)
     return n;
 }
 
+long shimmy_fs_read_head(const char *path, void *out, size_t cap)
+{
+    return path && out && cap ? g_ops->read(path, false, out, cap) : -1;
+}
+
 long shimmy_fs_read_text(const char *path, char *out, size_t cap)
 {
     return read_terminated(path, false, out, cap);

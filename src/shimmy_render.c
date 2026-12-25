@@ -461,15 +461,10 @@ static void draw_version_badge(ShimmyRenderContext *ctx,
     ShimmyRect dot_r = {rect.x + 14, rect.y + 18, 12, 12};
     shimmy_draw_rounded_rect(rgba, w, h, dot_r, 6, 0xFF000000u | dot);
 
-    char headline[192];
-    const char *lbl = state->version_summary.label ? state->version_summary.label : "Install";
-    const char *target_ver = (state->desc && state->desc->version) ? state->desc->version : "";
-    if (state->installed_version[0]) {
-        snprintf(headline, sizeof headline, "%s: %s -> %s", lbl, state->installed_version, target_ver);
-    } else {
-        snprintf(headline, sizeof headline, "%s: %s", lbl, target_ver);
-    }
-    shimmy_draw_text(ctx, rgba, w, h, rect.x + 36, rect.y + 16, 14, text, headline, rect.w - 48);
+    char what[128], versions[280];
+    shimmy_wizard_version_lines(state, what, sizeof what, versions, sizeof versions);
+    shimmy_draw_text(ctx, rgba, w, h, rect.x + 36, rect.y + 8, 14, text, what, rect.w - 48);
+    shimmy_draw_text(ctx, rgba, w, h, rect.x + 36, rect.y + 27, 13, text, versions, rect.w - 48);
 }
 
 bool shimmy_render_wizard(ShimmyRenderContext *ctx,

@@ -75,6 +75,9 @@ bool shimmy_fs_remove_empty_dir(const char *path);
  * True when path is gone afterwards or never existed. */
 bool shimmy_fs_remove_tree(const char *path, char *err, size_t err_cap);
 
+/* Reads up to cap bytes from the start of path into out. Answers the byte count or -1. */
+long shimmy_fs_read_head(const char *path, void *out, size_t cap);
+
 /* Reads up to cap - 1 bytes into out and NUL terminates. Answers the byte count or -1. */
 long shimmy_fs_read_text(const char *path, char *out, size_t cap);
 

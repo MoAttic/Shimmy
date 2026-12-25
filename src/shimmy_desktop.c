@@ -8,6 +8,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -295,6 +296,78 @@ bool shimmy_desktop_clean_binary_path(const ShimmyGameDescriptor *desc,
     return shimmy_fs_join(out_path, out_cap, install_dir, exe_name);
 #else
     return shimmy_fs_join(out_path, out_cap, install_dir, exe);
+#endif
+}
+
+/* The words for a PE machine or an ELF e_machine value. */
+static const char *arch_words(uint32_t pe_machine, uint32_t elf_machine)
+{
+    if (pe_machine == 0x8664u || elf_machine == 62u)
+        return "64-bit";
+    if (pe_machine == 0x014Cu || elf_machine == 3u)
+        return "32-bit";
+    if (pe_machine == 0xAA64u || elf_machine == 183u)
+        return "ARM64";
+    if (pe_machine == 0x01C4u || elf_machine == 40u)
+        return "32-bit ARM";
+    return NULL;
+}
+
+static uint32_t read_le(const unsigned char *bytes, int count)
+{
+    uint32_t value = 0;
+    for (int i = count - 1; i >= 0; --i)
+        value = (value << 8) | bytes[i];
+    return value;
+}
+
+/* The machine of the PE header at offset at, within the first n bytes of an image. */
+static const char *pe_arch(const unsigned char *image, size_t n, uint32_t at)
+{
+    if (n < (size_t)at + 6 || memcmp(image + at, "PE\0\0", 4) != 0)
+        return NULL;
+    return arch_words(read_le(image + at + 4, 2), 0);
+}
+
+const char *shimmy_program_arch(const char *path)
+{
+    unsigned char head[1024];
+    long got = shimmy_fs_read_head(path, head, sizeof head);
+    if (got < 20)
+        return NULL;
+    size_t n = (size_t)got;
+    if (memcmp(head, "\177ELF", 4) == 0)
+        return head[5] == 1 ? arch_words(0, read_le(head + 18, 2)) : NULL;
+    if (n < 64 || memcmp(head, "MZ", 2) != 0)
+        return NULL;
+    uint32_t at = read_le(head + 0x3C, 4);
+    if (at >= 0x100000u)
+        return NULL;
+    size_t need = (size_t)at + 6;
+    if (need <= sizeof head)
+        return pe_arch(head, n, at);
+    /* The file calls read from the start only, so a late PE header needs the whole prefix. */
+    unsigned char *image = (unsigned char *)malloc(need);
+    if (!image)
+        return NULL;
+    long whole = shimmy_fs_read_head(path, image, need);
+    const char *arch = whole > 0 ? pe_arch(image, (size_t)whole, at) : NULL;
+    free(image);
+    return arch;
+}
+
+const char *shimmy_build_arch(void)
+{
+#if defined(__x86_64__) || defined(_M_X64)
+    return "64-bit";
+#elif defined(__i386__) || defined(_M_IX86)
+    return "32-bit";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    return "ARM64";
+#elif defined(__arm__) || defined(_M_ARM)
+    return "32-bit ARM";
+#else
+    return NULL;
 #endif
 }
 

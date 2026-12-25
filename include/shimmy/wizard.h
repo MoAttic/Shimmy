@@ -34,6 +34,8 @@ typedef struct {
 
     char installed_version[128];
     ShimmyVersionSummary version_summary;
+    /* The processor the program now in install_dir is built for (shimmy_program_arch), NULL without one. */
+    const char *installed_arch;
 
     int progress_percent;
     char progress_stage[256];
@@ -57,6 +59,12 @@ void shimmy_wizard_welcome_text(const ShimmyWizardState *state, char *out, size_
 /* Writes "<title> has been successfully installed." on a successful Finish and answers true.
  * Any other screen writes an empty string and answers false. Steps carry no subtitle. */
 bool shimmy_wizard_success_text(const ShimmyWizardState *state, char *out, size_t out_cap);
+
+/* The two lines of the Install Options version banner: what the install does, then the versions. An install over a
+ * program built for another processor says the switch, "Switch from 64-bit to 32-bit:", in place of a reinstall and
+ * after any other change. */
+void shimmy_wizard_version_lines(const ShimmyWizardState *state, char *what, size_t what_cap, char *versions,
+                                 size_t versions_cap);
 
 void shimmy_wizard_set_destination(ShimmyWizardState *state, const char *install_dir);
 
