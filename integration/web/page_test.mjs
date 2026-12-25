@@ -154,6 +154,11 @@ const inboxFile = (name) => `navigator.storage.getDirectory().then((d) => d.getD
 const visible = (card) => `document.querySelector(".shimmy-${card}")?.hidden === false`;
 const crashText = `document.querySelector(".shimmy-crash").innerText`;
 
+/* The game loop keeps printing behind the crash card, so passing output does not show a healthy page. */
+async function noCrash(browser) {
+  assert(!(await browser.evaluate(visible("crash"))), await browser.evaluate(crashText));
+}
+
 async function standalone(browser, api) {
   await browser.open("/game/index.html?stay");
   await browser.said("SMOKE PASS");
@@ -217,6 +222,7 @@ async function standalone(browser, api) {
   const zip = await readFile(join(scratch, guid), "latin1");
   assert(zip.startsWith("PK\x03\x04") && zip.includes("settings") && zip.includes("count=7"));
   assert(!zip.includes("big.bin"));
+  await noCrash(browser);
 
   /* The files are there on the next visit. An unfinished one is gone. */
   await browser.evaluate(`navigator.storage.getDirectory().then((d) => d.getDirectoryHandle("inbox"))
@@ -249,7 +255,7 @@ async function embedded(browser) {
   /* An error of the outer page is not the game's. */
   await browser.evaluate(`setTimeout(() => { throw new Error("outer"); })`);
   await browser.said("outer");
-  assert(!(await browser.evaluate(visible("crash"))));
+  await noCrash(browser);
   await assert.rejects(browser.evaluate(`host.addFiles([new File(["x"], "x.bin")])`), /no inbox/);
 }
 
@@ -270,11 +276,15 @@ async function refusals(browser) {
 }
 
 const software = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"];
+/* A WebGPU canvas needs SwiftShader as the Vulkan driver too. With ANGLE alone Chromium cannot always
+ * back the swap chain texture, and then it loses the device. */
+const webgpu = ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader",
+  "--enable-features=Vulkan", "--use-vulkan=swiftshader"];
 try {
   /* Without a GPU, Chromium still has navigator.gpu but no adapter. The host has to see the difference. */
   for (const [api, flags] of [
     ["webgl2", []],
-    ["webgpu", ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"]],
+    ["webgpu", webgpu],
   ]) {
     const browser = await Browser.launch(join(scratch, api), [...software, ...flags]);
     try {
