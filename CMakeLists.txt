@@ -57,6 +57,12 @@ if(SHIMMY_BUILD_RUNTIME)
     else()
         target_link_libraries(shimmy_runtime PUBLIC SDL3::SDL3-static)
     endif()
+    # The controller table comes from MoTech, whose headers are C23.
+    if(NOT TARGET motech_prompt)
+        include(cmake/ShimmyMoTech.cmake)
+    endif()
+    target_link_libraries(shimmy_runtime PUBLIC motech_prompt)
+    target_compile_features(shimmy_runtime PUBLIC c_std_23)
     shimmy_warnings(shimmy_runtime)
 endif()
 

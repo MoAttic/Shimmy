@@ -4,30 +4,49 @@
 
 #include <string.h>
 
-static ShimmyPrompt family(SDL_Gamepad *pad) {
-    switch (SDL_GetGamepadType(pad)) {
-    case SDL_GAMEPAD_TYPE_XBOX360:
-    case SDL_GAMEPAD_TYPE_XBOXONE:
-        return SHIMMY_XBOX;
-    case SDL_GAMEPAD_TYPE_PS3:
-    case SDL_GAMEPAD_TYPE_PS4:
-    case SDL_GAMEPAD_TYPE_PS5:
-        return SHIMMY_PLAYSTATION;
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
-        return SHIMMY_NINTENDO;
-    default:
-        return SHIMMY_GAMEPAD;
+/* SDL's pad types and face buttons pass to MoTech as they are, so their values must agree. */
+#define SAME(sdl, motech) _Static_assert((int)(sdl) == (int)(motech), #sdl " differs from " #motech)
+SAME(SDL_GAMEPAD_TYPE_UNKNOWN, MOTECH_PAD_UNKNOWN);
+SAME(SDL_GAMEPAD_TYPE_STANDARD, MOTECH_PAD_STANDARD);
+SAME(SDL_GAMEPAD_TYPE_XBOX360, MOTECH_PAD_XBOX360);
+SAME(SDL_GAMEPAD_TYPE_XBOXONE, MOTECH_PAD_XBOXONE);
+SAME(SDL_GAMEPAD_TYPE_PS3, MOTECH_PAD_PS3);
+SAME(SDL_GAMEPAD_TYPE_PS4, MOTECH_PAD_PS4);
+SAME(SDL_GAMEPAD_TYPE_PS5, MOTECH_PAD_PS5);
+SAME(SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO, MOTECH_PAD_NINTENDO_PRO);
+SAME(SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT, MOTECH_PAD_JOYCON_LEFT);
+SAME(SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT, MOTECH_PAD_JOYCON_RIGHT);
+SAME(SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR, MOTECH_PAD_JOYCON_PAIR);
+SAME(SDL_GAMEPAD_BUTTON_SOUTH, MOTECH_SEAT_FACE_SOUTH);
+SAME(SDL_GAMEPAD_BUTTON_EAST, MOTECH_SEAT_FACE_EAST);
+SAME(SDL_GAMEPAD_BUTTON_WEST, MOTECH_SEAT_FACE_WEST);
+SAME(SDL_GAMEPAD_BUTTON_NORTH, MOTECH_SEAT_FACE_NORTH);
+
+/* Opens one pad and reads its profile from the controller table. A pad of a type the table does
+ * not know stays closed. */
+static void open_pad(ShimmyInput *input, SDL_JoystickID id) {
+    SDL_Gamepad *pad = SDL_OpenGamepad(id);
+    if (!pad) {
+        SDL_LogError(SDL_LOG_CATEGORY_INPUT, "Gamepad %u did not open: %s", (unsigned)id,
+                     SDL_GetError());
+        return;
     }
+    int type = (int)SDL_GetGamepadType(pad);
+    if (motech_controller_resolve(SDL_GetGamepadVendor(pad), SDL_GetGamepadProduct(pad), type,
+                                  &input->controller) != MOTECH_OK) {
+        SDL_LogError(SDL_LOG_CATEGORY_INPUT, "Gamepad %u has unknown pad type %d", (unsigned)id,
+                     type);
+        SDL_CloseGamepad(pad);
+        return;
+    }
+    input->pad = pad;
 }
 
 static void find_pad(ShimmyInput *input) {
     int count = 0;
     SDL_JoystickID *ids = SDL_GetGamepads(&count);
     for (int i = 0; i < count && !input->pad; i++)
-        input->pad = SDL_OpenGamepad(ids[i]);
+        open_pad(input, ids[i]);
     SDL_free(ids);
 }
 
@@ -77,15 +96,16 @@ void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
     switch (e->type) {
     case SDL_EVENT_GAMEPAD_ADDED:
         if (!input->pad)
-            input->pad = SDL_OpenGamepad(e->gdevice.which);
+            open_pad(input, e->gdevice.which);
         break;
     case SDL_EVENT_GAMEPAD_REMOVED:
         if (id && id == e->gdevice.which) {
             SDL_CloseGamepad(input->pad);
             input->pad = NULL;
+            input->controller = (MoTechControllerProfile){0};
             memset(input->buttons, 0, sizeof input->buttons);
             memset(input->axes, 0, sizeof input->axes);
-            input->prompt = SHIMMY_KEYBOARD;
+            input->prompt = MOTECH_PROMPT_KEYBOARD;
             find_pad(input);
         }
         break;
@@ -93,21 +113,21 @@ void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
         if (id && id == e->gbutton.which && e->gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
             input->buttons[e->gbutton.button] = e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-            input->prompt = family(input->pad);
+            input->prompt = input->controller.family;
         }
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
         if (id && id == e->gaxis.which && e->gaxis.axis < SDL_GAMEPAD_AXIS_COUNT) {
             input->axes[e->gaxis.axis] = (float)e->gaxis.value / (e->gaxis.value < 0 ? 32768.f : 32767.f);
             if (SDL_abs(e->gaxis.value) > 8000)
-                input->prompt = family(input->pad);
+                input->prompt = input->controller.family;
         }
         break;
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
         if ((unsigned)e->key.scancode < SDL_SCANCODE_COUNT)
             input->keys[e->key.scancode] = e->type == SDL_EVENT_KEY_DOWN;
-        input->prompt = SHIMMY_KEYBOARD;
+        input->prompt = MOTECH_PROMPT_KEYBOARD;
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -118,14 +138,14 @@ void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
             else
                 input->mouse &= ~mask;
         }
-        input->prompt = SHIMMY_KEYBOARD;
+        input->prompt = MOTECH_PROMPT_KEYBOARD;
         break;
     case SDL_EVENT_MOUSE_MOTION:
         input->x = e->motion.x;
         input->y = e->motion.y;
         input->dx += e->motion.xrel;
         input->dy += e->motion.yrel;
-        input->prompt = SHIMMY_KEYBOARD;
+        input->prompt = MOTECH_PROMPT_KEYBOARD;
         break;
     case SDL_EVENT_FINGER_DOWN:
     case SDL_EVENT_FINGER_MOTION:
@@ -143,6 +163,17 @@ void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
     default:
         break;
     }
+}
+
+bool shimmy_input_meaning(const ShimmyInput *input, SDL_GamepadButton button,
+                          MoTechSeatSemantic *out) {
+    if (!input->pad)
+        return SDL_SetError("No gamepad is open");
+    /* SDL names face buttons by their place, so MoTech swaps nothing. */
+    if (motech_controller_resolve_confirm(&input->controller, MOTECH_CONTROLLER_BUTTONS_POSITIONAL,
+                                          (MoTechSeatFace)button, out) != MOTECH_OK)
+        return SDL_SetError("Button %d is not a face button", (int)button);
+    return true;
 }
 
 bool shimmy_input_down(const ShimmyInput *input, ShimmyBinding b) {

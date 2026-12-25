@@ -11,6 +11,7 @@ Source: [architecture.d2](diagrams/architecture.d2)
 - The installer and uninstaller serve Windows and Linux. See [InstallersAndPortable](InstallersAndPortable).
 - The crash reporter shows a native dialog on Windows and Linux, an Activity on Android and a card in the browser.
 - The shared runtime covers video, audio, input, clock, files and config on SDL3.
+- The runtime reads each open pad from the MoTech controller table, which sets its prompt family and confirm button.
 - The runtime looks for a file in mods, then user, then base.
 - Settings are written to a temporary file, then renamed over the old one.
 - Android packaging builds the APK with the kit's own Activities.

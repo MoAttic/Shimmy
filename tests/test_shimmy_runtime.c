@@ -32,7 +32,11 @@ static void input(void) {
     e.type = SDL_EVENT_KEY_DOWN;
     e.key.scancode = jump.key;
     shimmy_input_event(&in, &e);
-    CHECK(shimmy_input_down(&in, jump) && in.prompt == SHIMMY_KEYBOARD);
+    CHECK(shimmy_input_down(&in, jump) && in.prompt == MOTECH_PROMPT_KEYBOARD);
+    /* With no open pad a face button has no meaning. */
+    MoTechSeatSemantic meaning = MOTECH_SEAT_ACTION;
+    CHECK(!shimmy_input_meaning(&in, SDL_GAMEPAD_BUTTON_SOUTH, &meaning));
+    CHECK(meaning == MOTECH_SEAT_ACTION);
     e.type = SDL_EVENT_KEY_UP;
     shimmy_input_event(&in, &e);
     CHECK(!shimmy_input_down(&in, jump));

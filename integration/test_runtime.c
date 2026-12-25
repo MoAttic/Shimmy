@@ -89,14 +89,53 @@ static void input(void) {
     e.gbutton.which = SDL_GetGamepadID(in.pad);
     e.gbutton.button = jump.button;
     shimmy_input_event(&in, &e);
-    CHECK(shimmy_input_down(&in, jump) && in.prompt != SHIMMY_KEYBOARD);
+    CHECK(shimmy_input_down(&in, jump) && in.prompt != MOTECH_PROMPT_KEYBOARD);
     bool active = e.gbutton.which == id;
     CHECK(SDL_DetachVirtualJoystick(id));
     while (SDL_PollEvent(&e))
         shimmy_input_event(&in, &e);
     if (active)
-        CHECK(!shimmy_input_down(&in, jump) && in.prompt == SHIMMY_KEYBOARD);
+        CHECK(!shimmy_input_down(&in, jump) && in.prompt == MOTECH_PROMPT_KEYBOARD);
     shimmy_input_close(&in);
+}
+
+/* A virtual pad with the identity of a real one reads its family and confirm button from the
+ * controller table. */
+static void identity(Uint16 vendor, Uint16 product, MoTechPromptFamily family,
+                     SDL_GamepadButton confirm, SDL_GamepadButton cancel) {
+    SDL_VirtualJoystickDesc desc;
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    desc.vendor_id = vendor;
+    desc.product_id = product;
+    SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+    CHECK(id);
+    ShimmyInput in;
+    shimmy_input_open(&in);
+    CHECK(in.pad && SDL_GetGamepadID(in.pad) == id);
+    CHECK(in.controller.family == family);
+    MoTechSeatSemantic meaning = MOTECH_SEAT_ACTION;
+    CHECK(shimmy_input_meaning(&in, confirm, &meaning) && meaning == MOTECH_SEAT_CONFIRM);
+    CHECK(shimmy_input_meaning(&in, cancel, &meaning) && meaning == MOTECH_SEAT_CANCEL);
+    CHECK(!shimmy_input_meaning(&in, SDL_GAMEPAD_BUTTON_START, &meaning));
+    CHECK(!shimmy_input_meaning(&in, SDL_GAMEPAD_BUTTON_INVALID, &meaning));
+    CHECK(meaning == MOTECH_SEAT_CANCEL);
+    shimmy_input_close(&in);
+    CHECK(SDL_DetachVirtualJoystick(id));
+    SDL_Event e;
+    while (SDL_PollEvent(&e))
+        ;
+}
+
+static void identities(void) {
+    identity(0x057e, 0x2009, MOTECH_PROMPT_NINTENDO, SDL_GAMEPAD_BUTTON_EAST,
+             SDL_GAMEPAD_BUTTON_SOUTH);
+    identity(0x045e, 0x0b12, MOTECH_PROMPT_XBOX, SDL_GAMEPAD_BUTTON_SOUTH,
+             SDL_GAMEPAD_BUTTON_EAST);
+    identity(0x054c, 0x0ce6, MOTECH_PROMPT_PLAYSTATION, SDL_GAMEPAD_BUTTON_SOUTH,
+             SDL_GAMEPAD_BUTTON_EAST);
 }
 
 static void timing(void) {
@@ -229,6 +268,7 @@ int main(void) {
     video();
     audio();
     input();
+    identities();
     timing();
     files();
     config();
