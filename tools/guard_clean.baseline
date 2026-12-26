@@ -94,7 +94,7 @@ clean.function-complexity src/shimmy_win32_dialog.c 2
 clean.function-complexity src/shimmy_wizard.c 1
 clean.function-complexity src/shimmy_wizard_install.c 1
 clean.function-complexity tools/shimmy_pack_run.c 1
-clean.function-complexity tools/shimmy_release.c 2
+clean.function-complexity tools/shimmy_release.c 1
 clean.function-size src/shimmy_backend_wayland.c 2
 clean.function-size src/shimmy_backend_x11.c 2
 clean.function-size src/shimmy_crash.c 1

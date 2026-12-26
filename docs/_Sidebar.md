@@ -7,3 +7,4 @@
 * [InstallersAndPortable](InstallersAndPortable)
 * [LeanBuilds](LeanBuilds)
 * [Meta](Meta)
+* [ReleaseStandard](ReleaseStandard)

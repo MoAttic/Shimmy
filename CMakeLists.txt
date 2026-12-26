@@ -283,8 +283,13 @@ include(cmake/ShimmyDesktopBundle.cmake)
 # The keyboard enter guard for ports that build SDL3 from source.
 include(cmake/ShimmySDL3Wayland.cmake)
 
+# The release standard check is a build tool, so no game links it.
+add_library(shimmy_standard STATIC src/shimmy_standard.c src/shimmy_standard_text.c src/shimmy_standard_packs.c)
+target_link_libraries(shimmy_standard PUBLIC shimmy)
+shimmy_warnings(shimmy_standard)
+
 add_executable(shimmy_release tools/shimmy_release.c)
-target_link_libraries(shimmy_release PRIVATE shimmy)
+target_link_libraries(shimmy_release PRIVATE shimmy_standard)
 shimmy_warnings(shimmy_release)
 
 # The payload packer runs on the build machine. A cross build compiles it with the host compiler
@@ -354,6 +359,8 @@ if(BUILD_TESTING)
     shimmy_add_integration_test(integration_files integration/test_files.c "${SHIMMY_TEST_SCRATCH}/files")
     shimmy_add_c_test(test_shimmy_version tests/test_shimmy_version.c)
     shimmy_add_c_test(test_shimmy_release tests/test_shimmy_release.c)
+    shimmy_add_c_test(test_shimmy_standard tests/test_shimmy_standard.c)
+    target_link_libraries(test_shimmy_standard PRIVATE shimmy_standard)
     # The release helper prints canonical names and globs, and refuses a desktop name with no moniker.
     add_test(NAME shimmy_release_name COMMAND shimmy_release name Game 1.2.3 linux portable tar.gz)
     set_tests_properties(shimmy_release_name PROPERTIES PASS_REGULAR_EXPRESSION "^Game-1.2.3-Linux-x86_64-Portable.tar.gz")

@@ -7,6 +7,7 @@
  *   shimmy_release sums FILE...                                   print SHA256SUMS lines
  *   shimmy_release verify KIND RECEIPT FILE...                    verify a receipt, exit 1 on a refusal
  *   shimmy_release table KIND RECEIPT BADGE_URL FILE...           verify a receipt, print the scan table
+ *   shimmy_release standard DIR                                   check a project against the release standard
  *
  * KIND is yarax for a YARA-X scan receipt or attestation for a GitHub Artifact Attestations receipt.
  * PLATFORM is windows, linux or android. ARCH is x86_64 (default), x86, arm64, armv7 or universal.
@@ -14,6 +15,7 @@
  * file names as plain code, a Clean badge image with no link, and SHA-256 hashes. */
 
 #include "shimmy/release.h"
+#include "shimmy_standard.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +28,8 @@ static int usage(void)
                 "       shimmy_release glob PLATFORM [ARCH] KIND EXT\n"
                 "       shimmy_release sums FILE...\n"
                 "       shimmy_release verify KIND RECEIPT FILE...\n"
-                "       shimmy_release table KIND RECEIPT BADGE_URL FILE...\n",
+                "       shimmy_release table KIND RECEIPT BADGE_URL FILE...\n"
+                "       shimmy_release standard DIR\n",
                 stderr);
     return 2;
 }
@@ -390,12 +393,49 @@ static int cmd_table(char **argv, size_t count)
     return status;
 }
 
+/** The argument count of the standard command. */
+enum { STANDARD_ARGC = 3 };
+
+/** Prints one broken rule of the release standard. */
+static void print_finding(const char *path, const char *rule, const char *message, void *userdata)
+{
+    (void)userdata;
+    (void)printf("%s: %s: %s\n", path, rule, message);
+}
+
+/** Checks a project and returns 0 when clean, 1 with findings and 2 when it cannot be read. */
+static int cmd_standard(const char *root)
+{
+    size_t findings = 0;
+    if (!shimmy_standard_check(root, print_finding, NULL, &findings)) {
+        (void)fprintf(stderr, "standard: cannot check %s\n", root);
+        return 2;
+    }
+    (void)printf("release: %zu findings\n", findings);
+    return findings ? 1 : 0;
+}
+
+/** Runs the two commands that read a receipt, and prints the usage for anything else. */
+static int run_receipt_command(const char *command, int argc, char **argv)
+{
+    if (strcmp(command, "verify") == 0 && argc >= 5) {
+        return cmd_verify(argv + 2, (size_t)argc - 4u);
+    }
+    if (strcmp(command, "table") == 0 && argc >= 6) {
+        return cmd_table(argv + 2, (size_t)argc - 5u);
+    }
+    return usage();
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
         return usage();
     }
     const char *command = argv[1];
+    if (strcmp(command, "standard") == 0 && argc == STANDARD_ARGC) {
+        return cmd_standard(argv[2]);
+    }
     if (strcmp(command, "name") == 0 && (argc == 7 || argc == 8)) {
         return cmd_name(argc - 2, argv + 2);
     }
@@ -408,11 +448,5 @@ int main(int argc, char **argv)
     if (strcmp(command, "sums") == 0 && argc >= 3) {
         return cmd_sums((size_t)argc - 2u, argv + 2);
     }
-    if (strcmp(command, "verify") == 0 && argc >= 5) {
-        return cmd_verify(argv + 2, (size_t)argc - 4u);
-    }
-    if (strcmp(command, "table") == 0 && argc >= 6) {
-        return cmd_table(argv + 2, (size_t)argc - 5u);
-    }
-    return usage();
+    return run_receipt_command(command, argc, argv);
 }
