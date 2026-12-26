@@ -26,6 +26,7 @@
 #include "shimmy_win32_icon.h"
 #include "shimmy_win32_text.h"
 #include "shimmy_wizard_internal.h"
+#include "shimmy_format.h"
 
 #include <ctype.h>
 #include <stdbool.h>
@@ -337,8 +338,8 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
     DrawTextW(hdc, wtitle, -1, &title_r, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     char ver_str[64];
-    snprintf(ver_str, sizeof ver_str, "v%s",
-             (w->state.desc && w->state.desc->version) ? w->state.desc->version : "0.0.0");
+    shimmy_format_clip(ver_str, sizeof ver_str, "v%s",
+                       (w->state.desc && w->state.desc->version) ? w->state.desc->version : "0.0.0");
     wchar_t wver[64];
     shimmy_win32_text(ver_str, wver, 64);
     SelectObject(hdc, w->font_regular);
@@ -427,8 +428,8 @@ static void paint_wizard(HWND hwnd, Win32Wizard *w)
             SetTextColor(hdc, RGB(0x0F, 0x17, 0x2A));
             SelectObject(hdc, w->font_message);
         } else {
-            snprintf(fmsg, sizeof fmsg, "Installation did not complete.\n%s",
-                     w->state.error_message[0] ? w->state.error_message : "Unknown error.");
+            shimmy_format_clip(fmsg, sizeof fmsg, "Installation did not complete.\n%s",
+                               w->state.error_message[0] ? w->state.error_message : "Unknown error.");
             SetTextColor(hdc, RGB(0x99, 0x1B, 0x1B));
             SelectObject(hdc, w->font_bold);
         }
@@ -658,7 +659,7 @@ int shimmy_run_gui(const ShimmyGameDescriptor *desc)
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     wc.lpszClassName = L"ShimmyWizardWindow";
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-        fprintf(stderr, "cannot register the wizard window\n");
+        (void)fprintf(stderr, "cannot register the wizard window\n");
         return 1;
     }
 
@@ -669,7 +670,7 @@ int shimmy_run_gui(const ShimmyGameDescriptor *desc)
 
     wchar_t wtitle[160];
     char title_utf8[160];
-    snprintf(title_utf8, sizeof title_utf8, "%s Setup", shimmy_display_title(desc));
+    shimmy_format_clip(title_utf8, sizeof title_utf8, "%s Setup", shimmy_display_title(desc));
     shimmy_win32_text(title_utf8, wtitle, 160);
 
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
@@ -681,7 +682,7 @@ int shimmy_run_gui(const ShimmyGameDescriptor *desc)
                                 wr.right - wr.left, wr.bottom - wr.top,
                                 NULL, NULL, hinst, &wiz);
     if (!hwnd) {
-        fprintf(stderr, "cannot create the wizard window\n");
+        (void)fprintf(stderr, "cannot create the wizard window\n");
         shimmy_wizard_destroy(&wiz.state);
         return 1;
     }
@@ -702,7 +703,7 @@ int shimmy_run_gui(const ShimmyGameDescriptor *desc)
     if (rc == 0 && wiz.launch_after_close && !shimmy_wizard_launch_installed_game(&wiz.state)) {
         wchar_t cause[600];
         char text[600];
-        snprintf(text, sizeof text, "The game is installed but did not start: %.500s", wiz.state.error_message);
+        shimmy_format_clip(text, sizeof text, "The game is installed but did not start: %.500s", wiz.state.error_message);
         shimmy_win32_text(text, cause, 600);
         MessageBoxW(NULL, cause, wtitle, MB_OK | MB_ICONERROR);
         rc = 1;

@@ -12,7 +12,7 @@ static int xkb_lookups;
 static void require(bool condition, const char *failure)
 {
     if (!condition) {
-        fprintf(stderr, "test_sdl3_wayland: %s\n", failure);
+        (void)fprintf(stderr, "test_sdl3_wayland: %s\n", failure);
         exit(EXIT_FAILURE);
     }
 }

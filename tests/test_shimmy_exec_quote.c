@@ -1,12 +1,9 @@
 /* SPDX-License-Identifier: MIT */
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "shimmy/shimmy.h"
 #include "shimmy/desktop.h"
 #include "memfs.h"
 #include "shimmy_fs.h"
+#include "must_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,7 +17,7 @@ static void check(bool cond, const char *what, const char *subject)
     ++g_checks;
     if (!cond) {
         ++g_failures;
-        fprintf(stderr, "FAIL: %s [%s]\n", what, subject ? subject : "(null)");
+        (void)fprintf(stderr, "FAIL: %s [%s]\n", what, subject ? subject : "(null)");
     }
 }
 
@@ -173,7 +170,7 @@ static void test_validate_and_decode(void)
         err[0] = '\0';
         check(!shimmy_desktop_validate_clean_exec(in, err, sizeof err), "rejected", in);
         check(err[0] != '\0', "rejection names a reason", in);
-        snprintf(path, sizeof path, "stale");
+        must_format(path, sizeof path, "stale");
         check(!shimmy_desktop_exec_to_path(in, path, sizeof path, err, sizeof err) && path[0] == '\0',
               "rejected decode leaves an empty path", in);
     }
@@ -238,7 +235,7 @@ static void test_format(void)
     }
     for (size_t i = 0; i < sizeof k_rejected / sizeof k_rejected[0]; ++i) {
         const char *in = k_rejected[i];
-        snprintf(exec, sizeof exec, "stale");
+        must_format(exec, sizeof exec, "stale");
         check(!shimmy_desktop_format_exec(in, exec, sizeof exec, err, sizeof err) && exec[0] == '\0',
               "format refuses a rejected input", in);
     }
@@ -256,7 +253,7 @@ static void test_desktop_entry(const char *tmp_root)
         .title = "Sample\nExec=/bin/false",
         .version = "1.0.0",
     };
-    snprintf(desktop_path, sizeof desktop_path, "%s/quoted.desktop", tmp_root);
+    must_format(desktop_path, sizeof desktop_path, "%s/quoted.desktop", tmp_root);
 
     check(shimmy_desktop_write_linux_desktop_entry(desktop_path, &desc,
                                                    "/players/u/Tom & Jerry's Games/back\\slash 100%/game",
@@ -297,7 +294,7 @@ int main(void)
     test_desktop_entry(MEMFS_ROOT);
     memfs_stop();
     if (g_failures) {
-        fprintf(stderr, "shimmy_exec_quote: %d of %d checks failed.\n", g_failures, g_checks);
+        (void)fprintf(stderr, "shimmy_exec_quote: %d of %d checks failed.\n", g_failures, g_checks);
         return 1;
     }
     printf("shimmy_exec_quote tests passed (%d checks).\n", g_checks);

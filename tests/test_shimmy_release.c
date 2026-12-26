@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Release naming, launcher globs, SHA-256, YARA-X and attestation receipts and the virus scan table. */
 #include "shimmy/release.h"
+#include "must_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,7 +13,7 @@ static void check(bool cond, const char *msg)
 {
     ++g_checks;
     if (!cond) {
-        fprintf(stderr, "FAIL: %s\n", msg);
+        (void)fprintf(stderr, "FAIL: %s\n", msg);
         exit(1);
     }
 }
@@ -58,7 +59,7 @@ static void names(void)
 {
     for (size_t i = 0; i < COMBO_COUNT; ++i) {
         char expect[128];
-        snprintf(expect, sizeof expect, "Game-1.2.3-%s", k_combos[i].suffix);
+        must_format(expect, sizeof expect, "Game-1.2.3-%s", k_combos[i].suffix);
         char *got = make("Game", "1.2.3", &k_combos[i]);
         check(same(got, expect), expect);
         free(got);
@@ -157,8 +158,9 @@ static void parsing(void)
     const char *missing[] = {"Game-1.0-Windows-x86_64.exe", "Game-1.0-Windows-x64.zip", "Game-1.0-Linux-x86_64.run",
                              "Game-1.0-Linux-x86_64.tar.gz", "Game-1.0-Linux-x64.AppImage",
                              "Game-1.0-Android-x86_64.apk"};
-    for (size_t i = 0; i < sizeof missing / sizeof missing[0]; ++i)
+    for (size_t i = 0; i < sizeof missing / sizeof missing[0]; ++i) {
         check(shimmy_release_parse(missing[i], &n) == SHIMMY_REL_ERR_MISSING_KIND, missing[i]);
+    }
     check(shimmy_release_parse("Game-1.0-Windows-universal.exe", &n) == SHIMMY_REL_ERR_MISSING_KIND,
           "universal alone is Android only");
 
@@ -235,21 +237,24 @@ static void globs(void)
                                          glob, sizeof glob, &error);
         check(len > 0 && len == strlen(glob), "glob written");
         char expect[128];
-        snprintf(expect, sizeof expect, "*-%s", k_combos[g].suffix);
+        must_format(expect, sizeof expect, "*-%s", k_combos[g].suffix);
         check(same(glob, expect), expect);
         check(glob[0] == '*' && strstr(glob, k_combos[g].kind == SHIMMY_REL_PORTABLE ? "Portable" : "Installer"),
               "a glob ends in its moniker");
-        for (size_t n = 0; n < COMBO_COUNT; ++n)
-            for (size_t p = 0; p < 3; ++p)
+        for (size_t n = 0; n < COMBO_COUNT; ++n) {
+            for (size_t p = 0; p < 3; ++p) {
                 for (size_t v = 0; v < 3; ++v) {
                     char *name = make(products[p], versions[v], &k_combos[n]);
                     bool want = n == g;
                     check(shimmy_release_glob_match(glob, name) == want, name);
-                    if (k_combos[g].kind == SHIMMY_REL_PORTABLE)
+                    if (k_combos[g].kind == SHIMMY_REL_PORTABLE) {
                         check(!(k_combos[n].kind == SHIMMY_REL_INSTALLER && shimmy_release_glob_match(glob, name)),
                               "a portable glob never matches an installer");
+                    }
                     free(name);
                 }
+            }
+        }
     }
     /* Even the loosest launcher pattern, any portable file, leaves installers alone. */
     for (size_t n = 0; n < COMBO_COUNT; ++n) {
@@ -525,8 +530,9 @@ static void yarax_receipts(void)
 static size_t count_of(const char *text, const char *needle)
 {
     size_t n = 0;
-    for (const char *p = strstr(text, needle); p; p = strstr(p + 1, needle))
+    for (const char *p = strstr(text, needle); p; p = strstr(p + 1, needle)) {
         ++n;
+    }
     return n;
 }
 
@@ -585,8 +591,9 @@ static void table(void)
     size_t rows = 1000;
     ShimmyScanFile *many = (ShimmyScanFile *)calloc(rows, sizeof *many);
     check(many != NULL, "allocation");
-    for (size_t i = 0; i < rows; ++i)
+    for (size_t i = 0; i < rows; ++i) {
         many[i] = files[i % 2];
+    }
     size_t big = shimmy_scan_table(many, rows, badge, NULL, 0, &error, NULL);
     char *all = (char *)malloc(big + 1);
     check(all && shimmy_scan_table(many, rows, badge, all, big + 1, &error, NULL) == big && count_of(all, "![Clean](") == rows,

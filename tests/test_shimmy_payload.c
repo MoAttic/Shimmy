@@ -3,6 +3,7 @@
  * usage: test_shimmy_payload [<round trip bytes> <damaged streams>], small numbers without arguments. */
 
 #include "shimmy/payload.h"
+#include "must_format.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -15,7 +16,7 @@ static void check(int cond, const char *msg)
 {
     g_checks++;
     if (!cond) {
-        fprintf(stderr, "FAIL: %s\n", msg);
+        (void)fprintf(stderr, "FAIL: %s\n", msg);
         exit(1);
     }
 }
@@ -33,13 +34,13 @@ static size_t round_trip(const char *name, const uint8_t *data, size_t len, uint
 {
     char msg[160];
     size_t plen = 0;
-    snprintf(msg, sizeof msg, "%s: compress", name);
+    must_format(msg, sizeof msg, "%s: compress", name);
     check(shimmy_payload_compress(data, len, packed, &plen) == SHIMMY_PAYLOAD_OK, msg);
     uint8_t *back = NULL;
     size_t blen = 0;
-    snprintf(msg, sizeof msg, "%s: decompress", name);
+    must_format(msg, sizeof msg, "%s: decompress", name);
     check(shimmy_payload_decompress(*packed, plen, len, &back, &blen) == SHIMMY_PAYLOAD_OK, msg);
-    snprintf(msg, sizeof msg, "%s: round trip is byte exact", name);
+    must_format(msg, sizeof msg, "%s: round trip is byte exact", name);
     check(blen == len && (len == 0 || memcmp(back, data, len) == 0), msg);
     shimmy_payload_free(back);
     size_t raw = 0;
@@ -48,7 +49,7 @@ static size_t round_trip(const char *name, const uint8_t *data, size_t len, uint
     uint8_t *again = NULL;
     size_t alen = 0;
     check(shimmy_payload_compress(data, len, &again, &alen) == SHIMMY_PAYLOAD_OK, "compress again");
-    snprintf(msg, sizeof msg, "%s: output is deterministic", name);
+    must_format(msg, sizeof msg, "%s: output is deterministic", name);
     check(alen == plen && memcmp(again, *packed, plen) == 0, msg);
     shimmy_payload_free(again);
     return plen;
@@ -61,10 +62,12 @@ static void fill_text(uint8_t *p, size_t n)
     size_t at = 0;
     while (at < n) {
         const char *w = words[rnd() % 16u];
-        for (; *w && at < n; ++w)
+        for (; *w && at < n; ++w) {
             p[at++] = (uint8_t)*w;
-        if (at < n)
+        }
+        if (at < n) {
             p[at++] = (uint8_t)(rnd() % 9u == 0 ? '\n' : ' ');
+        }
     }
 }
 
@@ -93,8 +96,9 @@ static void test_round_trips(size_t n)
     check(memcmp(packed, hdr, sizeof hdr) == 0, "header is the deterministic gzip header");
     shimmy_payload_free(packed);
 
-    for (size_t i = 0; i < n; ++i)
+    for (size_t i = 0; i < n; ++i) {
         buf[i] = (uint8_t)rnd();
+    }
     p = round_trip("random", buf, n, &packed);
     check(p < n + n / 100 + 64, "random data grows by under one percent");
     shimmy_payload_free(packed);
@@ -104,19 +108,22 @@ static void test_round_trips(size_t n)
         size_t run = 1 + rnd() % 300u;
         if (i > n / 2 && rnd() % 3u == 0) {
             size_t back = 1 + rnd() % (i < 32768 ? i : 32768);
-            for (size_t k = 0; k < run && i < n; ++k, ++i)
+            for (size_t k = 0; k < run && i < n; ++k, ++i) {
                 buf[i] = buf[i - back];
+            }
         } else {
-            for (size_t k = 0; k < run && i < n; ++k, ++i)
+            for (size_t k = 0; k < run && i < n; ++k, ++i) {
                 buf[i] = (uint8_t)(rnd() % 7u);
+            }
         }
     }
     round_trip("mixed matches", buf, n, &packed);
     shimmy_payload_free(packed);
 
     /* A program like image: a small alphabet with long structure. */
-    for (size_t i = 0; i < n; ++i)
+    for (size_t i = 0; i < n; ++i) {
         buf[i] = (uint8_t)((i * i >> 7) ^ (i >> 11));
+    }
     round_trip("structured", buf, n, &packed);
     shimmy_payload_free(packed);
 
@@ -207,8 +214,9 @@ static void test_refusals(size_t n, int rounds)
         memcpy(bad, packed, plen);
         size_t at = 10 + rnd() % (plen - 19u);
         bad[at] ^= (uint8_t)(1u << (rnd() % 8u));
-        if (rnd() % 4u == 0)
+        if (rnd() % 4u == 0) {
             bad[10 + rnd() % (plen - 19u)] = (uint8_t)rnd();
+        }
         ShimmyPayloadStatus st = shimmy_payload_decompress(bad, plen, n, &out, &olen);
         if (st == SHIMMY_PAYLOAD_OK) {
             check(olen == n && memcmp(out, data, n) == 0, "a damaged stream that passes still yields the original");
@@ -223,8 +231,9 @@ static void test_refusals(size_t n, int rounds)
     /* Garbage of every kind. */
     for (int i = 0; i < 500; ++i) {
         size_t glen = 1 + rnd() % 200u;
-        for (size_t k = 0; k < glen; ++k)
+        for (size_t k = 0; k < glen; ++k) {
             bad[k % (plen + 16)] = (uint8_t)rnd();
+        }
         if (i % 2 == 0) {
             bad[0] = 0x1F;
             bad[1] = 0x8B;
@@ -232,11 +241,13 @@ static void test_refusals(size_t n, int rounds)
             bad[3] = 0;
         }
         ShimmyPayloadStatus st = shimmy_payload_decompress(bad, glen, 1u << 20, &out, &olen);
-        if (st == SHIMMY_PAYLOAD_OK)
+        if (st == SHIMMY_PAYLOAD_OK) {
             shimmy_payload_free(out);
+        }
     }
-    for (int i = 0; i < 9; ++i)
+    for (int i = 0; i < 9; ++i) {
         check(*shimmy_payload_status_string((ShimmyPayloadStatus)i) != '\0', "every status has a message");
+    }
 
     free(bad);
     shimmy_payload_free(packed);

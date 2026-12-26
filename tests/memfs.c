@@ -2,6 +2,7 @@
 #include "memfs.h"
 
 #include "shimmy_fs.h"
+#include "must_format.h"
 
 #include <errno.h>
 #include <stdatomic.h>
@@ -40,7 +41,7 @@ static void unlock(void)
 static void *must(void *p)
 {
     if (!p) {
-        fprintf(stderr, "memfs: out of memory\n");
+        (void)fprintf(stderr, "memfs: out of memory\n");
         exit(2);
     }
     return p;
@@ -71,23 +72,28 @@ static bool clean_path(const char *in, char *out)
 {
     size_t n = 0;
     for (; *in; ++in) {
-        if (is_sep(*in) && n > 0 && out[n - 1] == '/')
+        if (is_sep(*in) && n > 0 && out[n - 1] == '/') {
             continue;
-        if (n + 1 >= PATH_CAP)
+        }
+        if (n + 1 >= PATH_CAP) {
             return false;
+        }
         out[n++] = is_sep(*in) ? '/' : *in;
     }
-    while (n > 0 && out[n - 1] == '/')
+    while (n > 0 && out[n - 1] == '/') {
         --n;
+    }
     out[n] = '\0';
     return true;
 }
 
 static Node *find(const char *clean)
 {
-    for (size_t i = 0; i < g_count; ++i)
-        if (strcmp(g_nodes[i].path, clean) == 0)
+    for (size_t i = 0; i < g_count; ++i) {
+        if (strcmp(g_nodes[i].path, clean) == 0) {
             return &g_nodes[i];
+        }
+    }
     return NULL;
 }
 
@@ -101,21 +107,23 @@ static ShimmyFsKind kind_of(const char *clean)
  * follow_last. False when the path is too long or the links run in a circle. */
 static bool resolve(const char *in, bool follow_last, char *out)
 {
-    if (!clean_path(in, out))
+    if (!clean_path(in, out)) {
         return false;
+    }
     int links = 0;
     size_t at = 0;
     while (out[at]) {
         size_t end = at + 1;
-        while (out[end] && out[end] != '/')
+        while (out[end] && out[end] != '/') {
             ++end;
+        }
         bool last = out[end] == '\0';
         char rest[PATH_CAP];
-        snprintf(rest, sizeof rest, "%s", out + end);
+        must_format(rest, sizeof rest, "%s", out + end);
         out[end] = '\0';
         const Node *n = find(out);
         if (!n || n->kind != SHIMMY_FS_LINK || (last && !follow_last)) {
-            snprintf(out + end, PATH_CAP - end, "%s", rest);
+            must_format(out + end, PATH_CAP - end, "%s", rest);
             at = end;
             continue;
         }
@@ -123,9 +131,10 @@ static bool resolve(const char *in, bool follow_last, char *out)
         bool absolute = is_sep(target[0]) || (target[0] && target[1] == ':');
         out[at] = '\0';
         char joined[3 * PATH_CAP];
-        snprintf(joined, sizeof joined, "%s%s%s%s", absolute ? "" : out, absolute ? "" : "/", target, rest);
-        if (++links > MAX_LINKS || !clean_path(joined, out))
+        must_format(joined, sizeof joined, "%s%s%s%s", absolute ? "" : out, absolute ? "" : "/", target, rest);
+        if (++links > MAX_LINKS || !clean_path(joined, out)) {
             return false;
+        }
         at = 0;
     }
     return true;
@@ -134,11 +143,13 @@ static bool resolve(const char *in, bool follow_last, char *out)
 /* Resolves path up to its last name and answers whether the folder above it exists. */
 static bool resolve_new(const char *path, bool follow_last, char *out)
 {
-    if (!resolve(path, follow_last, out) || is_top(out))
+    if (!resolve(path, follow_last, out) || is_top(out)) {
         return false;
+    }
     char *slash = strrchr(out, '/');
-    if (!slash)
+    if (!slash) {
         return false;
+    }
     *slash = '\0';
     bool ok = kind_of(out) == SHIMMY_FS_DIR;
     *slash = '/';
@@ -151,7 +162,10 @@ static Node *add(const char *clean, ShimmyFsKind kind)
         g_cap = g_cap ? g_cap * 2 : 64;
         g_nodes = (Node *)must(realloc(g_nodes, g_cap * sizeof *g_nodes));
     }
-    Node *n = &g_nodes[g_count++];
+    Node *n = g_nodes ? &g_nodes[g_count++] : NULL;
+    if (!n) {
+        abort();
+    }
     memset(n, 0, sizeof *n);
     n->path = copy_text(clean);
     n->kind = kind;
@@ -160,6 +174,9 @@ static Node *add(const char *clean, ShimmyFsKind kind)
 
 static void drop(Node *n)
 {
+    if (!n || !g_nodes) {
+        abort();
+    }
     free(n->path);
     free(n->data);
     *n = g_nodes[--g_count];
@@ -169,16 +186,19 @@ static void drop(Node *n)
 static const char *name_inside(const char *path, const char *dir)
 {
     size_t len = strlen(dir);
-    if (strncmp(path, dir, len) != 0 || path[len] != '/' || strchr(path + len + 1, '/'))
+    if (strncmp(path, dir, len) != 0 || path[len] != '/' || strchr(path + len + 1, '/')) {
         return NULL;
+    }
     return path + len + 1;
 }
 
 static bool is_empty(const char *clean)
 {
-    for (size_t i = 0; i < g_count; ++i)
-        if (name_inside(g_nodes[i].path, clean))
+    for (size_t i = 0; i < g_count; ++i) {
+        if (name_inside(g_nodes[i].path, clean)) {
             return false;
+        }
+    }
     return true;
 }
 
@@ -225,8 +245,9 @@ static bool mem_remove_file(const char *path)
     bool gone = false;
     if (resolve(path, false, p)) {
         ShimmyFsKind kind = kind_of(p);
-        if (kind == SHIMMY_FS_FILE || kind == SHIMMY_FS_LINK)
+        if (kind == SHIMMY_FS_FILE || kind == SHIMMY_FS_LINK) {
             drop(find(p));
+        }
         gone = kind != SHIMMY_FS_DIR;
     }
     unlock();
@@ -241,8 +262,9 @@ static bool mem_remove_dir(const char *path)
     if (resolve(path, false, p)) {
         ShimmyFsKind kind = kind_of(p);
         gone = kind == SHIMMY_FS_ABSENT || (kind == SHIMMY_FS_DIR && !is_top(p) && is_empty(p));
-        if (gone && kind == SHIMMY_FS_DIR)
+        if (gone && kind == SHIMMY_FS_DIR) {
             drop(find(p));
+        }
     }
     unlock();
     return gone;
@@ -257,16 +279,18 @@ static bool mem_move(const char *src, const char *dst)
     ShimmyFsKind there = ok ? kind_of(to) : SHIMMY_FS_ABSENT;
     if (ok && there != SHIMMY_FS_ABSENT && strcmp(from, to) != 0) {
         ok = there != SHIMMY_FS_DIR && kind_of(from) != SHIMMY_FS_DIR;
-        if (ok)
+        if (ok) {
             drop(find(to));
+        }
     }
     size_t len = strlen(from);
     for (size_t i = 0; ok && i < g_count; ++i) {
         Node *n = &g_nodes[i];
-        if (strncmp(n->path, from, len) != 0 || (n->path[len] != '\0' && n->path[len] != '/'))
+        if (strncmp(n->path, from, len) != 0 || (n->path[len] != '\0' && n->path[len] != '/')) {
             continue;
+        }
         char moved[2 * PATH_CAP];
-        snprintf(moved, sizeof moved, "%s%s", to, n->path + len);
+        must_format(moved, sizeof moved, "%s%s", to, n->path + len);
         free(n->path);
         n->path = copy_text(moved);
     }
@@ -289,8 +313,9 @@ static bool mem_list(const char *dir, ShimmyFsEntryFn fn, void *userdata)
     size_t count = 0;
     for (size_t i = 0; kind == SHIMMY_FS_DIR && i < g_count; ++i) {
         const char *name = name_inside(g_nodes[i].path, p);
-        if (name)
+        if (name) {
             entries[count++] = (Entry){copy_text(name), g_nodes[i].kind == SHIMMY_FS_DIR};
+        }
     }
     unlock();
     bool more = true;
@@ -326,8 +351,9 @@ static long mem_read(const char *path, bool tail, void *out, size_t cap)
     long got = -1;
     if (n) {
         size_t len = n->len < cap ? n->len : cap;
-        if (len > 0)
+        if (len > 0) {
             memcpy(out, n->data + (tail ? n->len - len : 0), len);
+        }
         got = (long)len;
     }
     unlock();
@@ -341,12 +367,14 @@ static bool mem_write(const char *path, const void *data, size_t len, bool execu
     bool ok = resolve_new(path, true, p) && kind_of(p) != SHIMMY_FS_DIR;
     if (ok) {
         Node *n = find(p);
-        if (!n)
+        if (!n) {
             n = add(p, SHIMMY_FS_FILE);
+        }
         free(n->data);
         n->data = (uint8_t *)must(malloc(len + 1));
-        if (len > 0)
+        if (len > 0) {
             memcpy(n->data, data, len);
+        }
         n->len = len;
         n->executable = n->executable || executable;
     }
@@ -376,8 +404,9 @@ void memfs_start(void)
 void memfs_stop(void)
 {
     shimmy_fs_use(&shimmy_fs_system);
-    while (g_count > 0)
+    while (g_count > 0) {
         drop(&g_nodes[g_count - 1]);
+    }
     free(g_nodes);
     g_nodes = NULL;
     g_cap = 0;

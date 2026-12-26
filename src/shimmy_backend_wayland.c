@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* Native Wayland backend: xdg-shell toplevel, wl_shm software buffers, wl_seat pointer and
  * keyboard through xkbcommon, wayland-cursor arrow, xdg-decoration and xdg-foreign when served. */
-#define _GNU_SOURCE
 
 #include "shimmy/linux_backend.h"
 #include "shimmy_linux_internal.h"
@@ -9,6 +8,7 @@
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-foreign-unstable-v2-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
+#include "shimmy_format.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -105,8 +105,9 @@ struct ShimmyLinuxWindow {
 
 static void emit(ShimmyLinuxWindow *w, ShimmyLinuxEvent *ev)
 {
-    if (w->on_event)
+    if (w->on_event) {
         w->on_event(w->userdata, ev);
+    }
 }
 
 static void emit_simple(ShimmyLinuxWindow *w, ShimmyLinuxEventType type)
@@ -146,10 +147,11 @@ static void commit_frame(ShimmyLinuxWindow *w, const uint8_t *rgba)
     w->pending_rgba = NULL;
     rgba_to_xrgb(rgba, free_buf->pixels, w->width, w->height);
     wl_surface_attach(w->surface, free_buf->buffer, 0, 0);
-    if (w->compositor_version >= 4)
+    if (w->compositor_version >= 4) {
         wl_surface_damage_buffer(w->surface, 0, 0, w->width, w->height);
-    else
+    } else {
         wl_surface_damage(w->surface, 0, 0, w->width, w->height);
+    }
     wl_surface_commit(w->surface);
     free_buf->busy = true;
 }
@@ -158,11 +160,13 @@ static void buffer_release(void *data, struct wl_buffer *buffer)
 {
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
     for (int i = 0; i < WL_BUFFER_COUNT; ++i) {
-        if (w->buffers[i].buffer == buffer)
+        if (w->buffers[i].buffer == buffer) {
             w->buffers[i].busy = false;
+        }
     }
-    if (w->pending_rgba)
+    if (w->pending_rgba) {
         commit_frame(w, w->pending_rgba);
+    }
 }
 
 static const struct wl_buffer_listener buffer_listener = {buffer_release};
@@ -170,7 +174,7 @@ static const struct wl_buffer_listener buffer_listener = {buffer_release};
 static bool create_buffers(ShimmyLinuxWindow *w, char *err, size_t err_cap)
 {
     if (w->width <= 0 || w->height <= 0 || w->width > 16384 || w->height > 16384 / WL_BUFFER_COUNT) {
-        snprintf(err, err_cap, "cannot show a window of %d by %d pixels", w->width, w->height);
+        shimmy_format_clip(err, err_cap, "cannot show a window of %d by %d pixels", w->width, w->height);
         return false;
     }
     size_t stride = (size_t)w->width * 4u;
@@ -178,12 +182,12 @@ static bool create_buffers(ShimmyLinuxWindow *w, char *err, size_t err_cap)
     w->shm_size = one * WL_BUFFER_COUNT;
     w->shm_fd = memfd_create("shimmy-wl-shm", MFD_CLOEXEC);
     if (w->shm_fd < 0 || ftruncate(w->shm_fd, (off_t)w->shm_size) != 0) {
-        snprintf(err, err_cap, "cannot create shared memory: %s", strerror(errno));
+        shimmy_format_clip(err, err_cap, "cannot create shared memory: %s", strerror(errno));
         return false;
     }
     void *data = mmap(NULL, w->shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, w->shm_fd, 0);
     if (data == MAP_FAILED) {
-        snprintf(err, err_cap, "cannot map shared memory: %s", strerror(errno));
+        shimmy_format_clip(err, err_cap, "cannot map shared memory: %s", strerror(errno));
         return false;
     }
     w->shm_data = (uint8_t *)data;
@@ -260,8 +264,9 @@ static void exported_handle(void *data, struct zxdg_exported_v2 *exported, const
     (void)exported;
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
     int n = snprintf(w->export_handle, sizeof w->export_handle, "wayland:%s", handle);
-    if (n < 0 || (size_t)n >= sizeof w->export_handle)
+    if (n < 0 || (size_t)n >= sizeof w->export_handle) {
         w->export_handle[0] = '\0'; /* A cut handle names no window. */
+    }
 }
 
 static const struct zxdg_exported_v2_listener exported_listener = {exported_handle};
@@ -271,11 +276,13 @@ static const struct zxdg_exported_v2_listener exported_listener = {exported_hand
 static void set_cursor(ShimmyLinuxWindow *w, uint32_t serial)
 {
     struct wl_cursor_image *img = (w->hand && w->hand_image) ? w->hand_image : w->cursor_image;
-    if (!w->pointer || !img || !w->cursor_surface)
+    if (!w->pointer || !img || !w->cursor_surface) {
         return;
+    }
     struct wl_buffer *buf = wl_cursor_image_get_buffer(img);
-    if (!buf)
+    if (!buf) {
         return;
+    }
     wl_pointer_set_cursor(w->pointer, serial, w->cursor_surface, (int32_t)img->hotspot_x, (int32_t)img->hotspot_y);
     wl_surface_attach(w->cursor_surface, buf, 0, 0);
     wl_surface_damage(w->cursor_surface, 0, 0, (int32_t)img->width, (int32_t)img->height);
@@ -284,11 +291,13 @@ static void set_cursor(ShimmyLinuxWindow *w, uint32_t serial)
 
 static void wl_set_pointer_hand(ShimmyLinuxWindow *w, bool hand)
 {
-    if (!w || w->hand == hand)
+    if (!w || w->hand == hand) {
         return;
+    }
     w->hand = hand;
-    if (w->pointer_inside)
+    if (w->pointer_inside) {
         set_cursor(w, w->enter_serial);
+    }
 }
 
 static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *surface,
@@ -340,17 +349,20 @@ static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, ui
     (void)p;
     (void)time;
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
-    if (state != WL_POINTER_BUTTON_STATE_PRESSED)
+    if (state != WL_POINTER_BUTTON_STATE_PRESSED) {
         return;
+    }
     int mapped = 0;
-    if (button == BTN_LEFT)
+    if (button == BTN_LEFT) {
         mapped = SHIMMY_BUTTON_PRIMARY;
-    else if (button == BTN_MIDDLE)
+    } else if (button == BTN_MIDDLE) {
         mapped = SHIMMY_BUTTON_MIDDLE;
-    else if (button == BTN_RIGHT)
+    } else if (button == BTN_RIGHT) {
         mapped = SHIMMY_BUTTON_SECONDARY;
-    if (!mapped)
+    }
+    if (!mapped) {
         return;
+    }
     w->press_serial = serial;
     w->input_serial = serial;
     ShimmyLinuxEvent ev;
@@ -367,8 +379,9 @@ static void pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32
     (void)p;
     (void)time;
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
-    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL)
+    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) {
         return;
+    }
     w->scroll_acc += wl_fixed_to_double(value);
     while (w->scroll_acc >= WL_SCROLL_STEP || w->scroll_acc <= -WL_SCROLL_STEP) {
         ShimmyLinuxEvent ev;
@@ -399,8 +412,9 @@ static void pointer_axis_stop(void *data, struct wl_pointer *p, uint32_t time, u
 {
     (void)p;
     (void)time;
-    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL)
+    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
         ((ShimmyLinuxWindow *)data)->scroll_acc = 0.0;
+    }
 }
 
 static void pointer_axis_discrete(void *data, struct wl_pointer *p, uint32_t axis, int32_t discrete)
@@ -455,8 +469,9 @@ static void stop_repeat(ShimmyLinuxWindow *w)
 
 static void emit_key(ShimmyLinuxWindow *w, uint32_t keycode)
 {
-    if (!w->xkb_state)
+    if (!w->xkb_state) {
         return;
+    }
     xkb_keysym_t sym = xkb_state_key_get_one_sym(w->xkb_state, keycode);
     ShimmyLinuxEvent ev;
     memset(&ev, 0, sizeof ev);
@@ -492,10 +507,12 @@ static void emit_key(ShimmyLinuxWindow *w, uint32_t keycode)
         return;
     }
     int n = xkb_state_key_get_utf8(w->xkb_state, keycode, ev.text, sizeof ev.text);
-    if (n <= 0 || (size_t)n >= sizeof ev.text)
+    if (n <= 0 || (size_t)n >= sizeof ev.text) {
         return;
-    if ((unsigned char)ev.text[0] < 0x20u || ev.text[0] == 0x7F)
+    }
+    if ((unsigned char)ev.text[0] < 0x20u || ev.text[0] == 0x7F) {
         return;
+    }
     ev.type = SHIMMY_LEV_TEXT;
     emit(w, &ev);
 }
@@ -510,13 +527,15 @@ static void keyboard_keymap(void *data, struct wl_keyboard *k, uint32_t format, 
     }
     char *map = (char *)mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
-    if (map == MAP_FAILED)
+    if (map == MAP_FAILED) {
         return;
+    }
     struct xkb_keymap *keymap = xkb_keymap_new_from_buffer(w->xkb, map, strnlen(map, size), XKB_KEYMAP_FORMAT_TEXT_V1,
                                                            XKB_KEYMAP_COMPILE_NO_FLAGS);
     munmap(map, size);
-    if (!keymap)
+    if (!keymap) {
         return;
+    }
     struct xkb_state *state = xkb_state_new(keymap);
     if (!state) {
         xkb_keymap_unref(keymap);
@@ -554,8 +573,9 @@ static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uin
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
     uint32_t keycode = key + 8u;
     if (state == WL_KEYBOARD_KEY_STATE_RELEASED) {
-        if (w->repeat_key == keycode)
+        if (w->repeat_key == keycode) {
             stop_repeat(w);
+        }
         return;
     }
     w->input_serial = serial;
@@ -581,8 +601,9 @@ static void keyboard_modifiers(void *data, struct wl_keyboard *k, uint32_t seria
     (void)k;
     (void)serial;
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
-    if (w->xkb_state)
+    if (w->xkb_state) {
         xkb_state_update_mask(w->xkb_state, depressed, latched, locked, 0, 0, group);
+    }
 }
 
 static void keyboard_repeat_info(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay)
@@ -607,8 +628,8 @@ static const struct wl_keyboard_listener keyboard_listener = {
 static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps)
 {
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
-    bool has_pointer = (caps & WL_SEAT_CAPABILITY_POINTER) != 0;
-    bool has_keyboard = (caps & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
+    bool has_pointer = (caps & (uint32_t)WL_SEAT_CAPABILITY_POINTER) != 0;
+    bool has_keyboard = (caps & (uint32_t)WL_SEAT_CAPABILITY_KEYBOARD) != 0;
     if (has_pointer && !w->pointer) {
         w->pointer = wl_seat_get_pointer(seat);
         wl_pointer_add_listener(w->pointer, &pointer_listener, w);
@@ -705,14 +726,16 @@ static int64_t now_ms(void)
 bool shimmy_linux_write_pipe(int fd, const char *text, size_t size, int timeout_ms)
 {
     int flags = fcntl(fd, F_GETFL);
-    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0)
+    if (flags < 0 || fcntl(fd, F_SETFL, (int)((unsigned)flags | (unsigned)O_NONBLOCK)) != 0) {
         return false;
+    }
     sigset_t pipe_only;
     sigset_t before;
     sigemptyset(&pipe_only);
     sigaddset(&pipe_only, SIGPIPE);
-    if (pthread_sigmask(SIG_BLOCK, &pipe_only, &before) != 0)
+    if (pthread_sigmask(SIG_BLOCK, &pipe_only, &before) != 0) {
         return false;
+    }
     int64_t deadline = now_ms() + timeout_ms;
     int cause = 0;
     while (size > 0 && cause == 0) {
@@ -724,10 +747,11 @@ bool shimmy_linux_write_pipe(int fd, const char *text, size_t size, int timeout_
             int64_t left = deadline - now_ms();
             struct pollfd wait = {fd, POLLOUT, 0};
             int ready = left > 0 ? poll(&wait, 1, (int)left) : 0;
-            if (ready == 0)
+            if (ready == 0) {
                 cause = ETIMEDOUT;
-            else if (ready < 0 && errno != EINTR)
+            } else if (ready < 0 && errno != EINTR) {
                 cause = errno;
+            }
         } else if (errno != EINTR) {
             cause = errno;
         }
@@ -747,18 +771,20 @@ static void source_send(void *data, struct wl_data_source *s, const char *mime, 
     (void)mime;
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
     if (s == w->clip_source && w->clip_text &&
-        !shimmy_linux_write_pipe(fd, w->clip_text, w->clip_len, WL_CLIP_TIMEOUT_MS))
-        fprintf(stderr, "clipboard: the receiving program did not read all of the text\n");
+        !shimmy_linux_write_pipe(fd, w->clip_text, w->clip_len, WL_CLIP_TIMEOUT_MS)) {
+        (void)fprintf(stderr, "clipboard: the receiving program did not read all of the text\n");
+    }
     close(fd);
 }
 
 static void source_cancelled(void *data, struct wl_data_source *s)
 {
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)data;
-    if (s == w->clip_source)
+    if (s == w->clip_source) {
         clip_forget(w);
-    else
+    } else {
         wl_data_source_destroy(s);
+    }
 }
 
 static void source_dnd_drop_performed(void *data, struct wl_data_source *s)
@@ -801,8 +827,9 @@ static void device_enter(void *data, struct wl_data_device *d, uint32_t serial, 
     (void)surface;
     (void)x;
     (void)y;
-    if (offer)
+    if (offer) {
         wl_data_offer_destroy(offer);
+    }
 }
 
 static void device_leave(void *data, struct wl_data_device *d)
@@ -830,8 +857,9 @@ static void device_selection(void *data, struct wl_data_device *d, struct wl_dat
 {
     (void)data;
     (void)d;
-    if (offer)
+    if (offer) {
         wl_data_offer_destroy(offer);
+    }
 }
 
 static const struct wl_data_device_listener device_listener = {
@@ -841,7 +869,7 @@ static const struct wl_data_device_listener device_listener = {
 static bool wl_set_clipboard(ShimmyLinuxWindow *w, const char *text, char *err, size_t err_cap)
 {
     if (!w->ddm || !w->seat) {
-        snprintf(err, err_cap, "the compositor offers no wl_data_device_manager");
+        shimmy_format_clip(err, err_cap, "the compositor offers no wl_data_device_manager");
         return false;
     }
     if (!w->data_device) {
@@ -849,22 +877,23 @@ static bool wl_set_clipboard(ShimmyLinuxWindow *w, const char *text, char *err, 
         wl_data_device_add_listener(w->data_device, &device_listener, w);
     }
     if (!w->input_serial) {
-        snprintf(err, err_cap, "no input event has reached the window yet");
+        shimmy_format_clip(err, err_cap, "no input event has reached the window yet");
         return false;
     }
     clip_forget(w);
     size_t len = strlen(text ? text : "");
     w->clip_text = (char *)malloc(len + 1);
     if (!w->clip_text) {
-        snprintf(err, err_cap, "out of memory");
+        shimmy_format_clip(err, err_cap, "out of memory");
         return false;
     }
     memcpy(w->clip_text, text ? text : "", len + 1);
     w->clip_len = len;
     w->clip_source = wl_data_device_manager_create_data_source(w->ddm);
     wl_data_source_add_listener(w->clip_source, &source_listener, w);
-    for (size_t i = 0; i < sizeof k_text_mimes / sizeof k_text_mimes[0]; ++i)
+    for (size_t i = 0; i < sizeof k_text_mimes / sizeof k_text_mimes[0]; ++i) {
         wl_data_source_offer(w->clip_source, k_text_mimes[i]);
+    }
     wl_data_device_set_selection(w->data_device, w->clip_source, w->input_serial);
     wl_display_flush(w->display);
     return true;
@@ -874,60 +903,83 @@ static bool wl_set_clipboard(ShimmyLinuxWindow *w, const char *text, char *err, 
 
 static void wl_close_window(ShimmyLinuxWindow *w)
 {
-    if (!w)
+    if (!w) {
         return;
+    }
     stop_repeat(w);
     clip_forget(w);
     if (w->data_device) {
-        if (w->ddm_version >= 2)
+        if (w->ddm_version >= 2) {
             wl_data_device_release(w->data_device);
-        else
+        } else {
             wl_data_device_destroy(w->data_device);
+        }
     }
-    if (w->ddm)
+    if (w->ddm) {
         wl_data_device_manager_destroy(w->ddm);
-    for (int i = 0; i < WL_BUFFER_COUNT; ++i) {
-        if (w->buffers[i].buffer)
-            wl_buffer_destroy(w->buffers[i].buffer);
     }
-    if (w->pool)
+    for (int i = 0; i < WL_BUFFER_COUNT; ++i) {
+        if (w->buffers[i].buffer) {
+            wl_buffer_destroy(w->buffers[i].buffer);
+        }
+    }
+    if (w->pool) {
         wl_shm_pool_destroy(w->pool);
-    if (w->shm_data)
+    }
+    if (w->shm_data) {
         munmap(w->shm_data, w->shm_size);
-    if (w->shm_fd >= 0)
+    }
+    if (w->shm_fd >= 0) {
         close(w->shm_fd);
-    if (w->exported)
+    }
+    if (w->exported) {
         zxdg_exported_v2_destroy(w->exported);
-    if (w->deco)
+    }
+    if (w->deco) {
         zxdg_toplevel_decoration_v1_destroy(w->deco);
-    if (w->toplevel)
+    }
+    if (w->toplevel) {
         xdg_toplevel_destroy(w->toplevel);
-    if (w->xdg_surface)
+    }
+    if (w->xdg_surface) {
         xdg_surface_destroy(w->xdg_surface);
-    if (w->surface)
+    }
+    if (w->surface) {
         wl_surface_destroy(w->surface);
-    if (w->cursor_surface)
+    }
+    if (w->cursor_surface) {
         wl_surface_destroy(w->cursor_surface);
-    if (w->cursor_theme)
+    }
+    if (w->cursor_theme) {
         wl_cursor_theme_destroy(w->cursor_theme);
-    if (w->pointer)
+    }
+    if (w->pointer) {
         wl_pointer_destroy(w->pointer);
-    if (w->keyboard)
+    }
+    if (w->keyboard) {
         wl_keyboard_destroy(w->keyboard);
-    if (w->seat)
+    }
+    if (w->seat) {
         wl_seat_destroy(w->seat);
-    if (w->exporter)
+    }
+    if (w->exporter) {
         zxdg_exporter_v2_destroy(w->exporter);
-    if (w->deco_manager)
+    }
+    if (w->deco_manager) {
         zxdg_decoration_manager_v1_destroy(w->deco_manager);
-    if (w->wm_base)
+    }
+    if (w->wm_base) {
         xdg_wm_base_destroy(w->wm_base);
-    if (w->shm)
+    }
+    if (w->shm) {
         wl_shm_destroy(w->shm);
-    if (w->compositor)
+    }
+    if (w->compositor) {
         wl_compositor_destroy(w->compositor);
-    if (w->registry)
+    }
+    if (w->registry) {
         wl_registry_destroy(w->registry);
+    }
     if (w->display) {
         wl_display_flush(w->display);
         wl_display_disconnect(w->display);
@@ -935,10 +987,12 @@ static void wl_close_window(ShimmyLinuxWindow *w)
     xkb_state_unref(w->xkb_state);
     xkb_keymap_unref(w->keymap);
     xkb_context_unref(w->xkb);
-    if (w->timer_fd >= 0)
+    if (w->timer_fd >= 0) {
         close(w->timer_fd);
-    if (w->epoll_fd >= 0)
+    }
+    if (w->epoll_fd >= 0) {
         close(w->epoll_fd);
+    }
     free(w);
 }
 
@@ -946,7 +1000,7 @@ static ShimmyLinuxWindow *wl_open_window(const ShimmyLinuxWindowConfig *cfg, cha
 {
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)calloc(1, sizeof *w);
     if (!w) {
-        snprintf(err, err_cap, "out of memory");
+        shimmy_format_clip(err, err_cap, "out of memory");
         return NULL;
     }
     w->on_event = cfg->on_event;
@@ -962,15 +1016,15 @@ static ShimmyLinuxWindow *wl_open_window(const ShimmyLinuxWindowConfig *cfg, cha
     /* The keymap can arrive with the first events, so the keyboard context is ready before them. */
     w->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     if (!w->xkb) {
-        snprintf(err, err_cap, "xkbcommon did not start");
+        shimmy_format_clip(err, err_cap, "xkbcommon did not start");
         wl_close_window(w);
         return NULL;
     }
     w->display = wl_display_connect(NULL);
     if (!w->display) {
         const char *name = getenv("WAYLAND_DISPLAY");
-        snprintf(err, err_cap, "cannot connect to compositor socket %s: %s", (name && name[0]) ? name : "wayland-0",
-                 strerror(errno));
+        shimmy_format_clip(err, err_cap, "cannot connect to compositor socket %s: %s", (name && name[0]) ? name : "wayland-0",
+                           strerror(errno));
         wl_close_window(w);
         return NULL;
     }
@@ -979,13 +1033,13 @@ static ShimmyLinuxWindow *wl_open_window(const ShimmyLinuxWindowConfig *cfg, cha
     /* The first pass names the globals and the second delivers their first events. */
     for (int pass = 0; pass < 2; ++pass) {
         if (wl_display_roundtrip(w->display) < 0) {
-            snprintf(err, err_cap, "compositor closed the connection during setup");
+            shimmy_format_clip(err, err_cap, "compositor closed the connection during setup");
             wl_close_window(w);
             return NULL;
         }
     }
     if (!w->compositor || !w->shm || !w->wm_base) {
-        snprintf(err, err_cap, "compositor lacks %s", !w->compositor ? "wl_compositor"
+        shimmy_format_clip(err, err_cap, "compositor lacks %s", !w->compositor ? "wl_compositor"
                                                        : !w->shm    ? "wl_shm"
                                                                     : "xdg_wm_base (xdg-shell)");
         wl_close_window(w);
@@ -1005,7 +1059,7 @@ static ShimmyLinuxWindow *wl_open_window(const ShimmyLinuxWindowConfig *cfg, cha
     if (w->timer_fd < 0 || w->epoll_fd < 0 ||
         epoll_ctl(w->epoll_fd, EPOLL_CTL_ADD, wl_display_get_fd(w->display), &on_display) != 0 ||
         epoll_ctl(w->epoll_fd, EPOLL_CTL_ADD, w->timer_fd, &on_timer) != 0) {
-        snprintf(err, err_cap, "cannot wait for window events: %s", strerror(errno));
+        shimmy_format_clip(err, err_cap, "cannot wait for window events: %s", strerror(errno));
         wl_close_window(w);
         return NULL;
     }
@@ -1013,8 +1067,9 @@ static ShimmyLinuxWindow *wl_open_window(const ShimmyLinuxWindowConfig *cfg, cha
     w->cursor_theme = wl_cursor_theme_load(NULL, WL_CURSOR_SIZE, w->shm);
     if (w->cursor_theme) {
         struct wl_cursor *c = wl_cursor_theme_get_cursor(w->cursor_theme, "left_ptr");
-        if (!c)
+        if (!c) {
             c = wl_cursor_theme_get_cursor(w->cursor_theme, "default");
+        }
         if (c && c->image_count > 0) {
             w->cursor_image = c->images[0];
             w->cursor_surface = wl_compositor_create_surface(w->compositor);
@@ -1023,8 +1078,9 @@ static ShimmyLinuxWindow *wl_open_window(const ShimmyLinuxWindowConfig *cfg, cha
         static const char *const hand_names[] = {"pointer", "hand2", "hand1", "pointing_hand"};
         for (size_t i = 0; i < sizeof hand_names / sizeof hand_names[0] && !w->hand_image; ++i) {
             struct wl_cursor *h = wl_cursor_theme_get_cursor(w->cursor_theme, hand_names[i]);
-            if (h && h->image_count > 0)
+            if (h && h->image_count > 0) {
                 w->hand_image = h->images[0];
+            }
         }
     }
 
@@ -1034,8 +1090,9 @@ static ShimmyLinuxWindow *wl_open_window(const ShimmyLinuxWindowConfig *cfg, cha
     w->toplevel = xdg_surface_get_toplevel(w->xdg_surface);
     xdg_toplevel_add_listener(w->toplevel, &toplevel_listener, w);
     xdg_toplevel_set_title(w->toplevel, cfg->title ? cfg->title : "Setup");
-    if (cfg->app_id)
+    if (cfg->app_id) {
         xdg_toplevel_set_app_id(w->toplevel, cfg->app_id);
+    }
     xdg_toplevel_set_min_size(w->toplevel, w->width, w->height);
     xdg_toplevel_set_max_size(w->toplevel, w->width, w->height);
     if (w->deco_manager) {
@@ -1054,7 +1111,7 @@ static ShimmyLinuxWindow *wl_open_window(const ShimmyLinuxWindowConfig *cfg, cha
     }
     while (!w->configured) {
         if (wl_display_dispatch(w->display) < 0) {
-            snprintf(err, err_cap, "compositor closed the connection before the first configure");
+            shimmy_format_clip(err, err_cap, "compositor closed the connection before the first configure");
             wl_close_window(w);
             return NULL;
         }
@@ -1072,8 +1129,9 @@ static ShimmyLinuxWait wl_prepare_wait(ShimmyLinuxWindow *w)
     int dispatched = 0;
     while (wl_display_prepare_read(w->display) != 0) {
         int n = wl_display_dispatch_pending(w->display);
-        if (n < 0)
+        if (n < 0) {
             return SHIMMY_WAIT_ERROR;
+        }
         dispatched += n;
     }
     if (wl_display_flush(w->display) < 0 && errno != EAGAIN) {
@@ -1086,10 +1144,12 @@ static ShimmyLinuxWait wl_prepare_wait(ShimmyLinuxWindow *w)
 static void fire_repeats(ShimmyLinuxWindow *w)
 {
     uint64_t expirations = 0;
-    if (read(w->timer_fd, &expirations, sizeof expirations) != (ssize_t)sizeof expirations)
+    if (read(w->timer_fd, &expirations, sizeof expirations) != (ssize_t)sizeof expirations) {
         return;
-    for (uint64_t i = 0; i < expirations && w->repeat_key; ++i)
+    }
+    for (uint64_t i = 0; i < expirations && w->repeat_key; ++i) {
         emit_key(w, w->repeat_key);
+    }
 }
 
 static bool wl_dispatch(ShimmyLinuxWindow *w)
@@ -1099,42 +1159,49 @@ static bool wl_dispatch(ShimmyLinuxWindow *w)
     bool display_readable = false;
     bool timer_readable = false;
     for (int i = 0; i < n; ++i) {
-        if (ready[i].data.u32 == 0)
+        if (ready[i].data.u32 == 0) {
             display_readable = true;
-        else if (ready[i].data.u32 == 1)
+        } else if (ready[i].data.u32 == 1) {
             timer_readable = true;
+        }
     }
     if (display_readable) {
-        if (wl_display_read_events(w->display) < 0)
+        if (wl_display_read_events(w->display) < 0) {
             return false;
+        }
     } else {
         wl_display_cancel_read(w->display);
     }
-    if (timer_readable)
+    if (timer_readable) {
         fire_repeats(w);
-    if (wl_display_dispatch_pending(w->display) < 0)
+    }
+    if (wl_display_dispatch_pending(w->display) < 0) {
         return false;
+    }
     return wl_display_get_error(w->display) == 0;
 }
 
 static bool wl_present(ShimmyLinuxWindow *w, const uint8_t *rgba, int width, int height)
 {
-    if (width != w->width || height != w->height)
+    if (width != w->width || height != w->height) {
         return false;
+    }
     commit_frame(w, rgba);
     return true;
 }
 
 static void wl_begin_move(ShimmyLinuxWindow *w)
 {
-    if (w->toplevel && w->seat && w->press_serial)
+    if (w->toplevel && w->seat && w->press_serial) {
         xdg_toplevel_move(w->toplevel, w->seat, w->press_serial);
+    }
 }
 
 static bool wl_parent_handle(ShimmyLinuxWindow *w, char *out, size_t out_cap)
 {
-    if (!w->export_handle[0])
+    if (!w->export_handle[0]) {
         return false;
+    }
     int n = snprintf(out, out_cap, "%s", w->export_handle);
     return n > 0 && (size_t)n < out_cap;
 }

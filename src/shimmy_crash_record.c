@@ -15,8 +15,9 @@ typedef struct {
 
 static void copy_cstr_safe(char *dst, size_t dst_cap, const char *src, size_t max_len)
 {
-    if (!dst || dst_cap == 0)
+    if (!dst || dst_cap == 0) {
         return;
+    }
     size_t i = 0;
     if (src) {
         while (i + 1 < dst_cap && i < max_len && src[i] != '\0') {
@@ -32,8 +33,9 @@ static size_t cstr_len_safe(const char *s, size_t limit)
 {
     size_t n = 0;
     if (s) {
-        while (n < limit && s[n] != '\0')
+        while (n < limit && s[n] != '\0') {
             ++n;
+        }
     }
     return n;
 }
@@ -41,22 +43,25 @@ static size_t cstr_len_safe(const char *s, size_t limit)
 static bool bytes_equal(const char *a, const char *b, size_t n)
 {
     for (size_t i = 0; i < n; ++i) {
-        if (a[i] != b[i])
+        if (a[i] != b[i]) {
             return false;
+        }
     }
     return true;
 }
 
 static void put_bytes(Out *o, const char *s, size_t n)
 {
-    if (o->overflow)
+    if (o->overflow) {
         return;
+    }
     if (o->used >= o->cap || n > o->cap - o->used - 1) {
         o->overflow = true;
         return;
     }
-    for (size_t i = 0; i < n; ++i)
+    for (size_t i = 0; i < n; ++i) {
         o->buf[o->used + i] = s[i];
+    }
     o->used += n;
 }
 
@@ -79,8 +84,9 @@ static void put_u64(Out *o, uint64_t v)
         v /= 10u;
     } while (v && n < sizeof tmp);
     char rev[24];
-    for (size_t i = 0; i < n; ++i)
+    for (size_t i = 0; i < n; ++i) {
         rev[i] = tmp[n - 1 - i];
+    }
     put_bytes(o, rev, n);
 }
 
@@ -100,8 +106,9 @@ static void put_hex(Out *o, uint64_t v, int digits)
     char tmp[18];
     tmp[0] = '0';
     tmp[1] = 'x';
-    for (int i = 0; i < digits; ++i)
-        tmp[2 + i] = hex[(v >> (4 * (digits - 1 - i))) & 15u];
+    for (int i = 0; i < digits; ++i) {
+        tmp[2 + i] = hex[(v >> (4u * (unsigned)(digits - 1 - i))) & 15u];
+    }
     put_bytes(o, tmp, (size_t)digits + 2);
 }
 
@@ -117,8 +124,9 @@ static void put_hex_compact(Out *o, uint64_t v)
     char out[18];
     out[0] = '0';
     out[1] = 'x';
-    for (size_t i = 0; i < n; ++i)
+    for (size_t i = 0; i < n; ++i) {
         out[2 + i] = tmp[n - 1 - i];
+    }
     put_bytes(o, out, 2 + n);
 }
 
@@ -140,18 +148,21 @@ bool shimmy_crash_resolve_address(uint64_t address,
                                   size_t module_count,
                                   ShimmyCrashResolvedAddr *out)
 {
-    if (!out)
+    if (!out) {
         return false;
+    }
     out->address = address;
     out->module_name[0] = '\0';
     out->module_offset = 0;
     out->resolved = false;
-    if (!modules || module_count == 0 || address == 0)
+    if (!modules || module_count == 0 || address == 0) {
         return false;
+    }
     for (size_t i = 0; i < module_count; ++i) {
         const ShimmyCrashModule *m = &modules[i];
-        if (m->size == 0)
+        if (m->size == 0) {
             continue;
+        }
         if (address >= m->base && (address - m->base) < m->size) {
             copy_cstr_safe(out->module_name, sizeof out->module_name, m->name, sizeof m->name - 1);
             out->module_offset = address - m->base;
@@ -166,12 +177,15 @@ bool shimmy_crash_resolve_address(uint64_t address,
 
 static int hex_digit(char c)
 {
-    if (c >= '0' && c <= '9')
+    if (c >= '0' && c <= '9') {
         return c - '0';
-    if (c >= 'a' && c <= 'f')
+    }
+    if (c >= 'a' && c <= 'f') {
         return 10 + (c - 'a');
-    if (c >= 'A' && c <= 'F')
+    }
+    if (c >= 'A' && c <= 'F') {
         return 10 + (c - 'A');
+    }
     return -1;
 }
 
@@ -181,41 +195,48 @@ static bool parse_hex_field(const char *s, size_t len, size_t *pos, uint64_t *ou
     size_t start = *pos;
     while (*pos < len) {
         int d = hex_digit(s[*pos]);
-        if (d < 0)
+        if (d < 0) {
             break;
+        }
         v = (v << 4) | (uint64_t)d;
         ++(*pos);
     }
-    if (*pos == start)
+    if (*pos == start) {
         return false;
+    }
     *out = v;
     return true;
 }
 
 static void skip_spaces(const char *s, size_t len, size_t *pos)
 {
-    while (*pos < len && (s[*pos] == ' ' || s[*pos] == '\t'))
+    while (*pos < len && (s[*pos] == ' ' || s[*pos] == '\t')) {
         ++(*pos);
+    }
 }
 
 static void skip_token(const char *s, size_t len, size_t *pos)
 {
-    while (*pos < len && s[*pos] != ' ' && s[*pos] != '\t')
+    while (*pos < len && s[*pos] != ' ' && s[*pos] != '\t') {
         ++(*pos);
+    }
 }
 
 static void extract_basename(const char *path, size_t path_len, char *dst, size_t dst_cap)
 {
     size_t start = 0;
     for (size_t i = 0; i < path_len; ++i) {
-        if (path[i] == '/' || path[i] == '\\')
+        if (path[i] == '/' || path[i] == '\\') {
             start = i + 1;
+        }
     }
     size_t len = path_len - start;
-    if (len >= dst_cap)
+    if (len >= dst_cap) {
         len = dst_cap - 1;
-    for (size_t i = 0; i < len; ++i)
+    }
+    for (size_t i = 0; i < len; ++i) {
         dst[i] = path[start + i];
+    }
     dst[len] = '\0';
 }
 
@@ -224,23 +245,28 @@ static void flush_pending_module(ShimmyProcMapsParser *p,
                                  size_t max_modules,
                                  size_t *io_count)
 {
-    if (!p->cur_active)
+    if (!p->cur_active) {
         return;
+    }
     p->cur_active = false;
-    if (!p->cur_has_exec || p->cur_end <= p->cur_base || p->cur_path_len == 0)
+    if (!p->cur_has_exec || p->cur_end <= p->cur_base || p->cur_path_len == 0) {
         return;
-    if (!out || !io_count || *io_count >= max_modules)
+    }
+    if (!out || !io_count || *io_count >= max_modules) {
         return;
+    }
     /* Keep file-backed modules and [vdso]. Skip anonymous [heap]/[stack] or unnamed regions. */
     bool is_file = (p->cur_path[0] == '/');
     bool is_vdso = (p->cur_path_len == 6 && bytes_equal(p->cur_path, "[vdso]", 6));
-    if (!is_file && !is_vdso)
+    if (!is_file && !is_vdso) {
         return;
+    }
 
     ShimmyCrashModule *m = &out[*io_count];
     extract_basename(p->cur_path, p->cur_path_len, m->name, sizeof m->name);
-    if (m->name[0] == '\0')
+    if (m->name[0] == '\0') {
         return;
+    }
     m->base = p->cur_base;
     m->size = p->cur_end - p->cur_base;
     (*io_count)++;
@@ -248,8 +274,9 @@ static void flush_pending_module(ShimmyProcMapsParser *p,
 
 void shimmy_crash_proc_maps_init(ShimmyProcMapsParser *p)
 {
-    if (!p)
+    if (!p) {
         return;
+    }
     p->cur_path[0] = '\0';
     p->cur_path_len = 0;
     p->cur_base = 0;
@@ -265,27 +292,34 @@ void shimmy_crash_proc_maps_feed_line(ShimmyProcMapsParser *p,
                                       size_t max_modules,
                                       size_t *io_count)
 {
-    if (!p || !line)
+    if (!p || !line) {
         return;
-    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || line[len - 1] == ' ' || line[len - 1] == '\t'))
+    }
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || line[len - 1] == ' ' || line[len - 1] == '\t')) {
         --len;
-    if (len == 0)
+    }
+    if (len == 0) {
         return;
+    }
 
     size_t pos = 0;
     uint64_t start = 0;
     uint64_t end = 0;
-    if (!parse_hex_field(line, len, &pos, &start))
+    if (!parse_hex_field(line, len, &pos, &start)) {
         return;
-    if (pos >= len || line[pos] != '-')
+    }
+    if (pos >= len || line[pos] != '-') {
         return;
+    }
     ++pos;
-    if (!parse_hex_field(line, len, &pos, &end) || end <= start)
+    if (!parse_hex_field(line, len, &pos, &end) || end <= start) {
         return;
+    }
 
     skip_spaces(line, len, &pos);
-    if (pos + 4 > len)
+    if (pos + 4 > len) {
         return;
+    }
     bool is_exec = (line[pos + 2] == 'x');
     skip_token(line, len, &pos); /* perms */
     skip_spaces(line, len, &pos);
@@ -306,24 +340,30 @@ void shimmy_crash_proc_maps_feed_line(ShimmyProcMapsParser *p,
     const char *path = line + pos;
     size_t path_len = len - pos;
     /* Strip trailing " (deleted)" suffix if present. */
-    if (path_len > 10 && bytes_equal(path + path_len - 10, " (deleted)", 10))
+    if (path_len > 10 && bytes_equal(path + path_len - 10, " (deleted)", 10)) {
         path_len -= 10;
-    if (path_len >= sizeof p->cur_path)
+    }
+    if (path_len >= sizeof p->cur_path) {
         path_len = sizeof p->cur_path - 1;
+    }
 
     if (p->cur_active && p->cur_path_len == path_len && bytes_equal(p->cur_path, path, path_len)) {
-        if (start < p->cur_base)
+        if (start < p->cur_base) {
             p->cur_base = start;
-        if (end > p->cur_end)
+        }
+        if (end > p->cur_end) {
             p->cur_end = end;
-        if (is_exec)
+        }
+        if (is_exec) {
             p->cur_has_exec = true;
+        }
         return;
     }
 
     flush_pending_module(p, out, max_modules, io_count);
-    for (size_t i = 0; i < path_len; ++i)
+    for (size_t i = 0; i < path_len; ++i) {
         p->cur_path[i] = path[i];
+    }
     p->cur_path[path_len] = '\0';
     p->cur_path_len = path_len;
     p->cur_base = start;
@@ -337,15 +377,17 @@ void shimmy_crash_proc_maps_finish(ShimmyProcMapsParser *p,
                                    size_t max_modules,
                                    size_t *io_count)
 {
-    if (!p)
+    if (!p) {
         return;
+    }
     flush_pending_module(p, out, max_modules, io_count);
 }
 
 size_t shimmy_crash_parse_proc_maps(const char *maps_text, ShimmyCrashModule *out, size_t max_modules)
 {
-    if (!maps_text || !out || max_modules == 0)
+    if (!maps_text || !out || max_modules == 0) {
         return 0;
+    }
     ShimmyProcMapsParser p;
     shimmy_crash_proc_maps_init(&p);
     size_t count = 0;
@@ -353,12 +395,14 @@ size_t shimmy_crash_parse_proc_maps(const char *maps_text, ShimmyCrashModule *ou
     while (*cur != '\0') {
         const char *line = cur;
         size_t len = 0;
-        while (cur[len] != '\0' && cur[len] != '\n')
+        while (cur[len] != '\0' && cur[len] != '\n') {
             ++len;
+        }
         shimmy_crash_proc_maps_feed_line(&p, line, len, out, max_modules, &count);
         cur += len;
-        if (*cur == '\n')
+        if (*cur == '\n') {
             ++cur;
+        }
     }
     shimmy_crash_proc_maps_finish(&p, out, max_modules, &count);
     return count;
@@ -371,10 +415,12 @@ size_t shimmy_crash_parse_proc_maps(const char *maps_text, ShimmyCrashModule *ou
 
 static bool try_append_line(Out *o, const char *line, size_t line_len)
 {
-    if (o->overflow || o->used + line_len + END_RESERVE > o->cap)
+    if (o->overflow || o->used + line_len + END_RESERVE > o->cap) {
         return false;
-    for (size_t i = 0; i < line_len; ++i)
+    }
+    for (size_t i = 0; i < line_len; ++i) {
         o->buf[o->used + i] = line[i];
+    }
     o->used += line_len;
     return true;
 }
@@ -392,18 +438,21 @@ static bool append_resolved_line(Out *o, const char *key_name, const ShimmyCrash
         put_hex_compact(&lo, a->module_offset);
     }
     eol(&lo);
-    if (lo.overflow)
+    if (lo.overflow) {
         return false;
+    }
     return try_append_line(o, line, lo.used);
 }
 
 size_t shimmy_crash_compose_record(char *buf, size_t cap, const char *header, size_t header_len, const ShimmyCrashCapture *c)
 {
-    if (!buf || cap < END_RESERVE + 2 || !c)
+    if (!buf || cap < END_RESERVE + 2 || !c) {
         return 0;
+    }
     Out o = {buf, cap, 0, false};
-    if (header && header_len)
+    if (header && header_len) {
         put_bytes(&o, header, header_len);
+    }
     key(&o, "time_unix");
     put_i64(&o, c->time_unix);
     eol(&o);
@@ -449,16 +498,19 @@ size_t shimmy_crash_compose_record(char *buf, size_t cap, const char *header, si
         eol(&o);
     }
     /* Core fields must fit with room left for end=1\n. */
-    if (o.overflow || o.used + END_RESERVE > o.cap)
+    if (o.overflow || o.used + END_RESERVE > o.cap) {
         return 0;
+    }
 
     /* Crash-time diagnostics: registers, top stack words, backtrace, loaded modules. */
     size_t reg_n = c->register_count;
-    if (reg_n > SHIMMY_CRASH_MAX_REGISTERS)
+    if (reg_n > SHIMMY_CRASH_MAX_REGISTERS) {
         reg_n = SHIMMY_CRASH_MAX_REGISTERS;
+    }
     for (size_t i = 0; i < reg_n; ++i) {
-        if (c->registers[i].name[0] == '\0')
+        if (c->registers[i].name[0] == '\0') {
             continue;
+        }
         char line[128];
         Out lo = {line, sizeof line, 0, false};
         key(&lo, "reg");
@@ -466,32 +518,39 @@ size_t shimmy_crash_compose_record(char *buf, size_t cap, const char *header, si
         put_bytes(&lo, "=", 1);
         put_hex(&lo, c->registers[i].value, 16);
         eol(&lo);
-        if (!lo.overflow && !try_append_line(&o, line, lo.used))
+        if (!lo.overflow && !try_append_line(&o, line, lo.used)) {
             break;
+        }
     }
 
     size_t stack_n = c->stack_word_count;
-    if (stack_n > SHIMMY_CRASH_MAX_STACK_WORDS)
+    if (stack_n > SHIMMY_CRASH_MAX_STACK_WORDS) {
         stack_n = SHIMMY_CRASH_MAX_STACK_WORDS;
+    }
     for (size_t i = 0; i < stack_n; ++i) {
-        if (!append_resolved_line(&o, "stack_word", &c->stack_words[i]))
+        if (!append_resolved_line(&o, "stack_word", &c->stack_words[i])) {
             break;
+        }
     }
 
     size_t bt_n = c->backtrace_count;
-    if (bt_n > SHIMMY_CRASH_MAX_BACKTRACE)
+    if (bt_n > SHIMMY_CRASH_MAX_BACKTRACE) {
         bt_n = SHIMMY_CRASH_MAX_BACKTRACE;
+    }
     for (size_t i = 0; i < bt_n; ++i) {
-        if (!append_resolved_line(&o, "backtrace", &c->backtrace[i]))
+        if (!append_resolved_line(&o, "backtrace", &c->backtrace[i])) {
             break;
+        }
     }
 
     size_t mod_n = c->module_count;
-    if (mod_n > SHIMMY_CRASH_MAX_MODULES)
+    if (mod_n > SHIMMY_CRASH_MAX_MODULES) {
         mod_n = SHIMMY_CRASH_MAX_MODULES;
+    }
     for (size_t i = 0; i < mod_n; ++i) {
-        if (c->modules[i].name[0] == '\0')
+        if (c->modules[i].name[0] == '\0') {
             continue;
+        }
         char line[256];
         Out lo = {line, sizeof line, 0, false};
         key(&lo, "module");
@@ -501,14 +560,16 @@ size_t shimmy_crash_compose_record(char *buf, size_t cap, const char *header, si
         put_bytes(&lo, " ", 1);
         put_str(&lo, c->modules[i].name);
         eol(&lo);
-        if (!lo.overflow && !try_append_line(&o, line, lo.used))
+        if (!lo.overflow && !try_append_line(&o, line, lo.used)) {
             break;
+        }
     }
 
     put_str(&o, "end=1");
     eol(&o);
-    if (o.overflow)
+    if (o.overflow) {
         return 0;
+    }
     buf[o.used] = '\0';
     return o.used;
 }

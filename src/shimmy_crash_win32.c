@@ -19,6 +19,7 @@
 #include "shimmy/paths.h"
 #include "shimmy_crash_internal.h"
 #include "shimmy_fs.h"
+#include "shimmy_format.h"
 
 #include <windows.h>
 #include <tlhelp32.h>
@@ -48,7 +49,7 @@ static volatile LONG g_busy;
 static void set_err(char *err, size_t cap, const char *msg)
 {
     if (err && cap)
-        snprintf(err, cap, "%s", msg);
+        shimmy_format_clip(err, cap, "%s", msg);
 }
 
 static int64_t unix_now(void)
@@ -361,7 +362,7 @@ static void on_abort(int sig)
 
 static void os_text(char *os, size_t os_cap, char *arch, size_t arch_cap)
 {
-    snprintf(os, os_cap, "Windows");
+    shimmy_format_clip(os, os_cap, "Windows");
     typedef LONG(WINAPI * RtlGetVersionFn)(OSVERSIONINFOW *);
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
     if (ntdll) {
@@ -372,8 +373,8 @@ static void os_text(char *os, size_t os_cap, char *arch, size_t arch_cap)
         memset(&v, 0, sizeof v);
         v.dwOSVersionInfoSize = sizeof v;
         if (fn && fn(&v) == 0)
-            snprintf(os, os_cap, "Windows %lu.%lu.%lu", (unsigned long)v.dwMajorVersion,
-                     (unsigned long)v.dwMinorVersion, (unsigned long)v.dwBuildNumber);
+            shimmy_format_clip(os, os_cap, "Windows %lu.%lu.%lu", (unsigned long)v.dwMajorVersion,
+                               (unsigned long)v.dwMinorVersion, (unsigned long)v.dwBuildNumber);
     }
     SYSTEM_INFO si;
     GetNativeSystemInfo(&si);
@@ -393,7 +394,7 @@ static void os_text(char *os, size_t os_cap, char *arch, size_t arch_cap)
     default:
         break;
     }
-    snprintf(arch, arch_cap, "%s", a);
+    shimmy_format_clip(arch, arch_cap, "%s", a);
 }
 
 static bool spawn_helper(char *err, size_t err_cap)
@@ -464,8 +465,8 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
     if (!shimmy_desktop_mkdir_p(cfg->crash_dir, err, err_cap))
         return false;
     char name[64];
-    snprintf(name, sizeof name, SHIMMY_CRASH_PENDING_PREFIX "%lu" SHIMMY_CRASH_PENDING_SUFFIX,
-             (unsigned long)GetCurrentProcessId());
+    shimmy_format_clip(name, sizeof name, SHIMMY_CRASH_PENDING_PREFIX "%lu" SHIMMY_CRASH_PENDING_SUFFIX,
+                       (unsigned long)GetCurrentProcessId());
     if (!shimmy_fs_join(g.pending_path, sizeof g.pending_path, cfg->crash_dir, name) ||
         MultiByteToWideChar(CP_UTF8, 0, g.pending_path, -1, g.pending_path_w, SHIMMY_CRASH_PATH_MAX) <= 0) {
         set_err(err, err_cap, "crash: crash folder path is too long");
@@ -490,7 +491,7 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
     g.prev_abort = signal(SIGABRT, on_abort);
     g.installed = true;
     if (cfg->present == SHIMMY_CRASH_PRESENT_HELPER && !spawn_helper(err, err_cap))
-        fprintf(stderr, "%s. The report shows on the next start instead.\n", err ? err : "helper failed");
+        (void)fprintf(stderr, "%s. The report shows on the next start instead.\n", err ? err : "helper failed");
     return true;
 }
 
@@ -518,7 +519,7 @@ int shimmy_crash_helper_main(int argc, char **argv, const ShimmyCrashConfig *cfg
     char *end = NULL;
     unsigned long long hv = strtoull(argv[2], &end, 10);
     if (!end || *end || hv == 0) {
-        fprintf(stderr, "crash helper got a bad handle argument\n");
+        (void)fprintf(stderr, "crash helper got a bad handle argument\n");
         return 2;
     }
     HANDLE game = (HANDLE)(uintptr_t)hv;

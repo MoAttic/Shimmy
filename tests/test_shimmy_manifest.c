@@ -8,6 +8,7 @@
 #include "shimmy/wizard.h"
 #include "memfs.h"
 #include "shimmy_fs.h"
+#include "must_format.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -20,7 +21,7 @@ static void check(bool cond, const char *msg)
 {
     ++g_checks;
     if (!cond) {
-        fprintf(stderr, "FAIL: %s\n", msg);
+        (void)fprintf(stderr, "FAIL: %s\n", msg);
         exit(1);
     }
 }
@@ -35,7 +36,7 @@ static void put(const char *path, const char *text)
 {
     char parent[1300];
     char err[256];
-    snprintf(parent, sizeof parent, "%s", path);
+    must_format(parent, sizeof parent, "%s", path);
     char *slash = strrchr(parent, '/');
     if (slash) {
         *slash = '\0';
@@ -70,7 +71,7 @@ static bool fake_install_binary(const ShimmyGameDescriptor *d, const char *dir, 
     char text[96];
     ++g_binary_calls;
     path_in(path, sizeof path, dir, d->executable_name);
-    snprintf(text, sizeof text, "binary %s", d->version);
+    must_format(text, sizeof text, "binary %s", d->version);
     return shimmy_fs_write(path, text, strlen(text), err, err_cap);
 }
 
@@ -118,7 +119,7 @@ static void check_data(const char *dir, const char *when)
     char msg[160];
     for (size_t i = 0; i < sizeof k_data / sizeof k_data[0]; ++i) {
         path_in(p, sizeof p, dir, k_data[i][0]);
-        snprintf(msg, sizeof msg, "%s survives %s", k_data[i][0], when);
+        must_format(msg, sizeof msg, "%s survives %s", k_data[i][0], when);
         check(file_is(p, k_data[i][1]), msg);
     }
 }
@@ -132,9 +133,11 @@ static bool load(const char *dir, ShimmyManifest *m)
 
 static bool lists(const ShimmyManifest *m, const char *name)
 {
-    for (size_t i = 0; i < m->binary_count; ++i)
-        if (strcmp(m->binary_files[i], name) == 0)
+    for (size_t i = 0; i < m->binary_count; ++i) {
+        if (strcmp(m->binary_files[i], name) == 0) {
             return true;
+        }
+    }
     return false;
 }
 
@@ -148,8 +151,8 @@ static void test_roundtrip_and_refusals(void)
     shimmy_manifest_init(&m);
     check(shimmy_manifest_load(dir, &m, err, sizeof err) == SHIMMY_MANIFEST_MISSING, "no manifest is MISSING");
 
-    snprintf(m.game_id, sizeof m.game_id, "%s", "fake\"game\\x");
-    snprintf(m.version, sizeof m.version, "%s", "1.2.3");
+    must_format(m.game_id, sizeof m.game_id, "%s", "fake\"game\\x");
+    must_format(m.version, sizeof m.version, "%s", "1.2.3");
     m.portable = true;
     const char *bin[] = {"z.png", "a.bin", "a.bin", "version.txt"};
     check(shimmy_manifest_set_binary_files(&m, bin, 4), "program files set");
@@ -200,7 +203,7 @@ static void test_roundtrip_and_refusals(void)
         check(shimmy_manifest_load(dir, &m, err, sizeof err) == SHIMMY_MANIFEST_INVALID && err[0], refused[i]);
     }
     char long_id[300];
-    snprintf(long_id, sizeof long_id, "{\"manifest_format\": 2, \"game_id\": \"%0200d\"}", 0);
+    must_format(long_id, sizeof long_id, "{\"manifest_format\": 2, \"game_id\": \"%0200d\"}", 0);
     put(p, long_id);
     check(shimmy_manifest_load(dir, &m, err, sizeof err) == SHIMMY_MANIFEST_INVALID, "a name that does not fit is refused");
     char deep[1100];

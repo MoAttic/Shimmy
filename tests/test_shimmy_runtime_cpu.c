@@ -1,11 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Unit tests for shimmy_runtime portable CPU and worker thread budget helpers. */
 
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "shimmy/runtime/cpu_budget.h"
+#include "must_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,15 +16,16 @@ static void check(int cond, const char *what)
     g_checks++;
     if (!cond) {
         g_failures++;
-        fprintf(stderr, "FAIL: %s\n", what);
+        (void)fprintf(stderr, "FAIL: %s\n", what);
     }
 }
 
 static int near_double(double a, double b)
 {
     double diff = a - b;
-    if (diff < 0.0)
+    if (diff < 0.0) {
         diff = -diff;
+    }
     return diff < 1e-6;
 }
 
@@ -158,8 +156,9 @@ static const char *fake_env_get(const char *name, void *userdata)
 {
     FakeEnv *env = (FakeEnv *)userdata;
     for (int i = 0; i < env->count; ++i) {
-        if (strcmp(env->keys[i], name) == 0)
+        if (strcmp(env->keys[i], name) == 0) {
             return env->vals[i];
+        }
     }
     return NULL;
 }
@@ -169,14 +168,15 @@ static bool fake_env_set(const char *name, const char *value, void *userdata)
     FakeEnv *env = (FakeEnv *)userdata;
     for (int i = 0; i < env->count; ++i) {
         if (strcmp(env->keys[i], name) == 0) {
-            snprintf(env->vals[i], sizeof env->vals[i], "%s", value);
+            must_format(env->vals[i], sizeof env->vals[i], "%s", value);
             return true;
         }
     }
-    if (env->count >= 16)
+    if (env->count >= 16) {
         return false;
+    }
     env->keys[env->count] = name;
-    snprintf(env->vals[env->count], sizeof env->vals[env->count], "%s", value);
+    must_format(env->vals[env->count], sizeof env->vals[env->count], "%s", value);
     env->count++;
     return true;
 }

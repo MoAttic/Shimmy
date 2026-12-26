@@ -1,12 +1,9 @@
 /* SPDX-License-Identifier: MIT */
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "shimmy/shimmy.h"
 #include "shimmy/desktop.h"
 #include "memfs.h"
 #include "shimmy_fs.h"
+#include "must_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,7 +12,7 @@
 static void check(bool cond, const char *msg)
 {
     if (!cond) {
-        fprintf(stderr, "FAIL: %s\n", msg);
+        (void)fprintf(stderr, "FAIL: %s\n", msg);
         exit(1);
     }
 }
@@ -25,8 +22,9 @@ static size_t read_bin_file(const char *path, uint8_t *out, size_t cap)
 {
     uint8_t *data = NULL;
     size_t size = 0;
-    if (!shimmy_fs_read_all(path, cap, &data, &size))
+    if (!shimmy_fs_read_all(path, cap, &data, &size)) {
         return 0;
+    }
     memcpy(out, data, size);
     free(data);
     return size;
@@ -99,7 +97,7 @@ static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *png,
     check(!shimmy_desktop_windows_backslashes(NULL, slashed, sizeof slashed), "NULL path refuses");
 
     char ico_path[640];
-    snprintf(ico_path, sizeof ico_path, "%s/direct.ico", tmp_root);
+    must_format(ico_path, sizeof ico_path, "%s/direct.ico", tmp_root);
     check(shimmy_write_png_ico(ico_path, png, png_sz, err, sizeof err), "write PNG ico");
     check_png_ico(ico_path, png, png_sz, 4);
     static const uint8_t not_png[16] = {'G', 'I', 'F', '8', '9', 'a'};
@@ -140,8 +138,8 @@ static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *png,
      * still points strictly at the .ico. */
     char kept_png[640];
     char kept_ico[640];
-    snprintf(kept_png, sizeof kept_png, "%s/mwinst.png", tmp_root);
-    snprintf(kept_ico, sizeof kept_ico, "%s/mwinst.ico", tmp_root);
+    must_format(kept_png, sizeof kept_png, "%s/mwinst.png", tmp_root);
+    must_format(kept_ico, sizeof kept_ico, "%s/mwinst.ico", tmp_root);
     check(shimmy_desktop_save_install_icons(tmp_root, "mwinst", png, png_sz, true,
                                             out, sizeof out, err, sizeof err),
           "save Windows install icons from PNG bytes");
@@ -151,8 +149,8 @@ static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *png,
     check(lin_n == png_sz && memcmp(lin_buf, png, png_sz) == 0, "Windows install keeps <id>.png beside the .ico");
 
     /* A Linux install writes <id>.png only and the shortcut uses it. */
-    snprintf(kept_png, sizeof kept_png, "%s/mwinstlin.png", tmp_root);
-    snprintf(kept_ico, sizeof kept_ico, "%s/mwinstlin.ico", tmp_root);
+    must_format(kept_png, sizeof kept_png, "%s/mwinstlin.png", tmp_root);
+    must_format(kept_ico, sizeof kept_ico, "%s/mwinstlin.ico", tmp_root);
     check(shimmy_desktop_save_install_icons(tmp_root, "mwinstlin", png, png_sz, false,
                                             out, sizeof out, err, sizeof err),
           "save Linux install icons from PNG bytes");
@@ -203,7 +201,7 @@ int main(void)
     check(shimmy_path_is_preserved(long_rel, preserved, 4), "a path too long to compare is kept");
 
     char target_dir[640];
-    snprintf(target_dir, sizeof target_dir, "%s/install", tmp_root);
+    must_format(target_dir, sizeof target_dir, "%s/install", tmp_root);
 
     /* A path that does not fit is refused, never cut to the name of another folder. */
     char deep[1100];
@@ -233,7 +231,7 @@ int main(void)
           "desktop field code rejected");
 
     char desktop_path[640];
-    snprintf(desktop_path, sizeof desktop_path, "%s/sample.desktop", tmp_root);
+    must_format(desktop_path, sizeof desktop_path, "%s/sample.desktop", tmp_root);
     check(shimmy_desktop_write_linux_desktop_entry(desktop_path, &single_desc,
                                                    "/games/sample/sample_game",
                                                    "/games/sample",
@@ -257,7 +255,7 @@ int main(void)
     uint8_t tiny_rgba[4 * 4 * 4];
     memset(tiny_rgba, 0xCC, sizeof tiny_rgba);
     char png_path[640];
-    snprintf(png_path, sizeof png_path, "%s/tiny.png", tmp_root);
+    must_format(png_path, sizeof png_path, "%s/tiny.png", tmp_root);
     check(shimmy_write_rgba_png(png_path, tiny_rgba, 4, 4, err, sizeof err), "write pure-C11 PNG");
 
     uint8_t png_bytes[512];

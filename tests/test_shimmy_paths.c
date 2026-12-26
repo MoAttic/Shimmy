@@ -1,13 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 /* Standard and Portable path resolution. */
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "shimmy/desktop.h"
 #include "shimmy/paths.h"
 #include "memfs.h"
 #include "shimmy_fs.h"
+#include "must_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,7 +18,7 @@ static void check(int cond, const char *what)
     g_checks++;
     if (!cond) {
         g_failures++;
-        fprintf(stderr, "FAIL: %s\n", what);
+        (void)fprintf(stderr, "FAIL: %s\n", what);
     }
 }
 
@@ -30,7 +27,7 @@ static void check_str(const char *got, const char *want, const char *what)
     g_checks++;
     if (strcmp(got, want) != 0) {
         g_failures++;
-        fprintf(stderr, "FAIL: %s\n  got:  %s\n  want: %s\n", what, got, want);
+        (void)fprintf(stderr, "FAIL: %s\n  got:  %s\n  want: %s\n", what, got, want);
     }
 }
 
@@ -39,7 +36,7 @@ static const ShimmyGameDescriptor k_desc = {.id = "example-game", .title = "Exam
 static void join(char *out, size_t cap, const char *a, const char *b)
 {
     if (!shimmy_fs_join(out, cap, a, b)) {
-        fprintf(stderr, "join overflow\n");
+        (void)fprintf(stderr, "join overflow\n");
         exit(2);
     }
 }
@@ -93,7 +90,7 @@ static void test_portable_resolution(const char *scratch)
 
     /* A trailing separator is trimmed. */
     char slashed[1100];
-    snprintf(slashed, sizeof slashed, "%s%s", dir, SHIMMY_SEP_STR);
+    must_format(slashed, sizeof slashed, "%s%s", dir, SHIMMY_SEP_STR);
     check(shimmy_paths_resolve_with(&k_desc, slashed, &env, &p, err, sizeof err), "slashed folder resolves");
     check_str(p.install_dir, dir, "trailing separator trimmed");
 }

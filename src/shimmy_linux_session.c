@@ -2,7 +2,6 @@
 /* Display independent Linux wizard session. A ShimmyLinuxBackend delivers input events
  * and shows frames. This file owns wizard state, the install worker thread, the portal
  * picker thread and the in-app picker overlay used when no portal answers. */
-#define _POSIX_C_SOURCE 200809L
 
 #include "shimmy/desktop.h"
 #include "shimmy/linux_backend.h"
@@ -13,6 +12,7 @@
 #include "shimmy_linux_internal.h"
 #include "shimmy_portal.h"
 #include "shimmy_wizard_internal.h"
+#include "shimmy_format.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -98,10 +98,12 @@ static int cmp_picker_entries(const void *a, const void *b)
 {
     const PickerEntry *ea = (const PickerEntry *)a;
     const PickerEntry *eb = (const PickerEntry *)b;
-    if (strcmp(ea->name, "..") == 0)
+    if (strcmp(ea->name, "..") == 0) {
         return -1;
-    if (strcmp(eb->name, "..") == 0)
+    }
+    if (strcmp(eb->name, "..") == 0) {
         return 1;
+    }
     return strcmp(ea->name, eb->name);
 }
 
@@ -111,50 +113,62 @@ static bool picker_add_entry(const char *name, bool is_dir, void *userdata)
     OverlayPicker *pk = (OverlayPicker *)userdata;
     char full[SHIMMY_PATH_MAX];
     if (name[0] == '.' || !shimmy_fs_join(full, sizeof full, pk->current_dir, name) ||
-        (!is_dir && !shimmy_fs_is_dir(full)))
+        (!is_dir && !shimmy_fs_is_dir(full))) {
         return true;
+    }
     if (pk->entry_count == PICKER_MAX_ENTRIES) {
         pk->note = "This folder holds more than fits here. Type the path instead.";
         return false;
     }
-    snprintf(pk->entries[pk->entry_count].name, sizeof pk->entries[0].name, "%s", name);
+    if (!shimmy_format(pk->entries[pk->entry_count].name, sizeof pk->entries[0].name, "%s", name)) {
+        pk->note = "A name too long to show is left out. Type the path instead.";
+        return true;
+    }
     pk->entry_count++;
     return true;
 }
 
 static void picker_load_dir(OverlayPicker *pk, const char *dir_path)
 {
-    if (!dir_path || !dir_path[0])
+    if (!dir_path || !dir_path[0]) {
         dir_path = "/";
-    if (!shimmy_fs_copy_path(pk->current_dir, sizeof pk->current_dir, dir_path))
-        snprintf(pk->current_dir, sizeof pk->current_dir, "/");
+    }
+    if (!shimmy_fs_copy_path(pk->current_dir, sizeof pk->current_dir, dir_path)) {
+        shimmy_format_clip(pk->current_dir, sizeof pk->current_dir, "/");
+    }
     pk->entry_count = 0;
     pk->selected = -1;
     pk->scroll = 0;
     pk->note = NULL;
 
     if (strcmp(pk->current_dir, "/") != 0) {
-        snprintf(pk->entries[pk->entry_count].name, sizeof pk->entries[0].name, "..");
+        shimmy_format_clip(pk->entries[pk->entry_count].name, sizeof pk->entries[0].name, "..");
         pk->entry_count++;
     }
-    if (!shimmy_fs_is_dir(pk->current_dir) || !shimmy_fs_list(pk->current_dir, picker_add_entry, pk))
+    if (!shimmy_fs_is_dir(pk->current_dir) || !shimmy_fs_list(pk->current_dir, picker_add_entry, pk)) {
         pk->note = "This folder cannot be read.";
+    }
 
-    if (pk->entry_count > 1)
+    if (pk->entry_count > 1) {
         qsort(pk->entries, (size_t)pk->entry_count, sizeof(PickerEntry), cmp_picker_entries);
+    }
 }
 
 static void picker_navigate_parent(OverlayPicker *pk)
 {
-    if (strcmp(pk->current_dir, "/") == 0)
+    if (strcmp(pk->current_dir, "/") == 0) {
         return;
+    }
     char next[SHIMMY_PATH_MAX];
-    snprintf(next, sizeof next, "%s", pk->current_dir);
+    if (!shimmy_format(next, sizeof next, "%s", pk->current_dir)) {
+        return;
+    }
     char *slash = strrchr(next, '/');
-    if (!slash || slash == next)
-        snprintf(next, sizeof next, "/");
-    else
+    if (!slash || slash == next) {
+        shimmy_format_clip(next, sizeof next, "/");
+    } else {
         *slash = '\0';
+    }
     picker_load_dir(pk, next);
 }
 
@@ -163,13 +177,13 @@ static void picker_start_dir(const char *start_path, char *dir, size_t cap)
 {
     dir[0] = '\0';
     if (start_path && start_path[0]) {
-        snprintf(dir, cap, "%s", start_path);
-        if (!shimmy_fs_is_dir(dir)) {
+        if (shimmy_format(dir, cap, "%s", start_path) && !shimmy_fs_is_dir(dir)) {
             char *slash = strrchr(dir, '/');
             if (slash && slash != dir) {
                 *slash = '\0';
-                if (!shimmy_fs_is_dir(dir))
+                if (!shimmy_fs_is_dir(dir)) {
                     dir[0] = '\0';
+                }
             } else {
                 dir[0] = '\0';
             }
@@ -177,7 +191,9 @@ static void picker_start_dir(const char *start_path, char *dir, size_t cap)
     }
     if (!dir[0]) {
         const char *home = getenv("HOME");
-        snprintf(dir, cap, "%s", (home && home[0]) ? home : "/");
+        if (!shimmy_format(dir, cap, "%s", (home && home[0]) ? home : "/")) {
+            shimmy_format_clip(dir, cap, "/");
+        }
     }
 }
 
@@ -203,12 +219,8 @@ static void picker_render_overlay(ShimmyRenderContext *ctx,
     ShimmyRect scrim = {0, 0, w, h};
     shimmy_draw_fill_rect(rgba, w, h, scrim, 0xA0000000u);
 
-    int mw = w - 140;
-    int mh = h - 100;
-    if (mw < 420)
-        mw = 420;
-    if (mh < 320)
-        mh = 320;
+    int mw = w > 560 ? (int)((unsigned)w - 140u) : 420;
+    int mh = h > 420 ? (int)((unsigned)h - 100u) : 320;
     int mx = (w - mw) / 2;
     int my = (h - mh) / 2;
 
@@ -223,24 +235,29 @@ static void picker_render_overlay(ShimmyRenderContext *ctx,
     shimmy_draw_rounded_rect(rgba, w, h, list_r, 6, 0xFFFFFFFFu);
     shimmy_draw_stroke_rect(rgba, w, h, list_r, 0xFFCBD5E1u);
 
-    int visible = list_r.h / PICKER_ROW_H;
-    for (int i = 0; i < visible; ++i) {
-        int idx = pk->scroll + i;
-        if (idx >= pk->entry_count)
+    /* The list is at least 186 pixels high, since the window holds mh at 320 or more. */
+    unsigned visible = (unsigned)list_r.h / (unsigned)PICKER_ROW_H;
+    for (unsigned row_at = 0; row_at < visible; ++row_at) {
+        int i = (int)row_at;
+        int idx = (int)((unsigned)pk->scroll + row_at);
+        if (idx >= pk->entry_count) {
             break;
+        }
         ShimmyRect row = {list_r.x + 2, list_r.y + 2 + i * PICKER_ROW_H, list_r.w - 4, PICKER_ROW_H};
         bool sel = (idx == pk->selected);
-        if (sel)
+        if (sel) {
             shimmy_draw_fill_rect(rgba, w, h, row, 0xFF000000u | accent);
-        else if (i % 2 == 1)
+        } else if (i % 2 == 1) {
             shimmy_draw_fill_rect(rgba, w, h, row, 0xFFF8FAFCu);
+        }
 
         shimmy_draw_text(ctx, rgba, w, h, row.x + 10, row.y + 6, 13, sel ? 0xFFFFFFu : 0x0F172Au,
                          pk->entries[idx].name, row.w - 20);
     }
 
-    if (pk->note)
+    if (pk->note) {
         shimmy_draw_text(ctx, rgba, w, h, mx + 20, my + mh - 40, 12, 0x991B1Bu, pk->note, mw - 264);
+    }
 
     ShimmyRect btn_cancel = {mx + mw - 224, my + mh - 50, 96, 34};
     ShimmyRect btn_select = {mx + mw - 116, my + mh - 50, 96, 34};
@@ -265,13 +282,15 @@ static bool point_in_rect(ShimmyRect r, int x, int y)
 static void picker_enter(OverlayPicker *pk)
 {
     char next[SHIMMY_PATH_MAX];
-    if (pk->selected < 0 || pk->selected >= pk->entry_count)
+    if (pk->selected < 0 || pk->selected >= pk->entry_count) {
         return;
+    }
     const char *name = pk->entries[pk->selected].name;
-    if (strcmp(name, "..") == 0)
+    if (strcmp(name, "..") == 0) {
         picker_navigate_parent(pk);
-    else if (shimmy_fs_join(next, sizeof next, pk->current_dir, name))
+    } else if (shimmy_fs_join(next, sizeof next, pk->current_dir, name)) {
         picker_load_dir(pk, next);
+    }
 }
 
 /* Takes the selected folder, or the open one when none is selected. */
@@ -280,10 +299,11 @@ static void picker_choose(OverlayPicker *pk, ShimmyWizardState *state)
     char chosen[SHIMMY_PATH_MAX];
     if (pk->selected >= 0 && pk->selected < pk->entry_count &&
         strcmp(pk->entries[pk->selected].name, "..") != 0) {
-        if (!shimmy_fs_join(chosen, sizeof chosen, pk->current_dir, pk->entries[pk->selected].name))
+        if (!shimmy_fs_join(chosen, sizeof chosen, pk->current_dir, pk->entries[pk->selected].name)) {
             return;
-    } else {
-        snprintf(chosen, sizeof chosen, "%s", pk->current_dir);
+        }
+    } else if (!shimmy_format(chosen, sizeof chosen, "%s", pk->current_dir)) {
+        return;
     }
     shimmy_wizard_set_destination(state, chosen);
     pk->open = false;
@@ -291,8 +311,9 @@ static void picker_choose(OverlayPicker *pk, ShimmyWizardState *state)
 
 static void notify_main(Session *s, uint8_t byte)
 {
-    if (s->pipefd[1] >= 0 && write(s->pipefd[1], &byte, 1) < 0)
+    if (s->pipefd[1] >= 0 && write(s->pipefd[1], &byte, 1) < 0) {
         (void)errno;
+    }
 }
 
 /* Runs on the worker thread after each progress step. */
@@ -322,15 +343,17 @@ static void *worker_thread_main(void *arg)
 /* Starts the install on a thread. Without a thread it runs in place. */
 static void start_worker(Session *s)
 {
-    if (s->worker_active)
+    if (s->worker_active) {
         return;
+    }
     s->worker.state = s->state;
     s->worker.has_shown = false;
     s->worker.done = false;
-    if (pthread_create(&s->worker_thread, NULL, worker_thread_main, s) == 0)
+    if (pthread_create(&s->worker_thread, NULL, worker_thread_main, s) == 0) {
         s->worker_active = true;
-    else
+    } else {
         shimmy_wizard_execute_install(&s->state, NULL, NULL);
+    }
     s->dirty = true;
 }
 
@@ -346,8 +369,10 @@ static void *portal_thread_main(void *arg)
     ShimmyPortalResult r = shimmy_portal_pick(&req, path, sizeof path, err, sizeof err);
     pthread_mutex_lock(&s->mu);
     job->result = r;
-    snprintf(job->path, sizeof job->path, "%s", path);
-    snprintf(job->err, sizeof job->err, "%s", err);
+    if (!shimmy_format(job->path, sizeof job->path, "%s", path)) {
+        job->result = SHIMMY_PORTAL_UNAVAILABLE;
+    }
+    shimmy_format_clip(job->err, sizeof job->err, "%s", err);
     job->done = true;
     pthread_mutex_unlock(&s->mu);
     notify_main(s, 3);
@@ -358,12 +383,14 @@ static void *portal_thread_main(void *arg)
  * thread cannot start or the portal answers UNAVAILABLE. */
 static void browse(Session *s)
 {
-    if (s->portal_active)
+    if (s->portal_active) {
         return;
+    }
     PortalJob *job = &s->portal;
     memset(job, 0, sizeof *job);
-    if (!s->be->parent_handle || !s->be->parent_handle(s->win, job->parent, sizeof job->parent))
+    if (!s->be->parent_handle || !s->be->parent_handle(s->win, job->parent, sizeof job->parent)) {
         job->parent[0] = '\0';
+    }
     picker_start_dir(s->state.install_dir, job->start_dir, sizeof job->start_dir);
     if (pthread_create(&s->portal_thread, NULL, portal_thread_main, s) == 0) {
         s->portal_active = true;
@@ -381,7 +408,7 @@ static void portal_finish(Session *s)
     if (job->result == SHIMMY_PORTAL_CHOSEN) {
         shimmy_wizard_set_destination(&s->state, job->path);
     } else if (job->result == SHIMMY_PORTAL_UNAVAILABLE) {
-        fprintf(stderr, "%s. Using the built in folder picker.\n", job->err);
+        (void)fprintf(stderr, "%s. Using the built in folder picker.\n", job->err);
         picker_open(&s->picker, s->state.install_dir);
     }
     s->dirty = true;
@@ -411,24 +438,29 @@ static void drain_notifications(Session *s)
         s->worker.has_shown = false;
     }
     pthread_mutex_unlock(&s->mu);
-    if (worker_done && s->worker_active)
+    if (worker_done && s->worker_active) {
         worker_finish(s);
-    if (portal_done && s->portal_active)
+    }
+    if (portal_done && s->portal_active) {
         portal_finish(s);
+    }
     s->dirty = true;
 }
 
 static void finish_or_advance(Session *s)
 {
-    if (s->worker_active)
+    if (s->worker_active) {
         return;
+    }
     if (s->state.step == SHIMMY_STEP_COMPLETE) {
-        if (s->state.install_succeeded && s->state.launch_on_finish)
+        if (s->state.install_succeeded && s->state.launch_on_finish) {
             s->launch_after_close = true;
+        }
         s->running = false;
     } else if (shimmy_wizard_go_next(&s->state)) {
-        if (s->state.step == SHIMMY_STEP_INSTALL)
+        if (s->state.step == SHIMMY_STEP_INSTALL) {
             start_worker(s);
+        }
         s->dirty = true;
     }
 }
@@ -440,8 +472,9 @@ static void erase_last_utf8(char *s)
     while (n > 0) {
         n--;
         unsigned char c = (unsigned char)s[n];
-        if ((c & 0xC0u) != 0x80u)
+        if ((c & 0xC0u) != 0x80u) {
             break;
+        }
     }
     s[n] = '\0';
 }
@@ -456,10 +489,11 @@ static void on_picker_event(Session *s, const ShimmyLinuxEvent *ev)
 {
     OverlayPicker *pk = &s->picker;
     if (ev->type == SHIMMY_LEV_SCROLL) {
-        if (ev->scroll < 0 && pk->scroll > 0)
+        if (ev->scroll < 0 && pk->scroll > 0) {
             pk->scroll--;
-        else if (ev->scroll > 0 && pk->scroll + 1 < pk->entry_count)
+        } else if (ev->scroll > 0 && (unsigned)pk->scroll + 1u < (unsigned)pk->entry_count) {
             pk->scroll++;
+        }
         s->dirty = true;
     } else if (ev->type == SHIMMY_LEV_POINTER_BUTTON && ev->button == SHIMMY_BUTTON_PRIMARY) {
         if (point_in_rect(s->pk_cancel, ev->x, ev->y)) {
@@ -469,10 +503,11 @@ static void on_picker_event(Session *s, const ShimmyLinuxEvent *ev)
         } else if (point_in_rect(s->pk_list, ev->x, ev->y)) {
             int idx = pk->scroll + (ev->y - s->pk_list.y - 2) / PICKER_ROW_H;
             if (idx >= 0 && idx < pk->entry_count) {
-                if (pk->selected == idx)
+                if (pk->selected == idx) {
                     picker_enter(pk);
-                else
+                } else {
                     pk->selected = idx;
+                }
             }
         }
         s->dirty = true;
@@ -481,13 +516,15 @@ static void on_picker_event(Session *s, const ShimmyLinuxEvent *ev)
             pk->open = false;
         } else if (ev->key == SHIMMY_KEY_UP && pk->selected > 0) {
             pk->selected--;
-            if (pk->selected < pk->scroll)
+            if (pk->selected < pk->scroll) {
                 pk->scroll = pk->selected;
-        } else if (ev->key == SHIMMY_KEY_DOWN && pk->selected + 1 < pk->entry_count) {
+            }
+        } else if (ev->key == SHIMMY_KEY_DOWN && (unsigned)pk->selected + 1u < (unsigned)pk->entry_count) {
             pk->selected++;
             int visible = s->pk_list.h / PICKER_ROW_H;
-            if (visible > 0 && pk->selected >= pk->scroll + visible)
+            if (visible > 0 && pk->selected >= pk->scroll + visible) {
                 pk->scroll = pk->selected - visible + 1;
+            }
         } else if (ev->key == SHIMMY_KEY_RETURN) {
             picker_choose(pk, &s->state);
         }
@@ -501,13 +538,15 @@ static bool session_open_url(const char *url, void *ctx)
     Session *s = (Session *)ctx;
     char parent[256];
     parent[0] = '\0';
-    if (s->be->parent_handle && !s->be->parent_handle(s->win, parent, sizeof parent))
+    if (s->be->parent_handle && !s->be->parent_handle(s->win, parent, sizeof parent)) {
         parent[0] = '\0';
+    }
     char err[768];
     err[0] = '\0';
-    if (shimmy_linux_open(parent, url, false, err, sizeof err))
+    if (shimmy_linux_open(parent, url, false, err, sizeof err)) {
         return true;
-    fprintf(stderr, "cannot open %s: %s\n", url, err);
+    }
+    (void)fprintf(stderr, "cannot open %s: %s\n", url, err);
     return false;
 }
 
@@ -537,20 +576,23 @@ static void on_click(Session *s, int x, int y)
         shimmy_wizard_open_support_link(&s->state, session_open_url, s);
         break;
     case SHIMMY_CTRL_CANCEL:
-        if (!s->worker_active)
+        if (!s->worker_active) {
             s->running = false;
+        }
         break;
     case SHIMMY_CTRL_BACK:
-        if (!s->worker_active)
+        if (!s->worker_active) {
             shimmy_wizard_go_back(&s->state);
+        }
         break;
     case SHIMMY_CTRL_NEXT:
         finish_or_advance(s);
         break;
     case SHIMMY_CTRL_NONE:
         s->ropts.focused = SHIMMY_CTRL_NONE;
-        if (s->be->begin_move)
+        if (s->be->begin_move) {
             s->be->begin_move(s->win);
+        }
         break;
     }
     s->dirty = true;
@@ -560,8 +602,9 @@ static void on_key(Session *s, ShimmyLinuxKey key)
 {
     bool in_field = s->ropts.focused == SHIMMY_CTRL_DIR_FIELD;
     if (key == SHIMMY_KEY_ESCAPE) {
-        if (!s->worker_active)
+        if (!s->worker_active) {
             s->running = false;
+        }
     } else if (key == SHIMMY_KEY_RETURN) {
         if (in_field) {
             shimmy_wizard_set_destination(&s->state, s->state.install_dir);
@@ -582,11 +625,13 @@ static void on_text(Session *s, const char *text)
 {
     char *field = s->state.install_dir;
     size_t add = strnlen(text, sizeof ((ShimmyLinuxEvent *)0)->text);
-    if (s->ropts.focused != SHIMMY_CTRL_DIR_FIELD || add == 0 || (unsigned char)text[0] < 0x20u || text[0] == 0x7F)
+    if (s->ropts.focused != SHIMMY_CTRL_DIR_FIELD || add == 0 || (unsigned char)text[0] < 0x20u || text[0] == 0x7F) {
         return;
+    }
     size_t cur = strlen(field);
-    if (cur + add + 1 > sizeof s->state.install_dir)
+    if (cur + add + 1 > sizeof s->state.install_dir) {
         return;
+    }
     memcpy(field + cur, text, add);
     field[cur + add] = '\0';
     field_edited(s);
@@ -596,8 +641,9 @@ static void on_event(void *userdata, const ShimmyLinuxEvent *ev)
 {
     Session *s = (Session *)userdata;
     if (ev->type == SHIMMY_LEV_CLOSE) {
-        if (!s->worker_active && !s->portal_active)
+        if (!s->worker_active && !s->portal_active) {
             s->running = false;
+        }
         return;
     }
     if (ev->type == SHIMMY_LEV_EXPOSE) {
@@ -605,8 +651,9 @@ static void on_event(void *userdata, const ShimmyLinuxEvent *ev)
         return;
     }
     /* Input that arrives while the backend is still opening has no window to act on. */
-    if (!s->win || s->portal_active)
+    if (!s->win || s->portal_active) {
         return;
+    }
     if (s->picker.open) {
         on_picker_event(s, ev);
         return;
@@ -617,16 +664,18 @@ static void on_event(void *userdata, const ShimmyLinuxEvent *ev)
         if (h != s->ropts.hovered) {
             bool was_badge = s->ropts.hovered == SHIMMY_CTRL_SUPPORT_LINK;
             bool on_badge = h == SHIMMY_CTRL_SUPPORT_LINK;
-            if (was_badge != on_badge && s->be->set_pointer_hand)
+            if (was_badge != on_badge && s->be->set_pointer_hand) {
                 s->be->set_pointer_hand(s->win, on_badge);
+            }
             s->ropts.hovered = h;
             s->dirty = true;
         }
         break;
     }
     case SHIMMY_LEV_POINTER_BUTTON:
-        if (ev->button == SHIMMY_BUTTON_PRIMARY)
+        if (ev->button == SHIMMY_BUTTON_PRIMARY) {
             on_click(s, ev->x, ev->y);
+        }
         break;
     case SHIMMY_LEV_KEY:
         on_key(s, ev->key);
@@ -634,6 +683,9 @@ static void on_event(void *userdata, const ShimmyLinuxEvent *ev)
     case SHIMMY_LEV_TEXT:
         on_text(s, ev->text);
         break;
+    case SHIMMY_LEV_CLOSE:
+    case SHIMMY_LEV_EXPOSE:
+    case SHIMMY_LEV_SCROLL:
     default:
         break;
     }
@@ -641,8 +693,9 @@ static void on_event(void *userdata, const ShimmyLinuxEvent *ev)
 
 static bool render_and_present(Session *s)
 {
-    if (!shimmy_render_wizard(s->rctx, &s->state, &s->ropts, s->rgba, s->width, s->height, &s->layout))
+    if (!shimmy_render_wizard(s->rctx, &s->state, &s->ropts, s->rgba, s->width, s->height, &s->layout)) {
         return false;
+    }
     if (s->picker.open) {
         uint32_t accent = s->desc->accent_rgb ? (s->desc->accent_rgb & 0xFFFFFFu) : 0x2563EBu;
         picker_render_overlay(s->rctx, &s->picker, accent, s->rgba, s->width, s->height, &s->pk_list,
@@ -656,8 +709,9 @@ static bool render_and_present(Session *s)
 static bool wait_and_dispatch(Session *s)
 {
     ShimmyLinuxWait w = s->be->prepare_wait(s->win);
-    if (w == SHIMMY_WAIT_ERROR)
+    if (w == SHIMMY_WAIT_ERROR) {
         return false;
+    }
     struct pollfd fds[2];
     fds[0].fd = s->be->wait_fd(s->win);
     fds[0].events = POLLIN;
@@ -666,28 +720,37 @@ static bool wait_and_dispatch(Session *s)
     fds[1].events = POLLIN;
     fds[1].revents = 0;
     int rc = poll(fds, 2, (w == SHIMMY_WAIT_READY) ? 0 : -1);
-    if (rc < 0 && errno != EINTR)
+    if (rc < 0 && errno != EINTR) {
         return false;
-    if (rc > 0 && (fds[1].revents & POLLIN))
+    }
+    if (rc > 0 && ((unsigned)fds[1].revents & (unsigned)POLLIN)) {
         drain_notifications(s);
-    if (rc > 0 && (fds[0].revents & (POLLERR | POLLHUP)) && !(fds[0].revents & POLLIN))
+    }
+    if (rc > 0 && ((unsigned)fds[0].revents & ((unsigned)POLLERR | (unsigned)POLLHUP)) &&
+            !((unsigned)fds[0].revents & (unsigned)POLLIN)) {
         return false;
+    }
     return s->be->dispatch(s->win);
 }
 
 static void session_free(Session *s)
 {
-    if (s->worker_active)
+    if (s->worker_active) {
         pthread_join(s->worker_thread, NULL);
-    if (s->portal_active)
+    }
+    if (s->portal_active) {
         pthread_join(s->portal_thread, NULL);
+    }
     pthread_mutex_destroy(&s->mu);
-    if (s->pipefd[0] >= 0)
+    if (s->pipefd[0] >= 0) {
         close(s->pipefd[0]);
-    if (s->pipefd[1] >= 0)
+    }
+    if (s->pipefd[1] >= 0) {
         close(s->pipefd[1]);
-    if (s->rctx)
+    }
+    if (s->rctx) {
         shimmy_render_destroy(s->rctx);
+    }
     free(s->rgba);
     free(s);
 }
@@ -700,12 +763,12 @@ int shimmy_linux_session_run(const ShimmyGameDescriptor *desc,
 {
     *opened = false;
     if (!desc || !backend) {
-        snprintf(err, err_cap, "session: missing descriptor or backend");
+        shimmy_format_clip(err, err_cap, "session: missing descriptor or backend");
         return 1;
     }
     Session *s = (Session *)calloc(1, sizeof *s);
     if (!s) {
-        snprintf(err, err_cap, "session: out of memory");
+        shimmy_format_clip(err, err_cap, "session: out of memory");
         return 1;
     }
     s->desc = desc;
@@ -717,7 +780,7 @@ int shimmy_linux_session_run(const ShimmyGameDescriptor *desc,
     pthread_mutex_init(&s->mu, NULL);
     s->rgba = (uint8_t *)calloc((size_t)s->width * (size_t)s->height * 4u, 1);
     if (!s->rgba || !shimmy_linux_notify_pipe(s->pipefd)) {
-        snprintf(err, err_cap, "session: cannot allocate frame or pipe");
+        shimmy_format_clip(err, err_cap, "session: cannot allocate frame or pipe");
         session_free(s);
         return 1;
     }
@@ -728,9 +791,9 @@ int shimmy_linux_session_run(const ShimmyGameDescriptor *desc,
     }
 
     char title[256];
-    snprintf(title, sizeof title, "%s Setup", shimmy_display_title(desc));
+    shimmy_format_clip(title, sizeof title, "%s Setup", shimmy_display_title(desc));
     char app_id[160];
-    snprintf(app_id, sizeof app_id, "%s-setup", (desc->id && desc->id[0]) ? desc->id : "game");
+    shimmy_format_clip(app_id, sizeof app_id, "%s-setup", (desc->id && desc->id[0]) ? desc->id : "game");
     /* Events can arrive while the backend opens, so the wizard state is ready first. */
     shimmy_wizard_init(&s->state, desc);
     s->ropts.hovered = SHIMMY_CTRL_NONE;
@@ -751,20 +814,21 @@ int shimmy_linux_session_run(const ShimmyGameDescriptor *desc,
     int rc = 0;
     while (s->running) {
         if (s->dirty && !render_and_present(s)) {
-            snprintf(err, err_cap, "cannot present a frame");
+            shimmy_format_clip(err, err_cap, "cannot present a frame");
             rc = 1;
             break;
         }
         if (!wait_and_dispatch(s)) {
-            snprintf(err, err_cap, "display connection lost");
+            shimmy_format_clip(err, err_cap, "display connection lost");
             rc = 1;
             break;
         }
     }
 
     /* The worker and portal threads reference the session, so join before teardown. */
-    if (s->worker_active)
+    if (s->worker_active) {
         worker_finish(s);
+    }
     if (s->portal_active) {
         pthread_join(s->portal_thread, NULL);
         s->portal_active = false;
@@ -773,7 +837,7 @@ int shimmy_linux_session_run(const ShimmyGameDescriptor *desc,
     s->win = NULL;
 
     if (rc == 0 && s->launch_after_close && !shimmy_wizard_launch_installed_game(&s->state)) {
-        snprintf(err, err_cap, "the game is installed but did not start: %s", s->state.error_message);
+        shimmy_format_clip(err, err_cap, "the game is installed but did not start: %s", s->state.error_message);
         rc = 1;
     }
     shimmy_wizard_destroy(&s->state);

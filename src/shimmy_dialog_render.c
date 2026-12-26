@@ -4,6 +4,7 @@
 
 #include "shimmy/dialog.h"
 #include "shimmy_render_internal.h"
+#include "shimmy_format.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -15,8 +16,9 @@
 
 int shimmy_dialog_sidebar_width(const ShimmyDialogModel *m, int width)
 {
-    if (!m || m->plain)
+    if (!m || m->plain) {
         return 0;
+    }
     int w = width / 3;
     return w > 260 ? 260 : (w < 210 ? 210 : w);
 }
@@ -28,19 +30,23 @@ static uint32_t accent_of(const ShimmyDialogModel *m)
 
 int shimmy_dialog_count_lines(const char *text)
 {
-    if (!text || !text[0])
+    if (!text || !text[0]) {
         return 0;
+    }
     int lines = 1;
-    for (const char *p = text; *p; ++p)
-        if (*p == '\n' && p[1])
+    for (const char *p = text; *p; ++p) {
+        if (*p == '\n' && p[1]) {
             ++lines;
+        }
+    }
     return lines;
 }
 
 static void add_hit(ShimmyDialogLayout *l, int kind, int index, ShimmyRect r, bool enabled)
 {
-    if (!l || l->hit_count >= sizeof l->hits / sizeof l->hits[0])
+    if (!l || l->hit_count >= sizeof l->hits / sizeof l->hits[0]) {
         return;
+    }
     ShimmyDialogHit *h = &l->hits[l->hit_count++];
     h->kind = kind;
     h->index = index;
@@ -74,8 +80,9 @@ static int draw_lines(ShimmyRenderContext *ctx,
                       int first_line,
                       int max_lines)
 {
-    if (!text)
+    if (!text) {
         return 0;
+    }
     int index = 0;
     int drawn = 0;
     const char *p = text;
@@ -86,16 +93,19 @@ static int draw_lines(ShimmyRenderContext *ctx,
         if (index >= first_line) {
             size_t n = len < sizeof line - 1 ? len : sizeof line - 1;
             size_t o = 0;
-            for (size_t i = 0; i < n; ++i)
+            for (size_t i = 0; i < n; ++i) {
                 line[o++] = p[i] == '\t' ? ' ' : p[i];
+            }
             line[o] = '\0';
-            if (o)
+            if (o) {
                 shimmy_draw_text(ctx, rgba, w, h, x, y + drawn * line_h, px, rgb, line, max_w);
+            }
             ++drawn;
         }
         ++index;
-        if (!nl)
+        if (!nl) {
             break;
+        }
         p = nl + 1;
     }
     return drawn;
@@ -110,10 +120,12 @@ bool shimmy_render_dialog(ShimmyRenderContext *ctx,
                           int height,
                           ShimmyDialogLayout *layout)
 {
-    if (!m || !rgba || width < 480 || height < 360)
+    if (!m || !rgba || width < 480 || height < 360) {
         return false;
-    if (layout)
+    }
+    if (layout) {
         memset(layout, 0, sizeof *layout);
+    }
     uint32_t accent = accent_of(m);
 
     int sidebar_w = shimmy_dialog_sidebar_width(m, width);
@@ -134,7 +146,7 @@ bool shimmy_render_dialog(ShimmyRenderContext *ctx,
         shimmy_draw_text(ctx, rgba, width, height, 24, 92, 20, 0xF8FAFCu, shimmy_display_title(m->desc),
                          sidebar_w - 40);
         char ver[64];
-        snprintf(ver, sizeof ver, "v%s", (m->desc && m->desc->version) ? m->desc->version : "0.0.0");
+        shimmy_format_clip(ver, sizeof ver, "v%s", (m->desc && m->desc->version) ? m->desc->version : "0.0.0");
         ShimmyRect pill = {24, 122, sidebar_w - 48, 26};
         shimmy_draw_rounded_rect(rgba, width, height, pill, 13, 0xFF1E2432u);
         shimmy_draw_text(ctx, rgba, width, height, pill.x + 12, pill.y + 6, 13, 0xCBD5E1u, ver, pill.w - 24);
@@ -162,8 +174,9 @@ bool shimmy_render_dialog(ShimmyRenderContext *ctx,
         ShimmyRect row = {cx, y, cw, CHOICE_H};
         bool on = (int)i == m->choice;
         bool hv = is_hovered(hovered, SHIMMY_DIALOG_HIT_CHOICE, (int)i) && !m->busy;
-        if (hv)
+        if (hv) {
             shimmy_draw_rounded_rect(rgba, width, height, row, 6, 0xFFEEF2F6u);
+        }
         ShimmyRect ring = {cx + 6, y + 6, 18, 18};
         shimmy_draw_rounded_rect(rgba, width, height, ring, 9, 0xFF000000u | (on ? accent : 0x94A3B8u));
         ShimmyRect hole = {cx + 8, y + 8, 14, 14};
@@ -177,8 +190,9 @@ bool shimmy_render_dialog(ShimmyRenderContext *ctx,
         add_hit(layout, SHIMMY_DIALOG_HIT_CHOICE, (int)i, row, !m->busy);
         y += CHOICE_H + 4;
     }
-    if (m->choice_count)
+    if (m->choice_count) {
         y += 8;
+    }
 
     /* Body. */
     int status_y = height - FOOTER_H - 26;
@@ -187,7 +201,7 @@ bool shimmy_render_dialog(ShimmyRenderContext *ctx,
         if (box.h > 40) {
             shimmy_draw_rounded_rect(rgba, width, height, box, 6, 0xFFFFFFFFu);
             shimmy_draw_stroke_rect(rgba, width, height, box, 0xFFCBD5E1u);
-            int visible = (box.h - 16) / SHIMMY_DIALOG_BODY_LINE_H;
+            int visible = (int)((unsigned)(box.h - 16) / (unsigned)SHIMMY_DIALOG_BODY_LINE_H); /* box.h is over 40 */
             int total = shimmy_dialog_count_lines(m->body);
             draw_lines(ctx, rgba, width, height, box.x + 12, box.y + 8, 12, SHIMMY_DIALOG_BODY_LINE_H, 0x1E293Bu,
                        m->body, box.w - 24, body_scroll, visible);
@@ -211,27 +225,31 @@ bool shimmy_render_dialog(ShimmyRenderContext *ctx,
     }
 
     /* Status. */
-    if (m->status[0])
+    if (m->status[0]) {
         shimmy_draw_text(ctx, rgba, width, height, cx, status_y, 13, m->status_is_error ? 0xB91C1Cu : 0x15803Du,
                          m->status, cw);
+    }
 
     /* Footer buttons, right aligned in model order. */
     ShimmyRect fdiv = {sidebar_w, height - FOOTER_H, width - sidebar_w, 1};
     shimmy_draw_fill_rect(rgba, width, height, fdiv, 0xFFE2E8F0u);
     int total_w = 0;
-    for (size_t i = 0; i < m->button_count && i < SHIMMY_DIALOG_MAX_BUTTONS; ++i)
+    for (size_t i = 0; i < m->button_count && i < SHIMMY_DIALOG_MAX_BUTTONS; ++i) {
         total_w += button_width(m->buttons[i].label) + (i ? BUTTON_GAP : 0);
+    }
     int bx = width - 32 - total_w;
-    if (bx < cx)
+    if (bx < cx) {
         bx = cx;
+    }
 
     /* Support badge at the footer left, centered on the button row. */
     if (m->link_url && m->link_url[0] && bx - 16 - cx >= SHIMMY_SUPPORT_BADGE_W) {
         ShimmyRect r = {cx, height - 52 + (BUTTON_H - SHIMMY_SUPPORT_BADGE_H) / 2, SHIMMY_SUPPORT_BADGE_W,
                         SHIMMY_SUPPORT_BADGE_H};
         bool hv = is_hovered(hovered, SHIMMY_DIALOG_HIT_LINK, 0);
-        if (shimmy_draw_support_badge(rgba, width, height, r.x, r.y, hv))
+        if (shimmy_draw_support_badge(rgba, width, height, r.x, r.y, hv)) {
             add_hit(layout, SHIMMY_DIALOG_HIT_LINK, 0, r, true);
+        }
     }
 
     for (size_t i = 0; i < m->button_count && i < SHIMMY_DIALOG_MAX_BUTTONS; ++i) {
@@ -249,11 +267,11 @@ bool shimmy_render_dialog(ShimmyRenderContext *ctx,
             bg = shimmy_darken_rgb(bg, 18);
         }
         shimmy_draw_rounded_rect(rgba, width, height, r, 6, 0xFF000000u | bg);
-        if (!b->primary)
+        if (!b->primary) {
             shimmy_draw_stroke_rect(rgba, width, height, r, 0xFFCBD5E1u);
-        int tx = r.x + (r.w - (int)strlen(b->label ? b->label : "") * 7) / 2;
-        if (tx < r.x + 8)
-            tx = r.x + 8;
+        }
+        int inset = (r.w - (int)strlen(b->label ? b->label : "") * 7) / 2;
+        int tx = r.x + (inset < 8 ? 8 : inset);
         shimmy_draw_text(ctx, rgba, width, height, tx, r.y + (r.h - 14) / 2, 14, fg, b->label ? b->label : "", r.w - 16);
         add_hit(layout, SHIMMY_DIALOG_HIT_BUTTON, (int)i, r, enabled);
         bx += bw + BUTTON_GAP;
@@ -265,12 +283,14 @@ ShimmyDialogHit shimmy_dialog_hit_test(const ShimmyDialogLayout *layout, int x, 
 {
     ShimmyDialogHit none;
     memset(&none, 0, sizeof none);
-    if (!layout)
+    if (!layout) {
         return none;
+    }
     for (size_t i = 0; i < layout->hit_count; ++i) {
         const ShimmyDialogHit *h = &layout->hits[i];
-        if (x >= h->rect.x && x < h->rect.x + h->rect.w && y >= h->rect.y && y < h->rect.y + h->rect.h)
+        if (x >= h->rect.x && x < h->rect.x + h->rect.w && y >= h->rect.y && y < h->rect.y + h->rect.h) {
             return *h;
+        }
     }
     return none;
 }

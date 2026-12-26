@@ -39,7 +39,7 @@ function(_shimmy_payload_packer out_command out_target)
         add_custom_command(
             OUTPUT "${exe}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/shimmy-host"
-            COMMAND "${SHIMMY_HOST_CC}" -O2 -std=c11 -I "${root}/include" -o "${exe}"
+            COMMAND "${SHIMMY_HOST_CC}" -O2 -std=c23 -I "${root}/include" -o "${exe}"
                 "${root}/tools/shimmy_payload.c" "${root}/src/shimmy_payload.c"
                 "${root}/src/shimmy_payload_pack.c" "${root}/src/shimmy_inflate.c"
             DEPENDS "${root}/tools/shimmy_payload.c" "${root}/src/shimmy_payload.c"

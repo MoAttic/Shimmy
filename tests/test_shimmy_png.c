@@ -3,6 +3,7 @@
 #include "shimmy/render.h"
 #include "shimmy/shimmy.h"
 #include "test_shimmy_png_fixtures.h"
+#include "must_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,7 +17,7 @@ static void check(int cond, const char *what)
     g_checks++;
     if (!cond) {
         g_failures++;
-        fprintf(stderr, "FAIL: %s\n", what);
+        (void)fprintf(stderr, "FAIL: %s\n", what);
     }
 }
 
@@ -32,16 +33,20 @@ static void check_gradient(const uint8_t *png, size_t size, const char *what)
     uint8_t *rgba = NULL;
     int w = 0, h = 0;
     char msg[160];
-    snprintf(msg, sizeof msg, "%s decodes", what);
+    must_format(msg, sizeof msg, "%s decodes", what);
     check(shimmy_png_decode(png, size, &rgba, &w, &h) && w == 16 && h == 16, msg);
-    if (!rgba)
+    if (!rgba) {
         return;
+    }
     int bad = 0;
-    for (int y = 0; y < 16; ++y)
-        for (int x = 0; x < 16; ++x)
-            if (!px_is(rgba, w, x, y, (x * 16) & 0xFF, (y * 16) & 0xFF, ((x + y) * 8) & 0xFF, (255 - x * 8) & 0xFF))
+    for (int y = 0; y < 16; ++y) {
+        for (int x = 0; x < 16; ++x) {
+            if (!px_is(rgba, w, x, y, (x * 16) % 256, (y * 16) % 256, ((x + y) * 8) % 256, (255 - x * 8) % 256)) {
                 bad++;
-    snprintf(msg, sizeof msg, "%s matches every pixel through all five row filters", what);
+            }
+        }
+    }
+    must_format(msg, sizeof msg, "%s matches every pixel through all five row filters", what);
     check(bad == 0, msg);
     free(rgba);
 }
@@ -82,8 +87,9 @@ static void test_decode(void)
     broken[1] = 'X';
     check(!shimmy_png_decode(broken, sizeof broken, &rgba, &w, &h), "a bad signature is refused");
     memcpy(broken, k_png_rgba_dynamic, sizeof broken);
-    for (size_t i = 60; i < 120; ++i)
+    for (size_t i = 60; i < 120; ++i) {
         broken[i] ^= 0x5A;
+    }
     check(!shimmy_png_decode(broken, sizeof broken, &rgba, &w, &h), "damaged deflate data is refused");
     check(!shimmy_png_decode(NULL, 0, &rgba, &w, &h), "no data is refused");
 }

@@ -12,7 +12,7 @@ static void check(int cond, const char *what)
     g_checks++;
     if (!cond) {
         g_failures++;
-        fprintf(stderr, "FAIL: %s\n", what);
+        (void)fprintf(stderr, "FAIL: %s\n", what);
     }
 }
 

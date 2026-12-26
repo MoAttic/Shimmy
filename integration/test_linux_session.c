@@ -3,7 +3,6 @@
  * Wayland fails, and a clean error naming every cause when both are absent. Then a whole wizard
  * session on a scripted backend, with its files in memory. The windows draw in the fonts of the
  * system. test_display.c runs the real backends. */
-#define _POSIX_C_SOURCE 200809L
 
 #include "shimmy/linux_backend.h"
 #include "shimmy/desktop.h"
@@ -14,6 +13,7 @@
 #include "shimmy_fs.h"
 #include "shimmy_linux_internal.h"
 #include "shimmy_portal.h"
+#include "must_format.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -25,7 +25,7 @@ static int g_failures;
 static void check(bool cond, const char *msg)
 {
     if (!cond) {
-        fprintf(stderr, "FAIL: %s\n", msg);
+        (void)fprintf(stderr, "FAIL: %s\n", msg);
         g_failures++;
     }
 }
@@ -64,7 +64,7 @@ static ShimmyLinuxWindow *open_with(FakeSpec *spec, const ShimmyLinuxWindowConfi
 {
     spec->opens++;
     if (spec->open_fails) {
-        snprintf(err, cap, "no compositor for %s", spec->name);
+        must_format(err, cap, "no compositor for %s", spec->name);
         return NULL;
     }
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)calloc(1, sizeof *w);
@@ -101,8 +101,9 @@ static ShimmyLinuxWait fake_prepare(ShimmyLinuxWindow *w)
 
 static bool fake_dispatch(ShimmyLinuxWindow *w)
 {
-    if (w->spec->dispatch_fails)
+    if (w->spec->dispatch_fails) {
         return false;
+    }
     ShimmyLinuxEvent ev;
     memset(&ev, 0, sizeof ev);
     ev.type = SHIMMY_LEV_POINTER_MOTION;
@@ -141,7 +142,7 @@ static const ShimmyLinuxBackend *fake_acquire(void *ctx, char *err, size_t cap)
     int idx = (int)(intptr_t)ctx;
     g_spec[idx].acquires++;
     if (!g_spec[idx].name) {
-        snprintf(err, cap, "cannot load libshimmy-absent.so.6");
+        must_format(err, cap, "cannot load libshimmy-absent.so.6");
         return NULL;
     }
     return &g_fake_backends[idx];
@@ -339,8 +340,9 @@ static bool ws_dispatch(ShimmyLinuxWindow *w)
 {
     ShimmyLinuxEvent ev;
     if (g_ws.next < g_ws.count) {
-        if (g_ws.next == g_ws.wait_at && !g_ws.finish_seen)
+        if (g_ws.next == g_ws.wait_at && !g_ws.finish_seen) {
             return true;
+        }
         w->on_event(w->userdata, &g_ws.events[g_ws.next++]);
         return true;
     }
@@ -359,8 +361,9 @@ static bool ws_present(ShimmyLinuxWindow *w, const uint8_t *rgba, int width, int
     int uy = g_ws.link.y;
     if (ux >= 0 && uy >= 0 && ux < width && uy < height) {
         const uint8_t *p = rgba + ((size_t)uy * (size_t)width + (size_t)ux) * 4u;
-        if (p[0] == 0xF5 && p[1] == 0x78 && p[2] == 0x73)
+        if (p[0] == 0xF5 && p[1] == 0x78 && p[2] == 0x73) {
             g_ws.finish_seen = true;
+        }
     }
     return true;
 }
@@ -368,10 +371,11 @@ static bool ws_present(ShimmyLinuxWindow *w, const uint8_t *rgba, int width, int
 static void ws_pointer_hand(ShimmyLinuxWindow *w, bool hand)
 {
     (void)w;
-    if (hand)
+    if (hand) {
         g_ws.hand_on++;
-    else
+    } else {
         g_ws.hand_off++;
+    }
 }
 
 static void ws_close(ShimmyLinuxWindow *w)
@@ -402,7 +406,7 @@ static bool fake_open(const char *parent, const char *target, bool folder, char 
     (void)err_cap;
     g_link_opens++;
     g_link_folder = folder;
-    snprintf(g_link_target, sizeof g_link_target, "%s", target);
+    must_format(g_link_target, sizeof g_link_target, "%s", target);
     return true;
 }
 
@@ -458,16 +462,18 @@ static void test_session_support_link(void)
 
     memset(&g_ws, 0, sizeof g_ws);
     g_ws.link.x = -100;
-    for (size_t i = 0; i < layout.region_count; ++i)
-        if (layout.regions[i].id == SHIMMY_CTRL_SUPPORT_LINK)
+    for (size_t i = 0; i < layout.region_count; ++i) {
+        if (layout.regions[i].id == SHIMMY_CTRL_SUPPORT_LINK) {
             g_ws.link = layout.regions[i].rect;
+        }
+    }
     check(g_ws.link.x > 0, "the Finish frame has a support link rect");
 
     int n = 0;
     g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* Install Options */
     g_ws.events[n++] = ws_key(SHIMMY_KEY_TAB);    /* focuses the folder field */
     g_ws.events[n].type = SHIMMY_LEV_TEXT;
-    snprintf(g_ws.events[n++].text, sizeof g_ws.events[0].text, "-ab");
+    must_format(g_ws.events[n++].text, sizeof g_ws.events[0].text, "-ab");
     g_ws.events[n++] = ws_key(SHIMMY_KEY_BACKSPACE);
     g_ws.events[n++] = ws_key(SHIMMY_KEY_RETURN); /* takes the typed folder */
     g_ws.events[n++] = ws_click(5, 5);            /* clears the field focus */
@@ -497,7 +503,7 @@ static void test_session_support_link(void)
           "the pointer turns into a hand over the badge and back to the arrow off it");
     check(g_ws.closes == 1, "the session closed its window once");
     char typed[600], version[32];
-    snprintf(typed, sizeof typed, "%s/linktest-a", data_home);
+    must_format(typed, sizeof typed, "%s/linktest-a", data_home);
     check(shimmy_read_version_file(typed, version, sizeof version) && strcmp(version, "1.0.0") == 0,
           "the game went into the folder that was typed");
 }
@@ -516,7 +522,7 @@ int main(void)
     memfs_stop();
 
     if (g_failures) {
-        fprintf(stderr, "%d backend checks failed\n", g_failures);
+        (void)fprintf(stderr, "%d backend checks failed\n", g_failures);
         return 1;
     }
     puts("shimmy_linux_backend tests passed.");

@@ -2,6 +2,7 @@
 /* Linux software renderer. Text is drawn with FreeType from the Fontconfig sans-serif face. */
 #include "shimmy/render.h"
 #include "shimmy_render_internal.h"
+#include "shimmy_format.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -28,8 +29,9 @@ static bool match_sans_serif(char *out, size_t out_cap)
 {
     bool found = false;
     FcConfig *fc = FcInitLoadConfigAndFonts();
-    if (!fc)
+    if (!fc) {
         return false;
+    }
     FcPattern *pat = FcNameParse((const FcChar8 *)"sans-serif");
     if (pat) {
         FcConfigSubstitute(fc, pat, FcMatchPattern);
@@ -54,16 +56,16 @@ ShimmyRenderContext *shimmy_render_create(char *err, size_t err_cap)
 {
     ShimmyRenderContext *ctx = (ShimmyRenderContext *)calloc(1, sizeof *ctx);
     if (!ctx) {
-        snprintf(err, err_cap, "renderer: out of memory");
+        shimmy_format_clip(err, err_cap, "renderer: out of memory");
         return NULL;
     }
     char file[1024];
     if (FT_Init_FreeType(&ctx->ft_lib) != 0) {
-        snprintf(err, err_cap, "renderer: FreeType did not initialize");
+        shimmy_format_clip(err, err_cap, "renderer: FreeType did not initialize");
     } else if (!match_sans_serif(file, sizeof file)) {
-        snprintf(err, err_cap, "renderer: Fontconfig matched no sans-serif font. Fix: install a sans-serif font such as DejaVu Sans");
+        shimmy_format_clip(err, err_cap, "renderer: Fontconfig matched no sans-serif font. Fix: install a sans-serif font such as DejaVu Sans");
     } else if (FT_New_Face(ctx->ft_lib, file, 0, &ctx->ft_face) != 0) {
-        snprintf(err, err_cap, "renderer: FreeType cannot load %.900s", file);
+        shimmy_format_clip(err, err_cap, "renderer: FreeType cannot load %.900s", file);
     } else {
         return ctx;
     }
@@ -73,21 +75,25 @@ ShimmyRenderContext *shimmy_render_create(char *err, size_t err_cap)
 
 void shimmy_render_destroy(ShimmyRenderContext *ctx)
 {
-    if (!ctx)
+    if (!ctx) {
         return;
+    }
     free(ctx->icon_scaled);
-    if (ctx->ft_face)
+    if (ctx->ft_face) {
         FT_Done_Face(ctx->ft_face);
-    if (ctx->ft_lib)
+    }
+    if (ctx->ft_lib) {
         FT_Done_FreeType(ctx->ft_lib);
+    }
     free(ctx);
 }
 
 static inline void blend_pixel(uint8_t *rgba, int buf_w, int buf_h, int x, int y,
                                uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
-    if (x < 0 || y < 0 || x >= buf_w || y >= buf_h || a == 0)
+    if (x < 0 || y < 0 || x >= buf_w || y >= buf_h || a == 0) {
         return;
+    }
     uint8_t *p = rgba + ((size_t)y * (size_t)buf_w + (size_t)x) * 4u;
     if (a == 255) {
         p[0] = r;
@@ -105,8 +111,9 @@ static inline void blend_pixel(uint8_t *rgba, int buf_w, int buf_h, int x, int y
 
 void shimmy_draw_fill_rect(uint8_t *rgba, int buf_w, int buf_h, ShimmyRect r, uint32_t argb)
 {
-    if (!rgba || r.w <= 0 || r.h <= 0)
+    if (!rgba || r.w <= 0 || r.h <= 0) {
         return;
+    }
     uint8_t a = (uint8_t)((argb >> 24) & 0xFFu);
     uint8_t red = (uint8_t)((argb >> 16) & 0xFFu);
     uint8_t grn = (uint8_t)((argb >> 8) & 0xFFu);
@@ -118,67 +125,73 @@ void shimmy_draw_fill_rect(uint8_t *rgba, int buf_w, int buf_h, ShimmyRect r, ui
     int y1 = r.y + r.h > buf_h ? buf_h : r.y + r.h;
 
     for (int y = y0; y < y1; ++y) {
-        for (int x = x0; x < x1; ++x)
+        for (int x = x0; x < x1; ++x) {
             blend_pixel(rgba, buf_w, buf_h, x, y, red, grn, blu, a);
+        }
     }
 }
 
+/* GCC would fold a caller's constant rectangle into the loop below and then report overflow
+ * assumptions about arithmetic the source does not hold. The function on its own compiles clean. */
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((noipa))
+#endif
 void shimmy_draw_rounded_rect(uint8_t *rgba, int buf_w, int buf_h, ShimmyRect r, int radius, uint32_t argb)
 {
-    if (!rgba || r.w <= 0 || r.h <= 0)
+    if (!rgba || r.w <= 0 || r.h <= 0) {
         return;
+    }
     if (radius <= 0) {
         shimmy_draw_fill_rect(rgba, buf_w, buf_h, r, argb);
         return;
     }
-    if (radius * 2 > r.w)
+    if (radius > r.w / 2) {
         radius = r.w / 2;
-    if (radius * 2 > r.h)
+    }
+    if (radius > r.h / 2) {
         radius = r.h / 2;
+    }
 
     uint8_t a = (uint8_t)((argb >> 24) & 0xFFu);
     uint8_t red = (uint8_t)((argb >> 16) & 0xFFu);
     uint8_t grn = (uint8_t)((argb >> 8) & 0xFFu);
     uint8_t blu = (uint8_t)(argb & 0xFFu);
 
-    int r2 = radius * radius;
-    for (int dy = 0; dy < r.h; ++dy) {
-        int py = r.y + dy;
-        if (py < 0 || py >= buf_h)
+    unsigned rad = (unsigned)radius;
+    unsigned wide = (unsigned)r.w;
+    unsigned high = (unsigned)r.h;
+    for (unsigned dy = 0; dy < high; ++dy) {
+        /* A place left of or above the buffer wraps to a large number, so one test covers both edges. */
+        unsigned py = (unsigned)r.y + dy;
+        if (buf_h <= 0 || py >= (unsigned)buf_h) {
             continue;
-        for (int dx = 0; dx < r.w; ++dx) {
-            int px = r.x + dx;
-            if (px < 0 || px >= buf_w)
+        }
+        for (unsigned dx = 0; dx < wide; ++dx) {
+            unsigned px = (unsigned)r.x + dx;
+            if (buf_w <= 0 || px >= (unsigned)buf_w) {
                 continue;
-            int cx = -1, cy = -1;
-            if (dx < radius && dy < radius) {
-                cx = radius - 1;
-                cy = radius - 1;
-            } else if (dx >= r.w - radius && dy < radius) {
-                cx = r.w - radius;
-                cy = radius - 1;
-            } else if (dx < radius && dy >= r.h - radius) {
-                cx = radius - 1;
-                cy = r.h - radius;
-            } else if (dx >= r.w - radius && dy >= r.h - radius) {
-                cx = r.w - radius;
-                cy = r.h - radius;
             }
-            if (cx >= 0) {
-                int ox = dx - cx;
-                int oy = dy - cy;
-                if (ox * ox + oy * oy > r2)
+            /* The radius is at most half a side, so a pixel is never in two opposite corners. */
+            bool left = dx < rad;
+            bool top = dy < rad;
+            if ((left || dx + rad >= wide) && (top || dy + rad >= high)) {
+                /* The square of a wrapped difference equals the square of the signed one. */
+                unsigned ox = dx - (left ? rad - 1u : wide - rad);
+                unsigned oy = dy - (top ? rad - 1u : high - rad);
+                if (ox * ox + oy * oy > rad * rad) {
                     continue;
+                }
             }
-            blend_pixel(rgba, buf_w, buf_h, px, py, red, grn, blu, a);
+            blend_pixel(rgba, buf_w, buf_h, (int)px, (int)py, red, grn, blu, a);
         }
     }
 }
 
 void shimmy_draw_stroke_rect(uint8_t *rgba, int buf_w, int buf_h, ShimmyRect r, uint32_t argb)
 {
-    if (r.w <= 0 || r.h <= 0)
+    if (r.w <= 0 || r.h <= 0) {
         return;
+    }
     ShimmyRect top = {r.x, r.y, r.w, 1};
     ShimmyRect bot = {r.x, r.y + r.h - 1, r.w, 1};
     ShimmyRect left = {r.x, r.y, 1, r.h};
@@ -199,7 +212,7 @@ static uint32_t next_codepoint(const char **p)
         *p += 1;
         return s[0];
     }
-    uint32_t cp = more > 0 ? s[0] & (0x3Fu >> more) : 0;
+    uint32_t cp = more > 0 ? s[0] & (0x3Fu >> (unsigned)more) : 0;
     for (int i = 1; i <= more; ++i) {
         if ((s[i] & 0xC0u) != 0x80u) {
             more = -1;
@@ -226,34 +239,39 @@ int shimmy_draw_text(ShimmyRenderContext *ctx,
                      const char *text,
                      int max_width)
 {
-    if (!ctx || !rgba || !text || !text[0])
+    if (!ctx || !rgba || !text || !text[0]) {
         return 0;
+    }
     uint8_t red = (uint8_t)((rgb >> 16) & 0xFFu);
     uint8_t grn = (uint8_t)((rgb >> 8) & 0xFFu);
     uint8_t blu = (uint8_t)(rgb & 0xFFu);
 
     if (ctx->ft_loaded_size != px_size) {
-        if (px_size <= 0 || FT_Set_Pixel_Sizes(ctx->ft_face, 0, (FT_UInt)px_size) != 0)
+        if (px_size <= 0 || FT_Set_Pixel_Sizes(ctx->ft_face, 0, (FT_UInt)px_size) != 0) {
             return 0;
+        }
         ctx->ft_loaded_size = px_size;
     }
     int pen_x = x;
     int baseline = y + (px_size * 4) / 5;
     for (const char *p = text; *p;) {
-        if (FT_Load_Char(ctx->ft_face, next_codepoint(&p), FT_LOAD_RENDER) != 0)
+        if (FT_Load_Char(ctx->ft_face, next_codepoint(&p), FT_LOAD_RENDER) != 0) {
             continue;
+        }
         FT_GlyphSlot g = ctx->ft_face->glyph;
-        int adv = (int)(g->advance.x >> 6);
-        if (max_width > 0 && (pen_x - x) + adv > max_width)
+        int adv = (int)(g->advance.x / 64);
+        if (max_width > 0 && (pen_x - x) + adv > max_width) {
             break;
+        }
         int gx = pen_x + g->bitmap_left;
         int gy = baseline - g->bitmap_top;
         bool gray = g->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && g->bitmap.pitch >= 0;
         for (unsigned row = 0; gray && row < g->bitmap.rows; ++row) {
             for (unsigned col = 0; col < g->bitmap.width; ++col) {
                 uint8_t cov = g->bitmap.buffer[row * (unsigned)g->bitmap.pitch + col];
-                if (cov > 0)
+                if (cov > 0) {
                     blend_pixel(rgba, buf_w, buf_h, gx + (int)col, gy + (int)row, red, grn, blu, cov);
+                }
             }
         }
         pen_x += adv;
@@ -267,10 +285,12 @@ bool shimmy_draw_support_badge(uint8_t *rgba, int buf_w, int buf_h, int x, int y
     static uint8_t pixels[2][SHIMMY_SUPPORT_BADGE_W * SHIMMY_SUPPORT_BADGE_H * 4];
     static int decoded[2]; /* 0 not tried, 1 ready, -1 failed. */
     int k = hovered ? 1 : 0;
-    if (decoded[k] == 0)
+    if (decoded[k] == 0) {
         decoded[k] = shimmy_support_badge_rgba(hovered, pixels[k]) ? 1 : -1;
-    if (decoded[k] < 0 || !rgba)
+    }
+    if (decoded[k] < 0 || !rgba) {
         return false;
+    }
     for (int dy = 0; dy < SHIMMY_SUPPORT_BADGE_H; ++dy) {
         for (int dx = 0; dx < SHIMMY_SUPPORT_BADGE_W; ++dx) {
             const uint8_t *p = pixels[k] + ((size_t)dy * SHIMMY_SUPPORT_BADGE_W + (size_t)dx) * 4u;
@@ -290,10 +310,12 @@ static uint8_t *brand_icon_pixels(ShimmyRenderContext *ctx,
 {
     *owned = false;
     const uint8_t *png = shimmy_brand_icon_png(desc, prefer_game, NULL);
-    if (!png)
+    if (!png) {
         return NULL;
-    if (ctx && ctx->icon_png == png && ctx->icon_size == size)
+    }
+    if (ctx && ctx->icon_png == png && ctx->icon_size == size) {
         return ctx->icon_ok ? ctx->icon_scaled : NULL;
+    }
     uint8_t *px = (uint8_t *)malloc((size_t)size * (size_t)size * 4u);
     bool ok = px && shimmy_brand_icon_rgba(desc, prefer_game, size, px);
     if (!ctx) {
@@ -309,8 +331,9 @@ static uint8_t *brand_icon_pixels(ShimmyRenderContext *ctx,
     ctx->icon_size = size;
     ctx->icon_ok = ok;
     ctx->icon_scaled = ok ? px : NULL;
-    if (!ok)
+    if (!ok) {
         free(px);
+    }
     return ctx->icon_scaled;
 }
 
@@ -332,8 +355,9 @@ bool shimmy_draw_brand_icon(ShimmyRenderContext *ctx,
                 blend_pixel(rgba, buf_w, buf_h, box.x + x, box.y + y, p[0], p[1], p[2], p[3]);
             }
         }
-        if (owned)
+        if (owned) {
             free(px);
+        }
         return true;
     }
     uint32_t accent = (desc && desc->accent_rgb) ? (desc->accent_rgb & 0xFFFFFFu) : 0x2563EBu;
@@ -341,8 +365,9 @@ bool shimmy_draw_brand_icon(ShimmyRenderContext *ctx,
     const char *title = shimmy_display_title(desc);
     char mono[5] = {0};
     const char *rest = title;
-    if (title[0])
+    if (title[0]) {
         next_codepoint(&rest);
+    }
     memcpy(mono, title, (size_t)(rest - title));
     mono[0] = (char)((unsigned char)mono[0] < 0x80 ? toupper((unsigned char)mono[0]) : mono[0]);
     shimmy_draw_text(ctx, rgba, buf_w, buf_h, box.x + box.w / 2 - 7, box.y + box.h / 2 - 11, 22,
@@ -352,8 +377,9 @@ bool shimmy_draw_brand_icon(ShimmyRenderContext *ctx,
 
 static void add_hit(ShimmyRenderLayout *layout, ShimmyControlId id, ShimmyRect rect, bool enabled)
 {
-    if (!layout || layout->region_count >= SHIMMY_MAX_HIT_REGIONS)
+    if (!layout || layout->region_count >= SHIMMY_MAX_HIT_REGIONS) {
         return;
+    }
     layout->regions[layout->region_count].id = id;
     layout->regions[layout->region_count].rect = rect;
     layout->regions[layout->region_count].enabled = enabled;
@@ -365,9 +391,12 @@ uint32_t shimmy_darken_rgb(uint32_t rgb, int delta)
     int r = (int)((rgb >> 16) & 0xFFu) - delta;
     int g = (int)((rgb >> 8) & 0xFFu) - delta;
     int b = (int)(rgb & 0xFFu) - delta;
-    if (r < 0) r = 0;
-    if (g < 0) g = 0;
-    if (b < 0) b = 0;
+    if (r < 0) { r = 0;
+    }
+    if (g < 0) { g = 0;
+    }
+    if (b < 0) { b = 0;
+    }
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 
@@ -395,12 +424,12 @@ static void draw_button(ShimmyRenderContext *ctx,
     uint32_t fill = enabled ? (hovered ? shimmy_darken_rgb(bg_rgb, 18) : bg_rgb) : 0xCBD5E1u;
     uint32_t text = enabled ? fg_rgb : 0x64748Bu;
     shimmy_draw_rounded_rect(rgba, w, h, rect, 6, 0xFF000000u | fill);
-    if (border_rgb != 0)
+    if (border_rgb != 0) {
         shimmy_draw_stroke_rect(rgba, w, h, rect, 0xFF000000u | border_rgb);
+    }
     int est_w = (int)strlen(label) * 7;
-    int tx = rect.x + (rect.w - est_w) / 2;
-    if (tx < rect.x + 8)
-        tx = rect.x + 8;
+    int inset = (rect.w - est_w) / 2;
+    int tx = rect.x + (inset < 8 ? 8 : inset);
     shimmy_draw_text(ctx, rgba, w, h, tx, rect.y + (rect.h - 14) / 2, 14, text, label, rect.w - 16);
 }
 
@@ -475,22 +504,26 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
                           int height,
                           ShimmyRenderLayout *layout_out)
 {
-    if (!state || !state->desc || !rgba_out || width < 480 || height < 360)
+    if (!state || !state->desc || !rgba_out || width < 480 || height < 360) {
         return false;
+    }
 
     const ShimmyGameDescriptor *desc = state->desc;
     uint32_t accent = desc->accent_rgb ? (desc->accent_rgb & 0xFFFFFFu) : 0x2563EBu;
     ShimmyControlId hovered = opts ? opts->hovered : SHIMMY_CTRL_NONE;
     ShimmyControlId focused = opts ? opts->focused : SHIMMY_CTRL_NONE;
 
-    if (layout_out)
+    if (layout_out) {
         memset(layout_out, 0, sizeof *layout_out);
+    }
 
     int sidebar_w = width / 3;
-    if (sidebar_w > 260)
+    if (sidebar_w > 260) {
         sidebar_w = 260;
-    if (sidebar_w < 210)
+    }
+    if (sidebar_w < 210) {
         sidebar_w = 210;
+    }
 
     ShimmyRect sidebar = {0, 0, sidebar_w, height};
     ShimmyRect stripe = {0, 0, sidebar_w, 6};
@@ -519,7 +552,7 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
     shimmy_draw_text(ctx, rgba_out, width, height, 24, 92, 20, 0xF8FAFCu, title, sidebar_w - 40);
 
     char ver_pill[64];
-    snprintf(ver_pill, sizeof ver_pill, "v%s", desc->version ? desc->version : "0.0.0");
+    shimmy_format_clip(ver_pill, sizeof ver_pill, "v%s", desc->version ? desc->version : "0.0.0");
     ShimmyRect pill_rect = {24, 122, sidebar_w - 48, 26};
     shimmy_draw_rounded_rect(rgba_out, width, height, pill_rect, 13, 0xFF1E2432u);
     shimmy_draw_text(ctx, rgba_out, width, height, pill_rect.x + 12, pill_rect.y + 6, 13, 0xCBD5E1u,
@@ -542,7 +575,7 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
         shimmy_draw_rounded_rect(rgba_out, width, height, dot, 12, 0xFF000000u | dot_bg);
 
         char num[16];
-        snprintf(num, sizeof num, "%d", i + 1);
+        shimmy_format_clip(num, sizeof num, "%d", i + 1);
         uint32_t num_fg = active ? shimmy_contrast_rgb(accent) : (done ? 0xFFFFFFu : 0x94A3B8u);
         shimmy_draw_text(ctx, rgba_out, width, height, dot.x + 8, dot.y + 5, 13, num_fg, num, 14);
 
@@ -586,15 +619,17 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
 
         ShimmyRect badge = {cx, body_y + 78, cw, 48};
         draw_version_badge(ctx, rgba_out, width, height, badge, state);
-        if (layout_out)
+        if (layout_out) {
             layout_out->version_badge_rect = badge;
+        }
 
         int opt_y = body_y + 144;
         if (desc->preserved_user_path_count > 0) {
             char note[256] = "Preserved on upgrade: ";
             for (size_t i = 0; i < desc->preserved_user_path_count; ++i) {
-                if (i > 0)
+                if (i > 0) {
                     strncat(note, ", ", sizeof note - strlen(note) - 1);
+                }
                 strncat(note, desc->preserved_user_paths[i], sizeof note - strlen(note) - 1);
             }
             shimmy_draw_text(ctx, rgba_out, width, height, cx, opt_y, 12, 0x475569u, note, cw);
@@ -618,9 +653,11 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
     } else if (state->step == SHIMMY_STEP_INSTALL) {
         char pct_buf[64];
         int pct = state->progress_percent;
-        if (pct < 0) pct = 0;
-        if (pct > 100) pct = 100;
-        snprintf(pct_buf, sizeof pct_buf, "%d%%", pct);
+        if (pct < 0) { pct = 0;
+        }
+        if (pct > 100) { pct = 100;
+        }
+        shimmy_format_clip(pct_buf, sizeof pct_buf, "%d%%", pct);
 
         shimmy_draw_text(ctx, rgba_out, width, height, cx, body_y + 20, 14, 0x1E293Bu,
                          state->progress_stage[0] ? state->progress_stage : "Installing...", cw - 60);
@@ -641,7 +678,7 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
             shimmy_draw_text(ctx, rgba_out, width, height, cx, body_y, 16, 0x0F172Au, ok_text, cw);
 
             char launch_lbl[160];
-            snprintf(launch_lbl, sizeof launch_lbl, "Launch %s now", title);
+            shimmy_format_clip(launch_lbl, sizeof launch_lbl, "Launch %s now", title);
             ShimmyRect chk_launch = {cx, body_y + SHIMMY_RENDER_FINISH_CHECK_DY, cw, 28};
             draw_checkbox(ctx, rgba_out, width, height, chk_launch, state->launch_on_finish, accent,
                           launch_lbl);
@@ -651,8 +688,9 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
                 ShimmyRect badge = {cx, body_y + SHIMMY_RENDER_FINISH_BADGE_DY, SHIMMY_SUPPORT_BADGE_W,
                                     SHIMMY_SUPPORT_BADGE_H};
                 if (shimmy_draw_support_badge(rgba_out, width, height, badge.x, badge.y,
-                                              hovered == SHIMMY_CTRL_SUPPORT_LINK))
+                                              hovered == SHIMMY_CTRL_SUPPORT_LINK)) {
                     add_hit(layout_out, SHIMMY_CTRL_SUPPORT_LINK, badge, true);
+                }
             }
         } else {
             shimmy_draw_rounded_rect(rgba_out, width, height, banner, 8, 0xFFFEF2F2u);
@@ -695,12 +733,14 @@ bool shimmy_render_wizard(ShimmyRenderContext *ctx,
 
 ShimmyControlId shimmy_render_hit_test(const ShimmyRenderLayout *layout, int x, int y)
 {
-    if (!layout)
+    if (!layout) {
         return SHIMMY_CTRL_NONE;
+    }
     for (size_t i = 0; i < layout->region_count; ++i) {
         const ShimmyHitRegion *hr = &layout->regions[i];
-        if (!hr->enabled)
+        if (!hr->enabled) {
             continue;
+        }
         if (x >= hr->rect.x && x < hr->rect.x + hr->rect.w &&
             y >= hr->rect.y && y < hr->rect.y + hr->rect.h) {
             return hr->id;

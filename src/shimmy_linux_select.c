@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 /* Linux display backend selection. Native Wayland runs first. X11 is acquired, which opens
  * libX11.so.6 with dlopen, only after Wayland could not open a window. */
-#define _POSIX_C_SOURCE 200809L
 
 #include "shimmy/linux_backend.h"
 #include "shimmy_linux_internal.h"
+#include "shimmy_format.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -18,20 +18,23 @@ bool shimmy_linux_notify_pipe(int fds[2])
         return false;
     }
     for (int i = 0; i < 2; ++i) {
-        if (fcntl(fds[i], F_SETFL, O_NONBLOCK) != 0 || fcntl(fds[i], F_SETFD, FD_CLOEXEC) != 0)
+        if (fcntl(fds[i], F_SETFL, O_NONBLOCK) != 0 || fcntl(fds[i], F_SETFD, FD_CLOEXEC) != 0) {
             return false;
+        }
     }
     return true;
 }
 
 static void append_err(char *err, size_t err_cap, const char *line)
 {
-    if (!err || err_cap == 0)
+    if (!err || err_cap == 0) {
         return;
+    }
     size_t used = strnlen(err, err_cap);
-    if (used + 1 >= err_cap)
+    if (used + 1 >= err_cap) {
         return;
-    snprintf(err + used, err_cap - used, "%s%s", used ? "\n" : "", line);
+    }
+    shimmy_format_clip(err + used, err_cap - used, "%s%s", used ? "\n" : "", line);
 }
 
 static const ShimmyLinuxBackend *acquire_wayland(void *ctx, char *err, size_t err_cap)
@@ -61,8 +64,9 @@ static void release_x11(void *ctx)
 
 size_t shimmy_linux_default_candidates(ShimmyLinuxBackendCandidate *out, size_t out_cap)
 {
-    if (!out || out_cap < SHIMMY_LINUX_MAX_CANDIDATES)
+    if (!out || out_cap < SHIMMY_LINUX_MAX_CANDIDATES) {
         return 0;
+    }
     out[0].name = "wayland";
     out[0].acquire = acquire_wayland;
     out[0].release = release_wayland;
@@ -87,8 +91,13 @@ int shimmy_linux_run_with(const ShimmyGameDescriptor *desc,
                           char *err,
                           size_t err_cap)
 {
-    return shimmy_linux_run_candidates(candidates, candidate_count, run_wizard_session, (void *)desc, chosen,
-                                       chosen_cap, err, err_cap);
+    /* The session reads its descriptor through a context that carries no const. */
+    ShimmyGameDescriptor copy = {0};
+    if (desc) {
+        copy = *desc;
+    }
+    return shimmy_linux_run_candidates(candidates, candidate_count, run_wizard_session, desc ? &copy : NULL,
+                                       chosen, chosen_cap, err, err_cap);
 }
 
 int shimmy_linux_run_candidates(const ShimmyLinuxBackendCandidate *candidates,
@@ -100,10 +109,12 @@ int shimmy_linux_run_candidates(const ShimmyLinuxBackendCandidate *candidates,
                                 char *err,
                                 size_t err_cap)
 {
-    if (chosen && chosen_cap)
+    if (chosen && chosen_cap) {
         chosen[0] = '\0';
-    if (err && err_cap)
+    }
+    if (err && err_cap) {
         err[0] = '\0';
+    }
     char causes[2048];
     causes[0] = '\0';
 
@@ -114,7 +125,7 @@ int shimmy_linux_run_candidates(const ShimmyLinuxBackendCandidate *candidates,
         cause[0] = '\0';
         const ShimmyLinuxBackend *be = c->acquire(c->ctx, cause, sizeof cause);
         if (!be) {
-            snprintf(line, sizeof line, "%s: %s", c->name, cause[0] ? cause : "unavailable");
+            shimmy_format_clip(line, sizeof line, "%s: %s", c->name, cause[0] ? cause : "unavailable");
             append_err(causes, sizeof causes, line);
             continue;
         }
@@ -122,36 +133,42 @@ int shimmy_linux_run_candidates(const ShimmyLinuxBackendCandidate *candidates,
         int rc = run(ctx, be, &opened, cause, sizeof cause);
         c->release(c->ctx);
         if (!opened) {
-            snprintf(line, sizeof line, "%s: %s", c->name, cause[0] ? cause : "window did not open");
+            shimmy_format_clip(line, sizeof line, "%s: %s", c->name, cause[0] ? cause : "window did not open");
             append_err(causes, sizeof causes, line);
             continue;
         }
-        if (causes[0])
-            fprintf(stderr, "using the %s backend after:\n%s\n", c->name, causes);
-        if (chosen && chosen_cap)
-            snprintf(chosen, chosen_cap, "%s", c->name);
-        if (rc != 0 && err && err_cap)
-            snprintf(err, err_cap, "%s: %s", c->name, cause);
+        if (causes[0]) {
+            (void)fprintf(stderr, "using the %s backend after:\n%s\n", c->name, causes);
+        }
+        if (chosen && chosen_cap) {
+            shimmy_format_clip(chosen, chosen_cap, "%s", c->name);
+        }
+        if (rc != 0 && err && err_cap) {
+            shimmy_format_clip(err, err_cap, "%s: %s", c->name, cause);
+        }
         return rc;
     }
 
-    if (err && err_cap)
-        snprintf(err, err_cap,
-                 "no display backend could start.\n%s\n"
-                 "Fix: run inside a Wayland session, or an X11 session with " SHIMMY_LINUX_X11_SONAME " installed.",
-                 causes[0] ? causes : "no backend is configured");
+    if (err && err_cap) {
+        shimmy_format_clip(err, err_cap,
+                           "no display backend could start.\n%s\n"
+                           "Fix: run inside a Wayland session, or an X11 session with " SHIMMY_LINUX_X11_SONAME " installed.",
+                           causes[0] ? causes : "no backend is configured");
+    }
     return 1;
 }
 
 int shimmy_run_gui(const ShimmyGameDescriptor *desc)
 {
-    if (!desc)
+    if (!desc) {
         return 1;
+    }
     ShimmyLinuxBackendCandidate cands[SHIMMY_LINUX_MAX_CANDIDATES];
     size_t n = shimmy_linux_default_candidates(cands, SHIMMY_LINUX_MAX_CANDIDATES);
     char err[2304];
     int rc = shimmy_linux_run_with(desc, cands, n, NULL, 0, err, sizeof err);
-    if (rc != 0 && err[0])
-        fprintf(stderr, "%s\n", err);
+    if (rc != 0 && err[0]) {
+        (void)fprintf(stderr, "%s\n", err);
+    }
     return rc;
 }

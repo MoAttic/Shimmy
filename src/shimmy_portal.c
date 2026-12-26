@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-#define _POSIX_C_SOURCE 200809L
 
 #include "shimmy_portal.h"
+#include "shimmy_format.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -9,26 +9,31 @@
 
 static int hex_value(char c)
 {
-    if (c >= '0' && c <= '9')
+    if (c >= '0' && c <= '9') {
         return c - '0';
-    if (c >= 'a' && c <= 'f')
+    }
+    if (c >= 'a' && c <= 'f') {
         return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F')
+    }
+    if (c >= 'A' && c <= 'F') {
         return c - 'A' + 10;
+    }
     return -1;
 }
 
 bool shimmy_portal_uri_to_path(const char *uri, char *out_path, size_t out_cap)
 {
-    if (!uri || !out_path || out_cap == 0)
+    if (!uri || !out_path || out_cap == 0) {
         return false;
+    }
     const char *p = NULL;
-    if (strncmp(uri, "file:///", 8) == 0)
+    if (strncmp(uri, "file:///", 8) == 0) {
         p = uri + 7;
-    else if (strncmp(uri, "file://localhost/", 17) == 0)
+    } else if (strncmp(uri, "file://localhost/", 17) == 0) {
         p = uri + 16;
-    else
+    } else {
         return false;
+    }
 
     size_t n = 0;
     while (*p) {
@@ -36,17 +41,20 @@ bool shimmy_portal_uri_to_path(const char *uri, char *out_path, size_t out_cap)
         if (c == '%') {
             int hi = hex_value(p[1]);
             int lo = (hi >= 0) ? hex_value(p[2]) : -1;
-            if (hi < 0 || lo < 0)
+            if (hi < 0 || lo < 0) {
                 return false;
-            c = (char)((hi << 4) | lo);
-            if (c == '\0')
+            }
+            c = (char)(((unsigned)hi << 4u) | (unsigned)lo);
+            if (c == '\0') {
                 return false;
+            }
             p += 3;
         } else {
             p += 1;
         }
-        if (n + 1 >= out_cap)
+        if (n + 1 >= out_cap) {
             return false;
+        }
         out_path[n++] = c;
     }
     out_path[n] = '\0';
@@ -55,25 +63,30 @@ bool shimmy_portal_uri_to_path(const char *uri, char *out_path, size_t out_cap)
 
 bool shimmy_portal_request_path(const char *unique_name, const char *token, char *out, size_t out_cap)
 {
-    if (!unique_name || !token || !out || out_cap == 0)
+    if (!unique_name || !token || !out || out_cap == 0) {
         return false;
+    }
     const char *prefix = "/org/freedesktop/portal/desktop/request/";
     size_t n = strlen(prefix);
-    if (n + 1 >= out_cap)
+    if (n + 1 >= out_cap) {
         return false;
+    }
     memcpy(out, prefix, n);
     const char *s = (unique_name[0] == ':') ? unique_name + 1 : unique_name;
     for (; *s; ++s) {
-        if (n + 1 >= out_cap)
+        if (n + 1 >= out_cap) {
             return false;
+        }
         out[n++] = (*s == '.') ? '_' : *s;
     }
-    if (n + 1 >= out_cap)
+    if (n + 1 >= out_cap) {
         return false;
+    }
     out[n++] = '/';
     for (const char *t = token; *t; ++t) {
-        if (n + 1 >= out_cap)
+        if (n + 1 >= out_cap) {
             return false;
+        }
         out[n++] = *t;
     }
     out[n] = '\0';
@@ -134,19 +147,19 @@ static void dbus_lib_load(void)
     void *h = dlopen("libdbus-1.so.3", RTLD_NOW | RTLD_LOCAL);
     if (!h) {
         const char *e = dlerror();
-        snprintf(g_dbus.load_error, sizeof g_dbus.load_error, "portal: libdbus-1.so.3 failed to load: %s",
-                 e ? e : "unknown");
+        shimmy_format_clip(g_dbus.load_error, sizeof g_dbus.load_error, "portal: libdbus-1.so.3 failed to load: %s",
+                           e ? e : "unknown");
         return;
     }
 #define SHIMMY_DBUS_RESOLVE(name)                                                                    \
     {                                                                                                \
         void *sym = dlsym(h, #name);                                                                 \
         if (!sym) {                                                                                  \
-            snprintf(g_dbus.load_error, sizeof g_dbus.load_error, "portal: libdbus-1 lacks %s", #name); \
+            shimmy_format_clip(g_dbus.load_error, sizeof g_dbus.load_error, "portal: libdbus-1 lacks %s", #name); \
             dlclose(h);                                                                              \
             return;                                                                                  \
         }                                                                                            \
-        memcpy(&g_dbus.name, &sym, sizeof sym);                                                      \
+        memcpy((void *)&g_dbus.name, (const void *)&sym, sizeof sym);                                                      \
     }
     SHIMMY_DBUS_SYMBOLS(SHIMMY_DBUS_RESOLVE)
 #undef SHIMMY_DBUS_RESOLVE
@@ -163,7 +176,7 @@ static bool append_entry_begin(DBusMessageIter *dict, DBusMessageIter *entry, DB
 {
     const DBusLib *L = &g_dbus;
     return L->dbus_message_iter_open_container(dict, DBUS_TYPE_DICT_ENTRY, NULL, entry) &&
-           L->dbus_message_iter_append_basic(entry, DBUS_TYPE_STRING, &key) &&
+           L->dbus_message_iter_append_basic(entry, DBUS_TYPE_STRING, (const void *)&key) &&
            L->dbus_message_iter_open_container(entry, DBUS_TYPE_VARIANT, sig, var);
 }
 
@@ -178,7 +191,7 @@ static bool dict_add_string(DBusMessageIter *dict, const char *key, const char *
 {
     DBusMessageIter entry, var;
     return append_entry_begin(dict, &entry, &var, key, "s") &&
-           g_dbus.dbus_message_iter_append_basic(&var, DBUS_TYPE_STRING, &value) &&
+           g_dbus.dbus_message_iter_append_basic(&var, DBUS_TYPE_STRING, (const void *)&value) &&
            append_entry_end(dict, &entry, &var);
 }
 
@@ -187,7 +200,7 @@ static bool dict_add_bool(DBusMessageIter *dict, const char *key, bool value)
     DBusMessageIter entry, var;
     dbus_bool_t b = value ? TRUE : FALSE;
     return append_entry_begin(dict, &entry, &var, key, "b") &&
-           g_dbus.dbus_message_iter_append_basic(&var, DBUS_TYPE_BOOLEAN, &b) &&
+           g_dbus.dbus_message_iter_append_basic(&var, DBUS_TYPE_BOOLEAN, (const void *)&b) &&
            append_entry_end(dict, &entry, &var);
 }
 
@@ -199,7 +212,7 @@ static bool dict_add_bytestring(DBusMessageIter *dict, const char *key, const ch
     int len = (int)strlen(value) + 1;
     return append_entry_begin(dict, &entry, &var, key, "ay") &&
            L->dbus_message_iter_open_container(&var, DBUS_TYPE_ARRAY, "y", &arr) &&
-           L->dbus_message_iter_append_fixed_array(&arr, DBUS_TYPE_BYTE, &bytes, len) &&
+           L->dbus_message_iter_append_fixed_array(&arr, DBUS_TYPE_BYTE, (const void *)&bytes, len) &&
            L->dbus_message_iter_close_container(&var, &arr) &&
            append_entry_end(dict, &entry, &var);
 }
@@ -209,13 +222,14 @@ static uint32_t portal_version(DBusConnection *conn, char *err, size_t err_cap)
     const DBusLib *L = &g_dbus;
     DBusMessage *msg = L->dbus_message_new_method_call(k_portal_bus, k_portal_path,
                                                        "org.freedesktop.DBus.Properties", "Get");
-    if (!msg)
+    if (!msg) {
         return 0;
+    }
     DBusMessageIter it;
     L->dbus_message_iter_init_append(msg, &it);
     const char *prop = "version";
-    if (!L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &k_chooser_iface) ||
-        !L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &prop)) {
+    if (!L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, (const void *)&k_chooser_iface) ||
+        !L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, (const void *)&prop)) {
         L->dbus_message_unref(msg);
         return 0;
     }
@@ -224,7 +238,7 @@ static uint32_t portal_version(DBusConnection *conn, char *err, size_t err_cap)
     DBusMessage *reply = L->dbus_connection_send_with_reply_and_block(conn, msg, DBUS_TIMEOUT_USE_DEFAULT, &e);
     L->dbus_message_unref(msg);
     if (!reply) {
-        snprintf(err, err_cap, "portal: FileChooser is not served: %s", e.message ? e.message : "no reply");
+        shimmy_format_clip(err, err_cap, "portal: FileChooser is not served: %s", e.message ? e.message : "no reply");
         L->dbus_error_free(&e);
         return 0;
     }
@@ -234,13 +248,14 @@ static uint32_t portal_version(DBusConnection *conn, char *err, size_t err_cap)
         L->dbus_message_iter_recurse(&rit, &var);
         if (L->dbus_message_iter_get_arg_type(&var) == DBUS_TYPE_UINT32) {
             dbus_uint32_t v = 0;
-            L->dbus_message_iter_get_basic(&var, &v);
+            L->dbus_message_iter_get_basic(&var, (void *)&v);
             version = v;
         }
     }
     L->dbus_message_unref(reply);
-    if (version == 0)
-        snprintf(err, err_cap, "portal: FileChooser version is unreadable");
+    if (version == 0) {
+        shimmy_format_clip(err, err_cap, "portal: FileChooser version is unreadable");
+    }
     return version;
 }
 
@@ -249,19 +264,20 @@ static ShimmyPortalResult parse_response(DBusMessage *msg, char *out_path, size_
     const DBusLib *L = &g_dbus;
     DBusMessageIter it;
     if (!L->dbus_message_iter_init(msg, &it) || L->dbus_message_iter_get_arg_type(&it) != DBUS_TYPE_UINT32) {
-        snprintf(err, err_cap, "portal: Response carries no code");
+        shimmy_format_clip(err, err_cap, "portal: Response carries no code");
         return SHIMMY_PORTAL_UNAVAILABLE;
     }
     dbus_uint32_t code = 0;
-    L->dbus_message_iter_get_basic(&it, &code);
-    if (code == 1)
+    L->dbus_message_iter_get_basic(&it, (void *)&code);
+    if (code == 1) {
         return SHIMMY_PORTAL_CANCELLED;
+    }
     if (code != 0) {
-        snprintf(err, err_cap, "portal: Response code %u", (unsigned)code);
+        shimmy_format_clip(err, err_cap, "portal: Response code %u", (unsigned)code);
         return SHIMMY_PORTAL_UNAVAILABLE;
     }
     if (!L->dbus_message_iter_next(&it) || L->dbus_message_iter_get_arg_type(&it) != DBUS_TYPE_ARRAY) {
-        snprintf(err, err_cap, "portal: Response carries no results");
+        shimmy_format_clip(err, err_cap, "portal: Response carries no results");
         return SHIMMY_PORTAL_UNAVAILABLE;
     }
     DBusMessageIter dict;
@@ -270,8 +286,9 @@ static ShimmyPortalResult parse_response(DBusMessage *msg, char *out_path, size_
         DBusMessageIter entry, var, uris;
         L->dbus_message_iter_recurse(&dict, &entry);
         const char *key = NULL;
-        if (L->dbus_message_iter_get_arg_type(&entry) == DBUS_TYPE_STRING)
-            L->dbus_message_iter_get_basic(&entry, &key);
+        if (L->dbus_message_iter_get_arg_type(&entry) == DBUS_TYPE_STRING) {
+            L->dbus_message_iter_get_basic(&entry, (void *)&key);
+        }
         if (key && strcmp(key, "uris") == 0 && L->dbus_message_iter_next(&entry) &&
             L->dbus_message_iter_get_arg_type(&entry) == DBUS_TYPE_VARIANT) {
             L->dbus_message_iter_recurse(&entry, &var);
@@ -279,10 +296,11 @@ static ShimmyPortalResult parse_response(DBusMessage *msg, char *out_path, size_
                 L->dbus_message_iter_recurse(&var, &uris);
                 if (L->dbus_message_iter_get_arg_type(&uris) == DBUS_TYPE_STRING) {
                     const char *uri = NULL;
-                    L->dbus_message_iter_get_basic(&uris, &uri);
-                    if (shimmy_portal_uri_to_path(uri, out_path, out_cap))
+                    L->dbus_message_iter_get_basic(&uris, (void *)&uri);
+                    if (shimmy_portal_uri_to_path(uri, out_path, out_cap)) {
                         return SHIMMY_PORTAL_CHOSEN;
-                    snprintf(err, err_cap, "portal: answer is not a local file: %s", uri ? uri : "");
+                    }
+                    shimmy_format_clip(err, err_cap, "portal: answer is not a local file: %s", uri ? uri : "");
                     return SHIMMY_PORTAL_UNAVAILABLE;
                 }
             }
@@ -307,13 +325,14 @@ static bool add_match(DBusConnection *conn, const char *rule)
 static bool portal_gone(DBusMessage *msg)
 {
     const DBusLib *L = &g_dbus;
-    if (!L->dbus_message_is_signal(msg, "org.freedesktop.DBus", "NameOwnerChanged"))
+    if (!L->dbus_message_is_signal(msg, "org.freedesktop.DBus", "NameOwnerChanged")) {
         return false;
+    }
     const char *text[3] = {NULL, NULL, NULL}; /* name, old owner, new owner */
     DBusMessageIter it;
     bool more = L->dbus_message_iter_init(msg, &it);
     for (int i = 0; i < 3 && more && L->dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_STRING; ++i) {
-        L->dbus_message_iter_get_basic(&it, &text[i]);
+        L->dbus_message_iter_get_basic(&it, (void *)&text[i]);
         more = L->dbus_message_iter_next(&it);
     }
     return text[0] && text[2] && strcmp(text[0], k_portal_bus) == 0 && text[2][0] == '\0';
@@ -322,7 +341,7 @@ static bool portal_gone(DBusMessage *msg)
 static bool add_response_match(DBusConnection *conn, const char *path)
 {
     char rule[512];
-    int n = snprintf(rule, sizeof rule,
+    int n = shimmy_format_len(rule, sizeof rule,
                      "type='signal',interface='org.freedesktop.portal.Request',member='Response',path='%s'",
                      path);
     return n > 0 && (size_t)n < sizeof rule && add_match(conn, rule);
@@ -332,23 +351,26 @@ static DBusMessage *build_open_file(const ShimmyPortalRequest *req, const char *
 {
     const DBusLib *L = &g_dbus;
     DBusMessage *msg = L->dbus_message_new_method_call(k_portal_bus, k_portal_path, k_chooser_iface, "OpenFile");
-    if (!msg)
+    if (!msg) {
         return NULL;
+    }
     DBusMessageIter it, dict;
     L->dbus_message_iter_init_append(msg, &it);
     const char *parent = req->parent_window ? req->parent_window : "";
     const char *title = req->title ? req->title : "";
-    bool ok = L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &parent) &&
-              L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &title) &&
+    bool ok = L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, (const void *)&parent) &&
+              L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, (const void *)&title) &&
               L->dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &dict) &&
               dict_add_string(&dict, "handle_token", token) &&
               dict_add_bool(&dict, "modal", true) &&
               dict_add_string(&dict, "accept_label", "Select") &&
               dict_add_bool(&dict, "directory", true);
-    if (ok && req->current_folder && req->current_folder[0] == '/')
+    if (ok && req->current_folder && req->current_folder[0] == '/') {
         ok = dict_add_bytestring(&dict, "current_folder", req->current_folder);
-    if (ok)
+    }
+    if (ok) {
         ok = L->dbus_message_iter_close_container(&it, &dict);
+    }
     if (!ok) {
         L->dbus_message_unref(msg);
         return NULL;
@@ -364,7 +386,7 @@ ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
 {
     pthread_once(&g_dbus_once, dbus_lib_load);
     if (!g_dbus.handle) {
-        snprintf(err, err_cap, "%s", g_dbus.load_error);
+        shimmy_format_clip(err, err_cap, "%s", g_dbus.load_error);
         return SHIMMY_PORTAL_UNAVAILABLE;
     }
     const DBusLib *L = &g_dbus;
@@ -373,7 +395,7 @@ ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
     L->dbus_error_init(&e);
     DBusConnection *conn = L->dbus_bus_get_private(DBUS_BUS_SESSION, &e);
     if (!conn) {
-        snprintf(err, err_cap, "portal: no session bus: %s", e.message ? e.message : "connect failed");
+        shimmy_format_clip(err, err_cap, "portal: no session bus: %s", e.message ? e.message : "connect failed");
         L->dbus_error_free(&e);
         return SHIMMY_PORTAL_UNAVAILABLE;
     }
@@ -387,10 +409,11 @@ ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
     returned[0] = '\0';
 
     uint32_t version = portal_version(conn, err, err_cap);
-    if (version == 0)
+    if (version == 0) {
         goto done;
+    }
     if (version < 3) {
-        snprintf(err, err_cap, "portal: FileChooser version %u cannot choose folders", (unsigned)version);
+        shimmy_format_clip(err, err_cap, "portal: FileChooser version %u cannot choose folders", (unsigned)version);
         goto done;
     }
 
@@ -398,36 +421,36 @@ ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
     pthread_mutex_lock(&g_token_mu);
     unsigned counter = ++g_token_counter;
     pthread_mutex_unlock(&g_token_mu);
-    snprintf(token, sizeof token, "shimmy%ld_%u", (long)getpid(), counter);
+    shimmy_format_clip(token, sizeof token, "shimmy%ld_%u", (long)getpid(), counter);
 
     const char *unique = L->dbus_bus_get_unique_name(conn);
     if (!unique || !shimmy_portal_request_path(unique, token, expected, sizeof expected) ||
         !add_response_match(conn, expected) ||
         !add_match(conn, "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
                          "member='NameOwnerChanged',arg0='org.freedesktop.portal.Desktop'")) {
-        snprintf(err, err_cap, "portal: cannot watch the request path");
+        shimmy_format_clip(err, err_cap, "portal: cannot watch the request path");
         goto done;
     }
 
     call = build_open_file(req, token);
     if (!call) {
-        snprintf(err, err_cap, "portal: cannot build the OpenFile call");
+        shimmy_format_clip(err, err_cap, "portal: cannot build the OpenFile call");
         goto done;
     }
     reply = L->dbus_connection_send_with_reply_and_block(conn, call, DBUS_TIMEOUT_USE_DEFAULT, &e);
     if (!reply) {
-        snprintf(err, err_cap, "portal: OpenFile failed: %s", e.message ? e.message : "no reply");
+        shimmy_format_clip(err, err_cap, "portal: OpenFile failed: %s", e.message ? e.message : "no reply");
         L->dbus_error_free(&e);
         goto done;
     }
     DBusMessageIter rit;
     if (L->dbus_message_iter_init(reply, &rit) && L->dbus_message_iter_get_arg_type(&rit) == DBUS_TYPE_OBJECT_PATH) {
         const char *handle = NULL;
-        L->dbus_message_iter_get_basic(&rit, &handle);
+        L->dbus_message_iter_get_basic(&rit, (void *)&handle);
         if (handle && strcmp(handle, expected) != 0) {
             int hn = snprintf(returned, sizeof returned, "%s", handle);
             if (hn < 0 || (size_t)hn >= sizeof returned || !add_response_match(conn, returned)) {
-                snprintf(err, err_cap, "portal: cannot watch the returned request path");
+                shimmy_format_clip(err, err_cap, "portal: cannot watch the returned request path");
                 goto done;
             }
         }
@@ -437,7 +460,7 @@ ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
         DBusMessage *msg = L->dbus_connection_pop_message(conn);
         if (!msg) {
             if (!L->dbus_connection_read_write(conn, -1)) {
-                snprintf(err, err_cap, "portal: session bus closed before the answer");
+                shimmy_format_clip(err, err_cap, "portal: session bus closed before the answer");
                 break;
             }
             continue;
@@ -447,21 +470,26 @@ ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
             const char *path = L->dbus_message_get_path(msg);
             mine = path && (strcmp(path, expected) == 0 || (returned[0] && strcmp(path, returned) == 0));
         }
-        if (mine)
+        if (mine) {
             result = parse_response(msg, out_path, out_cap, err, err_cap);
+        }
         bool gone = !mine && portal_gone(msg);
-        if (gone)
-            snprintf(err, err_cap, "portal: the desktop portal stopped before the answer");
+        if (gone) {
+            shimmy_format_clip(err, err_cap, "portal: the desktop portal stopped before the answer");
+        }
         L->dbus_message_unref(msg);
-        if (mine || gone)
+        if (mine || gone) {
             break;
+        }
     }
 
 done:
-    if (reply)
+    if (reply) {
         L->dbus_message_unref(reply);
-    if (call)
+    }
+    if (call) {
         L->dbus_message_unref(call);
+    }
     L->dbus_connection_close(conn);
     L->dbus_connection_unref(conn);
     return result;
@@ -475,19 +503,19 @@ ShimmyPortalResult shimmy_portal_open(const char *parent_window,
 {
     pthread_once(&g_dbus_once, dbus_lib_load);
     if (!g_dbus.handle) {
-        snprintf(err, err_cap, "%s", g_dbus.load_error);
+        shimmy_format_clip(err, err_cap, "%s", g_dbus.load_error);
         return SHIMMY_PORTAL_UNAVAILABLE;
     }
     const DBusLib *L = &g_dbus;
     if (!uri_or_folder || !uri_or_folder[0]) {
-        snprintf(err, err_cap, "portal: nothing to open");
+        shimmy_format_clip(err, err_cap, "portal: nothing to open");
         return SHIMMY_PORTAL_UNAVAILABLE;
     }
     int dir_fd = -1;
     if (folder) {
         dir_fd = open(uri_or_folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (dir_fd < 0) {
-            snprintf(err, err_cap, "portal: cannot open folder %s", uri_or_folder);
+            shimmy_format_clip(err, err_cap, "portal: cannot open folder %s", uri_or_folder);
             return SHIMMY_PORTAL_UNAVAILABLE;
         }
     }
@@ -495,10 +523,11 @@ ShimmyPortalResult shimmy_portal_open(const char *parent_window,
     L->dbus_error_init(&e);
     DBusConnection *conn = L->dbus_bus_get_private(DBUS_BUS_SESSION, &e);
     if (!conn) {
-        snprintf(err, err_cap, "portal: no session bus: %s", e.message ? e.message : "connect failed");
+        shimmy_format_clip(err, err_cap, "portal: no session bus: %s", e.message ? e.message : "connect failed");
         L->dbus_error_free(&e);
-        if (dir_fd >= 0)
+        if (dir_fd >= 0) {
             close(dir_fd);
+        }
         return SHIMMY_PORTAL_UNAVAILABLE;
     }
     L->dbus_connection_set_exit_on_disconnect(conn, FALSE);
@@ -510,11 +539,12 @@ ShimmyPortalResult shimmy_portal_open(const char *parent_window,
         DBusMessageIter it, dict;
         const char *parent = parent_window ? parent_window : "";
         L->dbus_message_iter_init_append(call, &it);
-        bool ok = L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &parent);
-        if (folder)
-            ok = ok && L->dbus_message_iter_append_basic(&it, DBUS_TYPE_UNIX_FD, &dir_fd);
-        else
-            ok = ok && L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &uri_or_folder);
+        bool ok = L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, (const void *)&parent);
+        if (folder) {
+            ok = ok && L->dbus_message_iter_append_basic(&it, DBUS_TYPE_UNIX_FD, (const void *)&dir_fd);
+        } else {
+            ok = ok && L->dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, (const void *)&uri_or_folder);
+        }
         ok = ok && L->dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &dict) &&
              L->dbus_message_iter_close_container(&it, &dict);
         if (ok) {
@@ -523,18 +553,19 @@ ShimmyPortalResult shimmy_portal_open(const char *parent_window,
                 result = SHIMMY_PORTAL_CHOSEN;
                 L->dbus_message_unref(reply);
             } else {
-                snprintf(err, err_cap, "portal: %s failed: %s", folder ? "OpenDirectory" : "OpenURI",
-                         e.message ? e.message : "no reply");
+                shimmy_format_clip(err, err_cap, "portal: %s failed: %s", folder ? "OpenDirectory" : "OpenURI",
+                                   e.message ? e.message : "no reply");
                 L->dbus_error_free(&e);
             }
         } else {
-            snprintf(err, err_cap, "portal: cannot build the OpenURI call");
+            shimmy_format_clip(err, err_cap, "portal: cannot build the OpenURI call");
         }
         L->dbus_message_unref(call);
     }
     L->dbus_connection_close(conn);
     L->dbus_connection_unref(conn);
-    if (dir_fd >= 0)
+    if (dir_fd >= 0) {
         close(dir_fd);
+    }
     return result;
 }

@@ -1,8 +1,4 @@
 /* SPDX-License-Identifier: MIT */
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "shimmy/shimmy.h"
 #include "shimmy/desktop.h"
 #include "shimmy/wizard.h"
@@ -10,6 +6,7 @@
 #include "memfs.h"
 #include "shimmy_fs.h"
 #include "shimmy_wizard_internal.h"
+#include "must_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +15,7 @@
 static void check(bool cond, const char *msg)
 {
     if (!cond) {
-        fprintf(stderr, "FAIL: %s\n", msg);
+        (void)fprintf(stderr, "FAIL: %s\n", msg);
         exit(1);
     }
 }
@@ -72,7 +69,7 @@ static bool mock_install_bin(const ShimmyGameDescriptor *desc,
     ctx->install_bin_calls++;
     char bin_path[1024];
     if (!shimmy_desktop_clean_binary_path(desc, install_dir, bin_path, sizeof bin_path)) {
-        snprintf(err, err_cap, "bad binary path");
+        must_format(err, err_cap, "bad binary path");
         return false;
     }
     return shimmy_fs_write(bin_path, "GAMEBIN", 7, err, err_cap);
@@ -94,8 +91,8 @@ static bool mock_register_shortcuts(const ShimmyGameDescriptor *desc,
     (void)create_menu_shortcut;
     MockCtx *ctx = (MockCtx *)userdata;
     ctx->shortcut_calls++;
-    snprintf(ctx->shortcut_binary, sizeof ctx->shortcut_binary, "%s", binary_path);
-    snprintf(ctx->shortcut_icon, sizeof ctx->shortcut_icon, "%s", icon_path ? icon_path : "");
+    must_format(ctx->shortcut_binary, sizeof ctx->shortcut_binary, "%s", binary_path);
+    must_format(ctx->shortcut_icon, sizeof ctx->shortcut_icon, "%s", icon_path ? icon_path : "");
     return shimmy_desktop_validate_clean_exec(binary_path, err, err_cap);
 }
 
@@ -125,7 +122,7 @@ static bool fake_open_url(const char *url, void *ctx)
 {
     FakeOpener *o = (FakeOpener *)ctx;
     o->calls++;
-    snprintf(o->last_url, sizeof o->last_url, "%s", url);
+    must_format(o->last_url, sizeof o->last_url, "%s", url);
     return o->answer;
 }
 
@@ -214,7 +211,7 @@ static void on_prog(int pct, const char *stage, void *userdata)
 
 static void join2(char *out, size_t cap, const char *a, const char *b)
 {
-    snprintf(out, cap, "%s/%s", a, b);
+    must_format(out, cap, "%s/%s", a, b);
 }
 
 static void init_flow_desc(ShimmyGameDescriptor *desc, MockCtx *mctx, const char *id)
@@ -245,7 +242,7 @@ static void test_step_flow(const char *tmp_root)
     check(strcmp(shimmy_wizard_step_title(SHIMMY_STEP_COMPLETE), "Complete") == 0, "step 4 is Complete");
 
     char dir[600];
-    snprintf(dir, sizeof dir, "%s/flow", tmp_root);
+    must_format(dir, sizeof dir, "%s/flow", tmp_root);
     ShimmyWizardState st;
     shimmy_wizard_init(&st, &desc);
     char text[128];
@@ -279,7 +276,7 @@ static void test_install_auto_forward(const char *tmp_root)
     ShimmyGameDescriptor desc;
     init_flow_desc(&desc, &mctx, "forwardgame");
     char dir[600];
-    snprintf(dir, sizeof dir, "%s/forward", tmp_root);
+    must_format(dir, sizeof dir, "%s/forward", tmp_root);
 
     ShimmyWizardState st;
     shimmy_wizard_init(&st, &desc);
@@ -413,8 +410,9 @@ static void write_pe(const char *path, unsigned machine, uint32_t at)
     check(image != NULL, "allocate a PE header");
     image[0] = 'M';
     image[1] = 'Z';
-    for (int i = 0; i < 4; ++i)
-        image[0x3C + i] = (uint8_t)(at >> (8 * i));
+    for (int i = 0; i < 4; ++i) {
+        image[0x3C + i] = (uint8_t)(at >> (8u * (unsigned)i));
+    }
     image[at] = 'P';
     image[at + 1] = 'E';
     image[at + 4] = (uint8_t)(machine & 0xFFu);
@@ -427,7 +425,7 @@ static void write_pe(const char *path, unsigned machine, uint32_t at)
 static void test_arch_switch_banner(const char *tmp_root)
 {
     char dir[640], binary[700], err[256];
-    snprintf(dir, sizeof dir, "%s/arch", tmp_root);
+    must_format(dir, sizeof dir, "%s/arch", tmp_root);
     check(shimmy_desktop_mkdir_p(dir, err, sizeof err), "mkdir arch switch");
     ShimmyGameDescriptor desc = {.id = "archgame", .title = "Arch Game", .version = "2.0.0"};
     check(shimmy_desktop_clean_binary_path(&desc, dir, binary, sizeof binary), "installed program path");
@@ -447,14 +445,14 @@ static void test_arch_switch_banner(const char *tmp_root)
     shimmy_wizard_set_destination(&st, dir);
     char what[128], versions[280], want[128];
     shimmy_wizard_version_lines(&st, what, sizeof what, versions, sizeof versions);
-    snprintf(want, sizeof want, "Switch from %s to %s:", is64 ? "32-bit" : "64-bit", shimmy_build_arch());
+    must_format(want, sizeof want, "Switch from %s to %s:", is64 ? "32-bit" : "64-bit", shimmy_build_arch());
     check(strcmp(what, want) == 0, "the same version over another processor says the switch");
     check(strcmp(versions, "2.0.0 -> 2.0.0") == 0, "versions sit on their own line");
 
     check(shimmy_write_version_file(dir, "1.0.0", err, sizeof err), "seed an older version");
     shimmy_wizard_refresh_version(&st);
     shimmy_wizard_version_lines(&st, what, sizeof what, versions, sizeof versions);
-    snprintf(want, sizeof want, "Upgrade and switch from %s to %s:", is64 ? "32-bit" : "64-bit", shimmy_build_arch());
+    must_format(want, sizeof want, "Upgrade and switch from %s to %s:", is64 ? "32-bit" : "64-bit", shimmy_build_arch());
     check(strcmp(what, want) == 0, "an upgrade over another processor says both");
 
     write_pe(binary, is64 ? 0x8664u : 0x014Cu, 0x40u);
@@ -495,10 +493,10 @@ int main(void)
     char err[256];
     check(shimmy_write_version_file(tmp_root, "1.5.0", err, sizeof err), "seed older version");
     char save_dir[640];
-    snprintf(save_dir, sizeof save_dir, "%s/user/saves", tmp_root);
+    must_format(save_dir, sizeof save_dir, "%s/user/saves", tmp_root);
     check(shimmy_desktop_mkdir_p(save_dir, err, sizeof err), "mkdir seeded saves");
     char save_file[700];
-    snprintf(save_file, sizeof save_file, "%s/slot0.sav", save_dir);
+    must_format(save_file, sizeof save_file, "%s/slot0.sav", save_dir);
     static const char progress[] = "PLAYER_PROGRESS_99";
     check(shimmy_fs_write(save_file, progress, sizeof progress - 1, err, sizeof err), "seed save file");
 

@@ -6,10 +6,16 @@
 #include "memfs.h"
 #include "shimmy_crash_internal.h"
 #include "shimmy_fs.h"
+#include "must_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static char s_arg_game[] = "game";
+static char s_arg_other[] = "--other";
+static char s_arg_3[] = "3";
+static char s_arg_1[] = "1";
 
 static int g_failures;
 static int g_checks;
@@ -19,7 +25,7 @@ static void check(int cond, const char *what)
     g_checks++;
     if (!cond) {
         g_failures++;
-        fprintf(stderr, "FAIL: %s\n", what);
+        (void)fprintf(stderr, "FAIL: %s\n", what);
     }
 }
 
@@ -34,7 +40,7 @@ static const ShimmyGameDescriptor k_desc = {
 static void join(char *out, size_t cap, const char *a, const char *b)
 {
     if (!shimmy_fs_join(out, cap, a, b)) {
-        fprintf(stderr, "join overflow\n");
+        (void)fprintf(stderr, "join overflow\n");
         exit(2);
     }
 }
@@ -118,16 +124,16 @@ static void test_names(void)
 static void sample_record(ShimmyCrashRecord *r)
 {
     memset(r, 0, sizeof r[0]);
-    snprintf(r->format, sizeof r->format, "%s", SHIMMY_CRASH_RECORD_FORMAT);
-    snprintf(r->platform, sizeof r->platform, "linux");
-    snprintf(r->os, sizeof r->os, "Linux 6.8.0");
-    snprintf(r->arch, sizeof r->arch, "x86_64");
-    snprintf(r->executable, sizeof r->executable, "/games/example/example-game");
-    snprintf(r->shimmy_version, sizeof r->shimmy_version, "0.1.0-unstable.1");
+    must_format(r->format, sizeof r->format, "%s", SHIMMY_CRASH_RECORD_FORMAT);
+    must_format(r->platform, sizeof r->platform, "linux");
+    must_format(r->os, sizeof r->os, "Linux 6.8.0");
+    must_format(r->arch, sizeof r->arch, "x86_64");
+    must_format(r->executable, sizeof r->executable, "/games/example/example-game");
+    must_format(r->shimmy_version, sizeof r->shimmy_version, "0.1.0-unstable.1");
     r->pid = 1234;
     r->time_unix = 86400;
     r->signal = 11;
-    snprintf(r->signal_name, sizeof r->signal_name, "SIGSEGV");
+    must_format(r->signal_name, sizeof r->signal_name, "SIGSEGV");
     r->signal_code = 1;
     r->fault_address = 0;
     r->program_counter = 0x401234;
@@ -186,8 +192,9 @@ static void test_issue_link(void)
 
     static const char line[] = "0123456789abcdefghijklmnopqrstu\n";
     char longreport[4000];
-    for (size_t i = 0; i < 100; ++i)
+    for (size_t i = 0; i < 100; ++i) {
         memcpy(longreport + i * (sizeof line - 1), line, sizeof line);
+    }
     check(shimmy_crash_issue_link(&k_desc, &r, longreport, 100, link, sizeof link), "long body builds");
     check(strstr(link, "0123456789abcdefghijklmnopqrstu%0A0123456789abcdefghijklmnopqrstu%0A0123456789abcdefghijklmnopqrstu%0A%0A") != NULL,
           "long body is cut on a line end");
@@ -207,13 +214,13 @@ static void test_diagnostics_helpers(void)
     /* 1. Module RVA resolution and address formatting. */
     ShimmyCrashModule mods[3];
     memset(mods, 0, sizeof mods);
-    snprintf(mods[0].name, sizeof mods[0].name, "game.exe");
+    must_format(mods[0].name, sizeof mods[0].name, "game.exe");
     mods[0].base = 0x00007ff700000000ULL;
     mods[0].size = 0x00200000ULL;
-    snprintf(mods[1].name, sizeof mods[1].name, "kernel32.dll");
+    must_format(mods[1].name, sizeof mods[1].name, "kernel32.dll");
     mods[1].base = 0x00007ff810000000ULL;
     mods[1].size = 0x000c0000ULL;
-    snprintf(mods[2].name, sizeof mods[2].name, "zero.dll");
+    must_format(mods[2].name, sizeof mods[2].name, "zero.dll");
     mods[2].base = 0x00007ff900000000ULL;
     mods[2].size = 0;
 
@@ -303,8 +310,9 @@ static void test_diagnostics_helpers(void)
     cap.modules[0] = mods[0];
     cap.modules[1] = mods[1];
     cap.register_count = 6;
-    for (size_t i = 0; i < 6; ++i)
+    for (size_t i = 0; i < 6; ++i) {
         cap.registers[i] = x64_regs[i];
+    }
     /* Top stack word [SP+0x00] holds the exact caller RVA after call rax (rax=0). */
     shimmy_crash_resolve_address(0x00007ff70001a2b0ULL, cap.modules, cap.module_count, &cap.stack_words[0]);
     shimmy_crash_resolve_address(0x0000000000000042ULL, cap.modules, cap.module_count, &cap.stack_words[1]);
@@ -356,7 +364,7 @@ static void test_diagnostics_helpers(void)
 static void write_text(const char *path, const char *text)
 {
     if (!shimmy_fs_write(path, text, strlen(text), NULL, 0)) {
-        fprintf(stderr, "cannot write %s\n", path);
+        (void)fprintf(stderr, "cannot write %s\n", path);
         exit(2);
     }
 }
@@ -370,12 +378,13 @@ typedef struct {
 static bool count_entry(const char *name, bool is_dir, void *userdata)
 {
     DirCount *c = (DirCount *)userdata;
-    if (is_dir)
+    if (is_dir) {
         c->dirs++;
-    else if (strstr(name, ".unreadable"))
+    } else if (strstr(name, ".unreadable")) {
         c->unreadable++;
-    else if (strncmp(name, SHIMMY_CRASH_PENDING_PREFIX, strlen(SHIMMY_CRASH_PENDING_PREFIX)) == 0)
+    } else if (strncmp(name, SHIMMY_CRASH_PENDING_PREFIX, strlen(SHIMMY_CRASH_PENDING_PREFIX)) == 0) {
         c->pending++;
+    }
     return true;
 }
 
@@ -460,9 +469,9 @@ static void test_install_guards(void)
     ShimmyCrashConfig bad = {NULL, NULL, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL};
     check(!shimmy_crash_install(&bad, err, sizeof err), "install refuses a missing descriptor");
     check(shimmy_crash_pending_path()[0] == '\0', "no pending path before install");
-    char *argv_game[] = {(char *)"game", NULL};
+    char *argv_game[] = {s_arg_game, NULL};
     check(shimmy_crash_helper_main(1, argv_game, NULL) == -1, "a normal start is not the helper");
-    char *argv_other[] = {(char *)"game", (char *)"--other", (char *)"3", (char *)"1", NULL};
+    char *argv_other[] = {s_arg_game, s_arg_other, s_arg_3, s_arg_1, NULL};
     check(shimmy_crash_helper_main(4, argv_other, NULL) == -1, "another flag is not the helper");
 }
 

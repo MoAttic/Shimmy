@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
-#define _POSIX_C_SOURCE 200809L
 #include "shimmy/runtime.h"
+#include "must_format.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,7 +10,7 @@
 #define CHECK(expr)                                                                                \
     do {                                                                                           \
         if (!(expr)) {                                                                             \
-            fprintf(stderr, "%d failed %s (%s)\n", __LINE__, #expr, SDL_GetError());               \
+            (void)fprintf(stderr, "%d failed %s (%s)\n", __LINE__, #expr, SDL_GetError());               \
             exit(1);                                                                               \
         }                                                                                          \
     } while (0)
@@ -23,7 +23,7 @@ static void video(void) {
     /* Dummy displays can expose only a desktop mode. */
     CHECK(modes && count >= 0 && modes[count] == NULL);
     CHECK(SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(w)));
-    SDL_free(modes);
+    SDL_free((void *)modes);
     CHECK(shimmy_video_fullscreen(w, true, NULL));
     CHECK(shimmy_video_fullscreen(w, false, NULL));
     CHECK(shimmy_video_resize(w, 160, 120));
@@ -82,20 +82,23 @@ static void input(void) {
     desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
     SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
     CHECK(id);
-    while (SDL_PollEvent(&e))
+    while (SDL_PollEvent(&e)) {
         shimmy_input_event(&in, &e);
+    }
     CHECK(in.pad);
     e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     e.gbutton.which = SDL_GetGamepadID(in.pad);
-    e.gbutton.button = jump.button;
+    e.gbutton.button = (Uint8)jump.button;
     shimmy_input_event(&in, &e);
     CHECK(shimmy_input_down(&in, jump) && in.prompt != MOTECH_PROMPT_KEYBOARD);
     bool active = e.gbutton.which == id;
     CHECK(SDL_DetachVirtualJoystick(id));
-    while (SDL_PollEvent(&e))
+    while (SDL_PollEvent(&e)) {
         shimmy_input_event(&in, &e);
-    if (active)
+    }
+    if (active) {
         CHECK(!shimmy_input_down(&in, jump) && in.prompt == MOTECH_PROMPT_KEYBOARD);
+    }
     shimmy_input_close(&in);
 }
 
@@ -125,8 +128,9 @@ static void identity(Uint16 vendor, Uint16 product, MoTechPromptFamily family,
     shimmy_input_close(&in);
     CHECK(SDL_DetachVirtualJoystick(id));
     SDL_Event e;
-    while (SDL_PollEvent(&e))
+    while (SDL_PollEvent(&e)) {
         ;
+    }
 }
 
 static void identities(void) {
@@ -150,7 +154,7 @@ static void timing(void) {
 static void expect(ShimmyFiles *files, int ch) {
     FILE *f = shimmy_files_open(files, "asset");
     CHECK(f && fgetc(f) == ch);
-    fclose(f);
+    must_close(f);
 }
 
 static void files(void) {
@@ -160,7 +164,7 @@ static void files(void) {
     for (int i = 0; i < 3; i++) {
         CHECK(SDL_CreateDirectory(dirs[i]));
         char path[64];
-        snprintf(path, sizeof path, "%s/asset", dirs[i]);
+        must_format(path, sizeof path, "%s/asset", dirs[i]);
         FILE *f = fopen(path, "wb");
         CHECK(f && fputc(i, f) == i && !fclose(f));
     }
@@ -188,16 +192,17 @@ static void config(void) {
                          {"name", SHIMMY_STRING, {.string = "A = B"}}};
     FILE *f = fopen("settings", "w+b");
     CHECK(f && shimmy_config_save(f, s, 4) && fseek(f, 0, SEEK_SET) == 0);
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 4; i++) {
         memset(&s[i].value, 0, sizeof s[i].value);
+    }
     CHECK(shimmy_config_load(f, s, 4));
     CHECK(s[0].value.boolean && s[1].value.integer == -12 && s[2].value.number == .375f &&
           !strcmp(s[3].value.string, "A = B"));
-    fclose(f);
+    must_close(f);
     f = fopen("settings", "w+b");
     CHECK(f && fputs("enabled=false\ncount=12x\n", f) >= 0 && fseek(f, 0, SEEK_SET) == 0);
     CHECK(!shimmy_config_load(f, s, 4) && s[0].value.boolean);
-    fclose(f);
+    must_close(f);
 
     /* The path form replaces the file whole and leaves no temporary file. */
     s[1].value.integer = 5;

@@ -18,8 +18,9 @@
 /* Inflates a zlib stream into out, which must hold exactly out_cap bytes when done. */
 static bool zlib_inflate(const uint8_t *src, size_t len, uint8_t *out, size_t out_cap)
 {
-    if (len < 2 || (src[0] & 0x0Fu) != 8 || ((unsigned)src[0] * 256u + src[1]) % 31u != 0 || (src[1] & 0x20u))
+    if (len < 2 || (src[0] & 0x0Fu) != 8 || ((unsigned)src[0] * 256u + src[1]) % 31u != 0 || (src[1] & 0x20u)) {
         return false;
+    }
     size_t got = 0;
     return shimmy_inflate_raw(src + 2, len - 2, NULL, out, out_cap, &got) && got == out_cap;
 }
@@ -37,8 +38,9 @@ static uint8_t paeth(int a, int b, int c)
     int pa = abs(p - a);
     int pb = abs(p - b);
     int pc = abs(p - c);
-    if (pa <= pb && pa <= pc)
+    if (pa <= pb && pa <= pc) {
         return (uint8_t)a;
+    }
     return (uint8_t)(pb <= pc ? b : c);
 }
 
@@ -63,7 +65,7 @@ static bool unfilter(uint8_t *raw, size_t rowbytes, int height, size_t bpp)
                 cur[i] = (uint8_t)(cur[i] + b);
                 break;
             case 3:
-                cur[i] = (uint8_t)(cur[i] + ((a + b) >> 1));
+                cur[i] = (uint8_t)(cur[i] + (((unsigned)a + (unsigned)b) >> 1u));
                 break;
             case 4:
                 cur[i] = (uint8_t)(cur[i] + paeth(a, b, c));
@@ -78,25 +80,32 @@ static bool unfilter(uint8_t *raw, size_t rowbytes, int height, size_t bpp)
 }
 
 /* Reads sample i of a row at depth bits, scaled to 8 bits for gray and left raw for palette. */
-static unsigned sample(const uint8_t *row, size_t i, int depth)
+static unsigned sample(const uint8_t *row, size_t rowbytes, size_t i, int depth)
 {
-    if (depth == 8)
+    if (depth == 8) {
         return row[i];
-    if (depth == 16)
+    }
+    if (depth == 16) {
         return row[i * 2];
+    }
     size_t bit = i * (size_t)depth;
-    unsigned v = (row[bit / 8] >> (8 - depth - (int)(bit % 8))) & ((1u << depth) - 1u);
+    if (bit / 8 >= rowbytes) {
+        return 0;
+    }
+    unsigned v = ((unsigned)row[bit / 8] >> (unsigned)(8 - depth - (int)(bit % 8))) & ((1u << (unsigned)depth) - 1u);
     return v;
 }
 
 bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int *out_w, int *out_h)
 {
     static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
-    if (!out_rgba)
+    if (!out_rgba) {
         return false;
+    }
     *out_rgba = NULL;
-    if (!png || size < 8 + 25 || memcmp(png, sig, 8) != 0)
+    if (!png || size < 8 + 25 || memcmp(png, sig, 8) != 0) {
         return false;
+    }
 
     uint32_t w = 0, h = 0;
     int depth = 0, ctype = -1;
@@ -114,20 +123,24 @@ bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int 
         uint32_t len = be32(png + pos);
         const uint8_t *type = png + pos + 4;
         const uint8_t *data = png + pos + 8;
-        if (len > size - pos - 12)
+        if (len > size - pos - 12) {
             goto fail;
+        }
         if (memcmp(type, "IHDR", 4) == 0) {
-            if (len != 13)
+            if (len != 13) {
                 goto fail;
+            }
             w = be32(data);
             h = be32(data + 4);
             depth = data[8];
             ctype = data[9];
-            if (data[10] != 0 || data[11] != 0 || data[12] != 0)
+            if (data[10] != 0 || data[11] != 0 || data[12] != 0) {
                 goto fail; /* Unknown compression or filter, or interlace. */
+            }
         } else if (memcmp(type, "PLTE", 4) == 0) {
-            if (len % 3 != 0 || len / 3 > 256)
+            if (len % 3 != 0 || len / 3 > 256) {
                 goto fail;
+            }
             palette_n = (int)(len / 3);
             for (size_t i = 0; i < len / 3; ++i) {
                 palette[i][0] = data[i * 3];
@@ -136,20 +149,23 @@ bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int 
             }
         } else if (memcmp(type, "tRNS", 4) == 0) {
             if (ctype == 3) {
-                for (uint32_t i = 0; i < len && i < 256; ++i)
+                for (uint32_t i = 0; i < len && i < 256; ++i) {
                     palette[i][3] = data[i];
+                }
             } else if (ctype == 0 && len >= 2) {
                 trns_gray = true;
                 trns_key[0] = ((unsigned)data[0] << 8) | data[1];
             } else if (ctype == 2 && len >= 6) {
                 trns_rgb = true;
-                for (size_t i = 0; i < 3; ++i)
+                for (size_t i = 0; i < 3; ++i) {
                     trns_key[i] = ((unsigned)data[i * 2] << 8) | data[i * 2 + 1];
+                }
             }
         } else if (memcmp(type, "IDAT", 4) == 0) {
             uint8_t *grown = (uint8_t *)realloc(idat, idat_len + len + 1);
-            if (!grown)
+            if (!grown) {
                 goto fail;
+            }
             idat = grown;
             memcpy(idat + idat_len, data, len);
             idat_len += len;
@@ -159,15 +175,17 @@ bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int 
         pos += 12u + len;
     }
 
-    if (!ended)
+    if (!ended) {
         goto fail; /* A file cut short. */
+    }
     int channels = ctype == 0 ? 1 : ctype == 2 ? 3 : ctype == 3 ? 1 : ctype == 4 ? 2 : ctype == 6 ? 4 : 0;
     bool depth_ok = (ctype == 3) ? (depth == 1 || depth == 2 || depth == 4 || depth == 8)
                   : (ctype == 0) ? (depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16)
                                  : (depth == 8 || depth == 16);
     if (!channels || !depth_ok || w == 0 || h == 0 || w > PNG_MAX_DIM || h > PNG_MAX_DIM || !idat ||
-        (ctype == 3 && palette_n == 0))
+        (ctype == 3 && palette_n == 0)) {
         goto fail;
+    }
 
     size_t bits_per_px = (size_t)channels * (size_t)depth;
     size_t rowbytes = ((size_t)w * bits_per_px + 7u) / 8u;
@@ -186,7 +204,7 @@ bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int 
         uint8_t *o = rgba + (size_t)y * (size_t)w * 4u;
         for (uint32_t x = 0; x < w; ++x, o += 4) {
             if (ctype == 3) {
-                unsigned idx = sample(row, x, depth);
+                unsigned idx = sample(row, rowbytes, x, depth);
                 if ((int)idx >= palette_n) {
                     free(raw);
                     free(rgba);
@@ -194,9 +212,9 @@ bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int 
                 }
                 memcpy(o, palette[idx], 4);
             } else if (ctype == 0) {
-                unsigned v = sample(row, x, depth);
+                unsigned v = sample(row, rowbytes, x, depth);
                 unsigned raw_v = depth == 16 ? (((unsigned)row[(size_t)x * 2] << 8) | row[(size_t)x * 2 + 1]) : v;
-                unsigned g = depth >= 8 ? v : v * 255u / ((1u << depth) - 1u);
+                unsigned g = depth >= 8 ? v : v * 255u / ((1u << (unsigned)depth) - 1u);
                 o[0] = o[1] = o[2] = (uint8_t)g;
                 o[3] = (trns_gray && raw_v == trns_key[0]) ? 0 : 255;
             } else {
@@ -214,8 +232,9 @@ bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int 
                         unsigned r = depth == 16 ? (((unsigned)p[0] << 8) | p[1]) : p[0];
                         unsigned g = depth == 16 ? (((unsigned)p[2] << 8) | p[3]) : p[1];
                         unsigned b = depth == 16 ? (((unsigned)p[4] << 8) | p[5]) : p[2];
-                        if (r == trns_key[0] && g == trns_key[1] && b == trns_key[2])
+                        if (r == trns_key[0] && g == trns_key[1] && b == trns_key[2]) {
                             o[3] = 0;
+                        }
                     }
                 }
             }
@@ -224,10 +243,12 @@ bool shimmy_png_decode(const uint8_t *png, size_t size, uint8_t **out_rgba, int 
     free(raw);
     free(idat);
     *out_rgba = rgba;
-    if (out_w)
+    if (out_w) {
         *out_w = (int)w;
-    if (out_h)
+    }
+    if (out_h) {
         *out_h = (int)h;
+    }
     return true;
 
 fail:
@@ -237,18 +258,21 @@ fail:
 
 void shimmy_rgba_scale(const uint8_t *src, int src_w, int src_h, uint8_t *dst, int dst_w, int dst_h)
 {
-    if (!src || !dst || src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0)
+    if (!src || !dst || src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0) {
         return;
+    }
     for (int dy = 0; dy < dst_h; ++dy) {
         int sy0 = (int)((long long)dy * src_h / dst_h);
         int sy1 = (int)((long long)(dy + 1) * src_h / dst_h);
-        if (sy1 <= sy0)
+        if (sy1 <= sy0) {
             sy1 = sy0 + 1;
+        }
         for (int dx = 0; dx < dst_w; ++dx) {
             int sx0 = (int)((long long)dx * src_w / dst_w);
             int sx1 = (int)((long long)(dx + 1) * src_w / dst_w);
-            if (sx1 <= sx0)
+            if (sx1 <= sx0) {
                 sx1 = sx0 + 1;
+            }
             /* Premultiplied sums so transparent pixels never bleed their color into the edge. */
             unsigned long long r = 0, g = 0, b = 0, a = 0, n = 0;
             for (int sy = sy0; sy < sy1; ++sy) {
@@ -276,22 +300,26 @@ void shimmy_rgba_scale(const uint8_t *src, int src_w, int src_h, uint8_t *dst, i
 
 const uint8_t *shimmy_brand_icon_png(const ShimmyGameDescriptor *desc, bool prefer_game, size_t *out_size)
 {
-    if (out_size)
+    if (out_size) {
         *out_size = 0;
-    if (!desc)
+    }
+    if (!desc) {
         return NULL;
+    }
     const uint8_t *first = prefer_game ? desc->game_icon_png : desc->installer_icon_png;
     size_t first_size = prefer_game ? desc->game_icon_png_size : desc->installer_icon_png_size;
     const uint8_t *second = prefer_game ? desc->installer_icon_png : desc->game_icon_png;
     size_t second_size = prefer_game ? desc->installer_icon_png_size : desc->game_icon_png_size;
     if (first && first_size >= 8) {
-        if (out_size)
+        if (out_size) {
             *out_size = first_size;
+        }
         return first;
     }
     if (second && second_size >= 8) {
-        if (out_size)
+        if (out_size) {
             *out_size = second_size;
+        }
         return second;
     }
     return NULL;
@@ -303,8 +331,9 @@ extern const unsigned long shimmy_support_badge_png_bytes_size;
 
 const uint8_t *shimmy_support_badge_png(size_t *out_size)
 {
-    if (out_size)
+    if (out_size) {
         *out_size = (size_t)shimmy_support_badge_png_bytes_size;
+    }
     return shimmy_support_badge_png_bytes;
 }
 
@@ -314,12 +343,14 @@ bool shimmy_support_badge_rgba(bool hovered, uint8_t *out_rgba)
     const uint8_t *png = shimmy_support_badge_png(&png_size);
     uint8_t *full = NULL;
     int w = 0, h = 0;
-    if (!out_rgba || !shimmy_png_decode(png, png_size, &full, &w, &h))
+    if (!out_rgba || !shimmy_png_decode(png, png_size, &full, &w, &h)) {
         return false;
-    if (w == SHIMMY_SUPPORT_BADGE_W && h == SHIMMY_SUPPORT_BADGE_H)
+    }
+    if (w == SHIMMY_SUPPORT_BADGE_W && h == SHIMMY_SUPPORT_BADGE_H) {
         memcpy(out_rgba, full, (size_t)w * (size_t)h * 4u);
-    else
+    } else {
         shimmy_rgba_scale(full, w, h, out_rgba, SHIMMY_SUPPORT_BADGE_W, SHIMMY_SUPPORT_BADGE_H);
+    }
     free(full);
     if (hovered) {
         /* Hover darkens the badge by an eighth, the way a pressed web badge reads. */
@@ -340,8 +371,9 @@ bool shimmy_brand_icon_rgba(const ShimmyGameDescriptor *desc, bool prefer_game, 
     const uint8_t *png = shimmy_brand_icon_png(desc, prefer_game, &png_size);
     uint8_t *full = NULL;
     int w = 0, h = 0;
-    if (!png || !out_rgba || size <= 0 || !shimmy_png_decode(png, png_size, &full, &w, &h))
+    if (!png || !out_rgba || size <= 0 || !shimmy_png_decode(png, png_size, &full, &w, &h)) {
         return false;
+    }
     shimmy_rgba_scale(full, w, h, out_rgba, size, size);
     free(full);
     return true;

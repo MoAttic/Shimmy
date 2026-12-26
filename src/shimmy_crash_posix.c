@@ -8,13 +8,12 @@
  * and close before restoring the previous disposition. */
 #if !defined(_WIN32)
 
-#define _GNU_SOURCE
-
 #include "shimmy/crash.h"
 #include "shimmy/desktop.h"
 #include "shimmy/paths.h"
 #include "shimmy_crash_internal.h"
 #include "shimmy_fs.h"
+#include "shimmy_format.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -46,7 +45,6 @@
 #endif
 
 #if SHIMMY_HAS_POSIX_SPAWN
-extern char **environ;
 
 #define HELPER_FD_MIN 10
 #endif
@@ -74,8 +72,9 @@ static atomic_flag g_busy = ATOMIC_FLAG_INIT;
 
 static void set_err(char *err, size_t cap, const char *msg)
 {
-    if (err && cap)
-        snprintf(err, cap, "%s", msg);
+    if (err && cap) {
+        shimmy_format_clip(err, cap, "%s", msg);
+    }
 }
 
 /* Async-signal-safe: a switch over constants answering static strings. */
@@ -99,8 +98,9 @@ static const char *signal_name_safe(int sig)
 
 static void add_reg_safe(ShimmyCrashCapture *c, const char *name, uint64_t value)
 {
-    if (c->register_count >= SHIMMY_CRASH_MAX_REGISTERS || !name)
+    if (c->register_count >= SHIMMY_CRASH_MAX_REGISTERS || !name) {
         return;
+    }
     ShimmyCrashRegister *r = &c->registers[c->register_count++];
     size_t i = 0;
     while (i + 1 < sizeof r->name && name[i] != '\0') {
@@ -114,8 +114,9 @@ static void add_reg_safe(ShimmyCrashCapture *c, const char *name, uint64_t value
 static uint64_t capture_registers_from_ucontext(void *uctx, ShimmyCrashCapture *c)
 {
     uint64_t link_reg = 0;
-    if (!uctx)
+    if (!uctx) {
         return 0;
+    }
 #if defined(__linux__) && defined(__x86_64__)
     const ucontext_t *uc = (const ucontext_t *)uctx;
     const greg_t *r = uc->uc_mcontext.gregs;
@@ -208,11 +209,13 @@ static uint64_t capture_registers_from_ucontext(void *uctx, ShimmyCrashCapture *
 /* Async-signal-safe module collector reading /proc/self/maps with raw open/read/close. */
 size_t shimmy_crash_collect_modules(ShimmyCrashModule *out_modules, size_t max_modules)
 {
-    if (!out_modules || max_modules == 0)
+    if (!out_modules || max_modules == 0) {
         return 0;
+    }
     int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
+    if (fd < 0) {
         return 0;
+    }
     ShimmyProcMapsParser parser;
     shimmy_crash_proc_maps_init(&parser);
     size_t count = 0;
@@ -225,29 +228,34 @@ size_t shimmy_crash_collect_modules(ShimmyCrashModule *out_modules, size_t max_m
     for (;;) {
         ssize_t r = read(fd, chunk, sizeof chunk);
         if (r < 0) {
-            if (errno == EINTR)
+            if (errno == EINTR) {
                 continue;
+            }
             break;
         }
-        if (r == 0)
+        if (r == 0) {
             break;
+        }
         for (ssize_t i = 0; i < r; ++i) {
             char ch = chunk[i];
             if (ch == '\n') {
-                if (!discard_long && line_len > 0)
+                if (!discard_long && line_len > 0) {
                     shimmy_crash_proc_maps_feed_line(&parser, line, line_len, out_modules, max_modules, &count);
+                }
                 line_len = 0;
                 discard_long = false;
             } else if (!discard_long) {
-                if (line_len < sizeof line)
+                if (line_len < sizeof line) {
                     line[line_len++] = ch;
-                else
+                } else {
                     discard_long = true;
+                }
             }
         }
     }
-    if (!discard_long && line_len > 0)
+    if (!discard_long && line_len > 0) {
         shimmy_crash_proc_maps_feed_line(&parser, line, line_len, out_modules, max_modules, &count);
+    }
     shimmy_crash_proc_maps_finish(&parser, out_modules, max_modules, &count);
     close(fd);
     return count;
@@ -258,8 +266,9 @@ size_t shimmy_crash_collect_modules(ShimmyCrashModule *out_modules, size_t max_m
 static bool find_readable_range_proc_maps(uint64_t addr, uint64_t *out_start, uint64_t *out_end)
 {
     int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
+    if (fd < 0) {
         return false;
+    }
     char chunk[1024];
     char line[256];
     size_t line_len = 0;
@@ -268,12 +277,14 @@ static bool find_readable_range_proc_maps(uint64_t addr, uint64_t *out_start, ui
     for (;;) {
         ssize_t r = read(fd, chunk, sizeof chunk);
         if (r < 0) {
-            if (errno == EINTR)
+            if (errno == EINTR) {
                 continue;
+            }
             break;
         }
-        if (r == 0)
+        if (r == 0) {
             break;
+        }
         for (ssize_t i = 0; i < r && !found; ++i) {
             char ch = chunk[i];
             if (ch == '\n') {
@@ -320,8 +331,9 @@ static bool find_readable_range_proc_maps(uint64_t addr, uint64_t *out_start, ui
                 line[line_len++] = ch;
             }
         }
-        if (found)
+        if (found) {
             break;
+        }
     }
     close(fd);
     return found;
@@ -329,8 +341,9 @@ static bool find_readable_range_proc_maps(uint64_t addr, uint64_t *out_start, ui
 
 static void capture_stack_words_safe(ShimmyCrashCapture *c)
 {
-    if (!c->has_stack_pointer || c->stack_pointer < 4096u)
+    if (!c->has_stack_pointer || c->stack_pointer < 4096u) {
         return;
+    }
     uintptr_t words[SHIMMY_CRASH_MAX_STACK_WORDS];
     size_t got_words = 0;
 
@@ -345,11 +358,13 @@ static void capture_stack_words_safe(ShimmyCrashCapture *c)
                 for (size_t i = 0; i < SHIMMY_CRASH_MAX_STACK_WORDS; ++i) {
                     uint64_t a = c->stack_pointer + (uint64_t)(i * sizeof(uintptr_t));
                     off_t wi = (off_t)a;
-                    if (wi <= 0 || (uint64_t)wi != a)
+                    if (wi <= 0 || (uint64_t)wi != a) {
                         break;
+                    }
                     uintptr_t w = 0;
-                    if (pread(mfd, &w, sizeof w, wi) != (ssize_t)sizeof w)
+                    if (pread(mfd, &w, sizeof w, wi) != (ssize_t)sizeof w) {
                         break;
+                    }
                     words[got_words++] = w;
                 }
             }
@@ -361,13 +376,15 @@ static void capture_stack_words_safe(ShimmyCrashCapture *c)
         if (find_readable_range_proc_maps(c->stack_pointer, &r_start, &r_end)) {
             for (size_t i = 0; i < SHIMMY_CRASH_MAX_STACK_WORDS; ++i) {
                 uint64_t a = c->stack_pointer + (uint64_t)(i * sizeof(uintptr_t));
-                if (a < r_start || a + sizeof(uintptr_t) > r_end)
+                if (a < r_start || a + sizeof(uintptr_t) > r_end) {
                     break;
+                }
                 uintptr_t w = 0;
                 const unsigned char *src = (const unsigned char *)(uintptr_t)a;
                 unsigned char *dst = (unsigned char *)&w;
-                for (size_t b = 0; b < sizeof w; ++b)
+                for (size_t b = 0; b < sizeof w; ++b) {
                     dst[b] = src[b];
+                }
                 words[got_words++] = w;
             }
         }
@@ -400,10 +417,12 @@ static _Unwind_Reason_Code unwind_cb(struct _Unwind_Context *ctx, void *arg)
 
 size_t shimmy_crash_capture_backtrace(uint64_t *out_addrs, size_t max_frames)
 {
-    if (!out_addrs || max_frames == 0)
+    if (!out_addrs || max_frames == 0) {
         return 0;
-    if (max_frames > SHIMMY_CRASH_MAX_BACKTRACE)
+    }
+    if (max_frames > SHIMMY_CRASH_MAX_BACKTRACE) {
         max_frames = SHIMMY_CRASH_MAX_BACKTRACE;
+    }
 #if defined(__ANDROID__) || (!defined(__GLIBC__) && (defined(__GNUC__) || defined(__clang__)))
     UnwindState st = {out_addrs, max_frames, 0};
     _Unwind_Backtrace(unwind_cb, &st);
@@ -411,13 +430,16 @@ size_t shimmy_crash_capture_backtrace(uint64_t *out_addrs, size_t max_frames)
 #elif defined(__GLIBC__)
     void *raw[SHIMMY_CRASH_MAX_BACKTRACE];
     int n = backtrace(raw, (int)max_frames);
-    if (n <= 0)
+    if (n <= 0) {
         return 0;
+    }
     size_t count = (size_t)n;
-    if (count > max_frames)
+    if (count > max_frames) {
         count = max_frames;
-    for (size_t i = 0; i < count; ++i)
+    }
+    for (size_t i = 0; i < count; ++i) {
         out_addrs[i] = (uint64_t)(uintptr_t)raw[i];
+    }
     return count;
 #else
     return 0;
@@ -426,10 +448,12 @@ size_t shimmy_crash_capture_backtrace(uint64_t *out_addrs, size_t max_frames)
 
 static void append_bt_frame(ShimmyCrashCapture *c, uint64_t addr)
 {
-    if (c->backtrace_count >= SHIMMY_CRASH_MAX_BACKTRACE)
+    if (c->backtrace_count >= SHIMMY_CRASH_MAX_BACKTRACE) {
         return;
-    if (c->backtrace_count > 0 && c->backtrace[c->backtrace_count - 1].address == addr)
+    }
+    if (c->backtrace_count > 0 && c->backtrace[c->backtrace_count - 1].address == addr) {
         return;
+    }
     shimmy_crash_resolve_address(addr, c->modules, c->module_count, &c->backtrace[c->backtrace_count++]);
 }
 
@@ -441,8 +465,9 @@ static void capture_crash_backtrace_safe(ShimmyCrashCapture *c, uint64_t link_re
          * on x86/x86_64 it sits at [SP+0x00]; on ARM/ARM64 it sits in LR. */
         if (c->program_counter == 0) {
 #if defined(__x86_64__) || defined(__i386__)
-            if (c->stack_word_count > 0 && c->stack_words[0].address != 0)
+            if (c->stack_word_count > 0 && c->stack_words[0].address != 0) {
                 append_bt_frame(c, c->stack_words[0].address);
+            }
 #elif defined(__aarch64__) || defined(__arm__)
             if (link_reg != 0)
                 append_bt_frame(c, link_reg);
@@ -456,8 +481,9 @@ static void capture_crash_backtrace_safe(ShimmyCrashCapture *c, uint64_t link_re
     uint64_t raw[SHIMMY_CRASH_MAX_BACKTRACE];
     size_t n = shimmy_crash_capture_backtrace(raw, SHIMMY_CRASH_MAX_BACKTRACE);
     for (size_t i = 0; i < n && c->backtrace_count < SHIMMY_CRASH_MAX_BACKTRACE; ++i) {
-        if (c->has_program_counter && raw[i] == c->program_counter)
+        if (c->has_program_counter && raw[i] == c->program_counter) {
             continue;
+        }
         append_bt_frame(c, raw[i]);
     }
 }
@@ -475,9 +501,11 @@ static void drop_alt_stack(void)
 
 static size_t signal_index(int sig)
 {
-    for (size_t i = 0; i < SIGNAL_COUNT; ++i)
-        if (k_signals[i] == sig)
+    for (size_t i = 0; i < SIGNAL_COUNT; ++i) {
+        if (k_signals[i] == sig) {
             return i;
+        }
+    }
     return SIGNAL_COUNT;
 }
 
@@ -486,8 +514,9 @@ static void write_all(int fd, const char *p, size_t n)
     while (n > 0) {
         ssize_t w = write(fd, p, n);
         if (w < 0) {
-            if (errno == EINTR)
+            if (errno == EINTR) {
                 continue;
+            }
             return;
         }
         p += w;
@@ -498,24 +527,27 @@ static void write_all(int fd, const char *p, size_t n)
 static void zero_bytes(void *ptr, size_t n)
 {
     unsigned char *p = (unsigned char *)ptr;
-    for (size_t i = 0; i < n; ++i)
+    for (size_t i = 0; i < n; ++i) {
         p[i] = 0;
+    }
 }
 
 static void on_crash(int sig, siginfo_t *si, void *uctx)
 {
     /* A second thread that faults while the first one writes waits for the process to end. */
     if (atomic_flag_test_and_set(&g_busy)) {
-        for (;;)
+        for (;;) {
             pause();
+        }
     }
     int saved_errno = errno;
 
     ShimmyCrashCapture *c = &g.capture;
     zero_bytes(c, sizeof *c);
     struct timespec ts;
-    if (clock_gettime(CLOCK_REALTIME, &ts) == 0)
+    if (clock_gettime(CLOCK_REALTIME, &ts) == 0) {
         c->time_unix = (int64_t)ts.tv_sec;
+    }
 #if defined(__ANDROID__) || (defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 30)))
     c->thread_id = (uint64_t)gettid();
 #endif
@@ -541,8 +573,9 @@ static void on_crash(int sig, siginfo_t *si, void *uctx)
     size_t idx = signal_index(sig);
     if (idx < SIGNAL_COUNT) {
         struct sigaction prev = g.old[idx];
-        if (!(prev.sa_flags & SA_SIGINFO) && prev.sa_handler == SIG_IGN)
+        if (!((unsigned)prev.sa_flags & (unsigned)SA_SIGINFO) && prev.sa_handler == SIG_IGN) {
             prev.sa_handler = SIG_DFL;
+        }
         sigaction(sig, &prev, NULL);
     } else {
         struct sigaction dfl;
@@ -553,8 +586,9 @@ static void on_crash(int sig, siginfo_t *si, void *uctx)
     errno = saved_errno;
     /* A fault re-executes the faulting instruction on return. A sent signal (abort, kill) does
      * not repeat, so it is raised again and delivered once this handler returns. */
-    if (!si || si->si_code <= 0)
-        raise(sig);
+    if ((!si || si->si_code <= 0) && raise(sig) != 0) {
+        _exit(128 + sig);
+    }
 }
 
 static int find_exe_base(struct dl_phdr_info *info, size_t size, void *data)
@@ -595,20 +629,21 @@ static bool spawn_helper(const ShimmyCrashConfig *cfg, char *err, size_t err_cap
     int helper_fd = rfd + 1;
     char fd_arg[16];
     char pid_arg[24];
-    snprintf(fd_arg, sizeof fd_arg, "%d", helper_fd);
-    snprintf(pid_arg, sizeof pid_arg, "%ld", (long)getpid());
+    shimmy_format_clip(fd_arg, sizeof fd_arg, "%d", helper_fd);
+    shimmy_format_clip(pid_arg, sizeof pid_arg, "%ld", (long)getpid());
 
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, rfd, helper_fd);
-    char *argv[] = {exe, (char *)SHIMMY_CRASH_HELPER_FLAG, fd_arg, pid_arg, NULL};
+    static char helper_flag[] = SHIMMY_CRASH_HELPER_FLAG;
+    char *argv[] = {exe, helper_flag, fd_arg, pid_arg, NULL};
     pid_t pid = 0;
     int rc = posix_spawn(&pid, exe, &fa, NULL, argv, environ);
     posix_spawn_file_actions_destroy(&fa);
     close(rfd);
     if (rc != 0) {
         close(fds[1]);
-        snprintf(err, err_cap, "crash: cannot start the helper: %s", strerror(rc));
+        shimmy_format_clip(err, err_cap, "crash: cannot start the helper: %s", strerror(rc));
         return false;
     }
     g.helper_write_fd = fds[1];
@@ -630,11 +665,12 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
         set_err(err, err_cap, "crash: missing descriptor or crash folder");
         return false;
     }
-    if (!shimmy_desktop_mkdir_p(cfg->crash_dir, err, err_cap))
+    if (!shimmy_desktop_mkdir_p(cfg->crash_dir, err, err_cap)) {
         return false;
+    }
 
     char name[64];
-    snprintf(name, sizeof name, SHIMMY_CRASH_PENDING_PREFIX "%ld" SHIMMY_CRASH_PENDING_SUFFIX, (long)getpid());
+    shimmy_format_clip(name, sizeof name, SHIMMY_CRASH_PENDING_PREFIX "%ld" SHIMMY_CRASH_PENDING_SUFFIX, (long)getpid());
     if (!shimmy_fs_join(g.pending_path, sizeof g.pending_path, cfg->crash_dir, name)) {
         set_err(err, err_cap, "crash: crash folder path is too long");
         return false;
@@ -644,8 +680,8 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
     char os[SHIMMY_CRASH_FIELD_MAX] = "unknown";
     char arch[32] = "unknown";
     if (uname(&u) == 0) {
-        snprintf(os, sizeof os, "%s %s", u.sysname, u.release);
-        snprintf(arch, sizeof arch, "%.31s", u.machine);
+        shimmy_format_clip(os, sizeof os, "%s %s", u.sysname, u.release);
+        shimmy_format_clip(arch, sizeof arch, "%.31s", u.machine);
     }
     char exe[SHIMMY_CRASH_PATH_MAX] = "";
     shimmy_paths_binary_path(exe, sizeof exe);
@@ -688,8 +724,9 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
     sigfillset(&sa.sa_mask);
     for (size_t i = 0; i < SIGNAL_COUNT; ++i) {
         if (sigaction(k_signals[i], &sa, &g.old[i]) != 0) {
-            for (size_t j = 0; j < i; ++j)
+            for (size_t j = 0; j < i; ++j) {
                 sigaction(k_signals[j], &g.old[j], NULL);
+            }
             drop_alt_stack();
             set_err(err, err_cap, "crash: cannot install the signal handler");
             return false;
@@ -699,17 +736,19 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
 
     if (cfg->present == SHIMMY_CRASH_PRESENT_HELPER && !spawn_helper(cfg, err, err_cap)) {
         /* Capture stays on. The next start still shows the report. */
-        fprintf(stderr, "%s. The report shows on the next start instead.\n", err ? err : "helper failed");
+        (void)fprintf(stderr, "%s. The report shows on the next start instead.\n", err ? err : "helper failed");
     }
     return true;
 }
 
 void shimmy_crash_uninstall(void)
 {
-    if (!g.installed)
+    if (!g.installed) {
         return;
-    for (size_t i = 0; i < SIGNAL_COUNT; ++i)
+    }
+    for (size_t i = 0; i < SIGNAL_COUNT; ++i) {
         sigaction(k_signals[i], &g.old[i], NULL);
+    }
     drop_alt_stack();
     if (g.helper_write_fd >= 0) {
         close(g.helper_write_fd);
@@ -726,27 +765,31 @@ const char *shimmy_crash_pending_path(void)
 
 int shimmy_crash_helper_main(int argc, char **argv, const ShimmyCrashConfig *cfg)
 {
-    if (argc < 4 || !argv || !argv[1] || strcmp(argv[1], SHIMMY_CRASH_HELPER_FLAG) != 0)
+    if (argc < 4 || !argv || !argv[1] || strcmp(argv[1], SHIMMY_CRASH_HELPER_FLAG) != 0) {
         return -1;
+    }
     g.in_helper = true;
     char *end = NULL;
     long fd = strtol(argv[2], &end, 10);
     if (!end || *end || fd < 0 || fd > 65535) {
-        fprintf(stderr, "crash helper got a bad descriptor argument\n");
+        (void)fprintf(stderr, "crash helper got a bad descriptor argument\n");
         return 2;
     }
     /* The game never writes to the pipe. End of file means the game process is gone. */
     char b;
     for (;;) {
         ssize_t r = read((int)fd, &b, 1);
-        if (r == 0)
+        if (r == 0) {
             break;
-        if (r < 0 && errno != EINTR)
+        }
+        if (r < 0 && errno != EINTR) {
             break;
+        }
     }
     close((int)fd);
-    if (!cfg)
+    if (!cfg) {
         return 0;
+    }
     shimmy_crash_check_pending(cfg);
     return 0;
 }

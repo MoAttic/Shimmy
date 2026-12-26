@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* The real Wayland and X11 backends on a machine with no display, libX11.so.6 opened with dlopen, and
  * the clipboard pipe to another program. */
-#define _POSIX_C_SOURCE 200809L
 
 #include "shimmy/linux_backend.h"
 #include "shimmy/desktop.h"
@@ -10,6 +9,7 @@
 #include "shimmy/wizard.h"
 #include "shimmy_fs.h"
 #include "shimmy_linux_internal.h"
+#include "must_format.h"
 
 #include <dlfcn.h>
 #include <stdbool.h>
@@ -23,7 +23,7 @@ static int g_failures;
 static void check(bool cond, const char *msg)
 {
     if (!cond) {
-        fprintf(stderr, "FAIL: %s\n", msg);
+        (void)fprintf(stderr, "FAIL: %s\n", msg);
         g_failures++;
     }
 }
@@ -54,8 +54,9 @@ static const ShimmyGameDescriptor k_desc = {
 static bool libx11_mapped(void)
 {
     void *h = dlopen(SHIMMY_LINUX_X11_SONAME, RTLD_NOW | RTLD_NOLOAD);
-    if (h)
+    if (h) {
         dlclose(h);
+    }
     return h != NULL;
 }
 
@@ -116,8 +117,9 @@ static void test_default_wayland_then_x11(void)
     check(strstr(err, "Fix: run inside a Wayland session, or an X11 session with libX11.so.6 installed.") != NULL,
           "default error names both cures");
     check(!libx11_mapped(), "libX11 is released after the X11 window failed to open");
-    if (g_failures)
-        fprintf(stderr, "default error was:\n%s\n", err);
+    if (g_failures) {
+        (void)fprintf(stderr, "default error was:\n%s\n", err);
+    }
 }
 
 static void test_x11_missing_library(void)
@@ -147,7 +149,7 @@ static void test_x11_real_dlopen(void)
     const ShimmyLinuxBackend *be = shimmy_linux_x11_acquire(SHIMMY_LINUX_X11_SONAME, err, sizeof err);
     check(be != NULL, "libX11.so.6 loads with dlopen and every Xlib symbol resolves");
     if (!be) {
-        fprintf(stderr, "x11 acquire said: %s\n", err);
+        (void)fprintf(stderr, "x11 acquire said: %s\n", err);
         return;
     }
     check(libx11_mapped(), "acquire maps libX11");
@@ -178,8 +180,9 @@ static void test_clipboard_pipe(void)
     size_t size = 1u << 20;
     char *big = (char *)calloc(size, 1);
     check(big && pipe(fds) == 0, "pipe for a stalled reader");
-    if (big)
+    if (big) {
         check(!shimmy_linux_write_pipe(fds[1], big, size, 50), "a stalled reader times out");
+    }
     close(fds[0]);
     close(fds[1]);
     free(big);
@@ -204,7 +207,7 @@ static ShimmyLinuxWindow *script_open(const ShimmyLinuxWindowConfig *cfg, char *
 {
     ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)calloc(1, sizeof *w);
     if (!w) {
-        snprintf(err, cap, "out of memory");
+        must_format(err, cap, "out of memory");
         return NULL;
     }
     w->on_event = cfg->on_event;
@@ -227,10 +230,11 @@ static ShimmyLinuxWait script_prepare(ShimmyLinuxWindow *w)
 static bool script_dispatch(ShimmyLinuxWindow *w)
 {
     static const ShimmyLinuxEvent close_event = {.type = SHIMMY_LEV_CLOSE};
-    if (g_event_next == g_event_count)
+    if (g_event_next == g_event_count) {
         w->on_event(w->userdata, &close_event);
-    else if (g_event_next < g_picker_at || g_picker_seen)
+    } else if (g_event_next < g_picker_at || g_picker_seen) {
         w->on_event(w->userdata, &g_events[g_event_next++]);
+    }
     return true;
 }
 
@@ -239,10 +243,11 @@ static bool script_present(ShimmyLinuxWindow *w, const uint8_t *rgba, int width,
     (void)w;
     const uint8_t *corner = rgba + ((size_t)width * (size_t)height - 1) * 4u;
     int light = corner[0] + corner[1] + corner[2];
-    if (g_corner < 0)
+    if (g_corner < 0) {
         g_corner = light;
-    else if (light < g_corner / 2)
+    } else if (light < g_corner / 2) {
         g_picker_seen = true;
+    }
     return true;
 }
 
@@ -330,7 +335,7 @@ static void test_folder_picker(const char *scratch)
 int main(int argc, char **argv)
 {
     if (argc < 2) {
-        fprintf(stderr, "usage: integration_display <scratch folder>\n");
+        (void)fprintf(stderr, "usage: integration_display <scratch folder>\n");
         return 2;
     }
     /* A Wayland socket and a session bus that do not exist, and no X11 display. */
@@ -350,7 +355,7 @@ int main(int argc, char **argv)
     test_folder_picker(argv[1]);
 
     if (g_failures) {
-        fprintf(stderr, "%d display checks failed\n", g_failures);
+        (void)fprintf(stderr, "%d display checks failed\n", g_failures);
         return 1;
     }
     puts("integration_display passed.");

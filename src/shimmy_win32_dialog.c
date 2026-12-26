@@ -22,6 +22,7 @@
 #include "shimmy_win32_badge.h"
 #include "shimmy_win32_icon.h"
 #include "shimmy_win32_text.h"
+#include "shimmy_format.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -288,7 +289,7 @@ static void paint(Win32Dialog *d)
         SelectObject(hdc, d->font);
         SetTextColor(hdc, RGB(0xCB, 0xD5, 0xE1));
         char ver[80];
-        snprintf(ver, sizeof ver, "v%s", (m->desc && m->desc->version) ? m->desc->version : "0.0.0");
+        shimmy_format_clip(ver, sizeof ver, "v%s", (m->desc && m->desc->version) ? m->desc->version : "0.0.0");
         wchar_t wv[80];
         shimmy_win32_text(ver, wv, 80);
         RECT ver_r = {24, 124, side - 16, 146};
@@ -479,7 +480,7 @@ int shimmy_dialog_run(ShimmyDialogModel *m)
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     wc.lpszClassName = L"ShimmyDialogWindow";
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-        fprintf(stderr, "cannot register the dialog window\n");
+        (void)fprintf(stderr, "cannot register the dialog window\n");
         return 1;
     }
 
@@ -499,7 +500,7 @@ int shimmy_dialog_run(ShimmyDialogModel *m)
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, title, style, CW_USEDEFAULT, CW_USEDEFAULT, wr.right - wr.left,
                                 wr.bottom - wr.top, NULL, NULL, hinst, &d);
     if (!hwnd) {
-        fprintf(stderr, "cannot create the dialog window\n");
+        (void)fprintf(stderr, "cannot create the dialog window\n");
         return 1;
     }
     ShowWindow(hwnd, SW_SHOW);

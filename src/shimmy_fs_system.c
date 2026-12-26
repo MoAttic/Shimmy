@@ -1,9 +1,5 @@
 /* SPDX-License-Identifier: MIT */
 /* The file system of the operating system behind the helpers of shimmy_fs.h. */
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "shimmy_fs.h"
 
 #include <errno.h>
@@ -162,10 +158,12 @@ static bool mark_executable(FILE *f)
 static ShimmyFsKind system_kind(const char *path)
 {
     struct stat st;
-    if (lstat(path, &st) != 0)
+    if (lstat(path, &st) != 0) {
         return SHIMMY_FS_ABSENT;
-    if (S_ISLNK(st.st_mode))
+    }
+    if (S_ISLNK(st.st_mode)) {
         return SHIMMY_FS_LINK;
+    }
     return S_ISDIR(st.st_mode) ? SHIMMY_FS_DIR : SHIMMY_FS_FILE;
 }
 
@@ -177,11 +175,13 @@ static bool system_is_dir(const char *path)
 
 static int system_make_dir(const char *path)
 {
-    if (mkdir(path, 0755) == 0)
+    if (mkdir(path, 0755) == 0) {
         return 0;
+    }
     int cause = errno;
-    if (system_is_dir(path))
+    if (system_is_dir(path)) {
         return 0;
+    }
     return cause == EEXIST ? ENOTDIR : cause;
 }
 
@@ -203,8 +203,9 @@ static bool system_move(const char *src, const char *dst)
 static bool system_list(const char *dir, ShimmyFsEntryFn fn, void *userdata)
 {
     DIR *d = opendir(dir);
-    if (!d)
+    if (!d) {
         return errno == ENOENT;
+    }
     bool ok = true;
     for (;;) {
         errno = 0;
@@ -213,8 +214,9 @@ static bool system_list(const char *dir, ShimmyFsEntryFn fn, void *userdata)
             ok = errno == 0;
             break;
         }
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
             continue;
+        }
         char full[4096];
         struct stat st;
         if (!shimmy_fs_join(full, sizeof full, dir, ent->d_name)) {
@@ -222,13 +224,15 @@ static bool system_list(const char *dir, ShimmyFsEntryFn fn, void *userdata)
             break;
         }
         if (lstat(full, &st) != 0) {
-            if (errno == ENOENT)
+            if (errno == ENOENT) {
                 continue; /* Removed since the folder was read. */
+            }
             ok = false;
             break;
         }
-        if (!fn(ent->d_name, S_ISDIR(st.st_mode), userdata))
+        if (!fn(ent->d_name, S_ISDIR(st.st_mode), userdata)) {
             break;
+        }
     }
     closedir(d);
     return ok;
@@ -254,18 +258,19 @@ static bool mark_executable(FILE *f)
 static long system_size(const char *path)
 {
     FILE *f = open_read(path);
-    if (!f)
+    if (!f) {
         return -1;
+    }
     long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
-    fclose(f);
-    return size;
+    return fclose(f) == 0 ? size : -1;
 }
 
 static long system_read(const char *path, bool tail, void *out, size_t cap)
 {
     FILE *f = open_read(path);
-    if (!f)
+    if (!f) {
         return -1;
+    }
     bool ok = true;
     if (tail) {
         long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
@@ -274,20 +279,23 @@ static long system_read(const char *path, bool tail, void *out, size_t cap)
     }
     size_t n = ok ? fread(out, 1, cap, f) : 0;
     ok = ok && !ferror(f);
-    fclose(f);
+    ok = fclose(f) == 0 && ok;
     return ok ? (long)n : -1;
 }
 
 static bool system_write(const char *path, const void *data, size_t len, bool executable)
 {
     FILE *f = open_write(path);
-    if (!f)
+    if (!f) {
         return false;
+    }
     bool ok = fwrite(data, 1, len, f) == len;
-    if (executable && !mark_executable(f))
+    if (executable && !mark_executable(f)) {
         ok = false;
-    if (fclose(f) != 0)
+    }
+    if (fclose(f) != 0) {
         ok = false;
+    }
     return ok;
 }
 

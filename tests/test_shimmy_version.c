@@ -8,7 +8,7 @@
 static void check(bool cond, const char *msg)
 {
     if (!cond) {
-        fprintf(stderr, "FAIL: %s\n", msg);
+        (void)fprintf(stderr, "FAIL: %s\n", msg);
         exit(1);
     }
 }

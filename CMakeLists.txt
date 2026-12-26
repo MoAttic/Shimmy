@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.25)
 project(Shimmy VERSION 0.1.0 LANGUAGES C)
 set(SHIMMY_VERSION_STRING "${PROJECT_VERSION}-unstable.1")
 
-set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
@@ -12,12 +12,25 @@ set(CMAKE_C_EXTENSIONS OFF)
 include(cmake/ShimmyLean.cmake)
 shimmy_lean_global()
 
-# Every target of this project builds with the full warning set, and a warning stops the build.
+# Every target of this project takes the MoTech lint profile: its warnings, safety checks and bounds
+# traps, in host and player builds. The Windows and browser builds keep the plain warning set.
+if(NOT WIN32 AND NOT EMSCRIPTEN)
+    include(cmake/ShimmyMoTech.cmake)
+endif()
 function(shimmy_warnings target)
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src")
+    if(BUILD_TESTING)
+        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tests")
+    endif()
+    if(UNIX)
+        target_compile_definitions(${target} PRIVATE _GNU_SOURCE)
+    endif()
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /D_CRT_SECURE_NO_WARNINGS)
-    else()
+    elseif(WIN32 OR EMSCRIPTEN)
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    else()
+        motech_lint_profile(TARGET ${target} TIER 0)
     endif()
 endfunction()
 
@@ -57,10 +70,8 @@ if(SHIMMY_BUILD_RUNTIME)
     else()
         target_link_libraries(shimmy_runtime PUBLIC SDL3::SDL3-static)
     endif()
-    # The controller table comes from MoTech, whose headers are C23.
-    if(NOT TARGET motech_prompt)
-        include(cmake/ShimmyMoTech.cmake)
-    endif()
+    # The controller table comes from MoTech.
+    include(cmake/ShimmyMoTech.cmake)
     target_link_libraries(shimmy_runtime PUBLIC motech_prompt)
     target_compile_features(shimmy_runtime PUBLIC c_std_23)
     shimmy_warnings(shimmy_runtime)
@@ -251,8 +262,9 @@ if(WIN32)
     )
 elseif(SHIMMY_LINUX_GUI)
     # libX11 and libdbus-1 are opened with dlopen, so only their headers join the build.
+    # wayland-scanner writes these headers, so they are not held to the warnings of our own code.
+    target_include_directories(shimmy SYSTEM PRIVATE "${SHIMMY_WL_GEN_DIR}")
     target_include_directories(shimmy PRIVATE
-        "${SHIMMY_WL_GEN_DIR}"
         ${SHIMMY_WL_INCLUDE_DIRS}
         ${SHIMMY_FT_INCLUDE_DIRS}
         ${SHIMMY_X11_INCLUDE_DIRS}
@@ -405,6 +417,10 @@ if(BUILD_TESTING)
             --build-makeprogram "${CMAKE_MAKE_PROGRAM}"
             --build-options "-DSHIMMY_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
                 "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}")
+        # The fixture reads the MoTech this build already fetched, so the test needs no network.
+        if(shimmy_motech_dir)
+            list(APPEND SHIMMY_SDL3_WAYLAND_FIXTURE_ARGS "-DFETCHCONTENT_SOURCE_DIR_MOTECH=${shimmy_motech_dir}")
+        endif()
         add_test(NAME test_shimmy_sdl3_wayland
             COMMAND ${CMAKE_CTEST_COMMAND} --build-and-test
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdl3_wayland" "${SHIMMY_TEST_SCRATCH}/sdl3-wayland"

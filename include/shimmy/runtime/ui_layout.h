@@ -2,7 +2,7 @@
 #ifndef SHIMMY_RUNTIME_UI_LAYOUT_H
 #define SHIMMY_RUNTIME_UI_LAYOUT_H
 
-/* Pure C11 UI layout math for menus and HUDs. No SDL, no allocation, no global state.
+/* Plain C UI layout math for menus and HUDs. No SDL, no allocation, no global state.
  *
  * Every rect lives in one normalized 0.0 to 1.0 space unless a function says otherwise.
  * The origin is the top left corner of the surface and y grows downward. */

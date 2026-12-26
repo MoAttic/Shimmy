@@ -186,7 +186,7 @@ bool shimmy_desktop_launch_binary(const char *binary_path,
                                   char *err,
                                   size_t err_cap);
 
-/* Writes an RGBA8888 pixel buffer to a valid PNG file (pure C11, zero external libs). */
+/* Writes an RGBA8888 pixel buffer to a valid PNG file (plain C, zero external libs). */
 bool shimmy_write_rgba_png(const char *path,
                            const uint8_t *rgba,
                            int width,

@@ -1,11 +1,8 @@
 /* SPDX-License-Identifier: MIT */
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "shimmy/paths.h"
 #include "shimmy/desktop.h"
 #include "shimmy_fs.h"
+#include "shimmy_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,8 +19,9 @@
 
 static void set_err(char *err, size_t cap, const char *msg)
 {
-    if (err && cap)
-        snprintf(err, cap, "%s", msg);
+    if (err && cap) {
+        shimmy_format_clip(err, cap, "%s", msg);
+    }
 }
 
 static bool has_text(const char *s)
@@ -40,15 +38,17 @@ ShimmyInstallMode shimmy_paths_detect_mode(const char *install_dir)
 {
     char marker[SHIMMY_PATHS_MAX];
     if (has_text(install_dir) && shimmy_fs_join(marker, sizeof marker, install_dir, SHIMMY_PORTABLE_MARKER) &&
-        shimmy_fs_exists(marker) && !shimmy_fs_is_dir(marker))
+        shimmy_fs_exists(marker) && !shimmy_fs_is_dir(marker)) {
         return SHIMMY_INSTALL_PORTABLE;
+    }
     return SHIMMY_INSTALL_STANDARD;
 }
 
 void shimmy_paths_env_current(ShimmyPathEnv *env)
 {
-    if (!env)
+    if (!env) {
         return;
+    }
     memset(env, 0, sizeof *env);
     env->launcher_data = getenv("RECOMPLAUNCHER_DATA");
     env->launcher = getenv("RECOMPLAUNCHER");
@@ -66,12 +66,15 @@ void shimmy_paths_env_current(ShimmyPathEnv *env)
 static bool xdg_base(const char *xdg, const char *home, const char *home_rel, char *out, size_t cap)
 {
     if (has_text(xdg) && xdg[0] == '/') {
-        snprintf(out, cap, "%s", xdg);
+        if (!shimmy_format(out, cap, "%s", xdg)) {
+            return false;
+        }
         shimmy_fs_strip_seps(out);
-        return strlen(out) + 1 < cap;
+        return true;
     }
-    if (!has_text(home))
+    if (!has_text(home)) {
         return false;
+    }
     return shimmy_fs_join(out, cap, home, home_rel);
 }
 #endif
@@ -185,8 +188,9 @@ bool shimmy_paths_resolve_user_with(const ShimmyGameDescriptor *desc,
 
 bool shimmy_paths_binary_path(char *out, size_t out_cap)
 {
-    if (!out || out_cap == 0)
+    if (!out || out_cap == 0) {
         return false;
+    }
 #if defined(_WIN32)
     wchar_t w[MAX_PATH * 4];
     DWORD n = GetModuleFileNameW(NULL, w, MAX_PATH * 4);
@@ -195,8 +199,9 @@ bool shimmy_paths_binary_path(char *out, size_t out_cap)
     return WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)out_cap, NULL, NULL) > 0;
 #else
     ssize_t n = readlink("/proc/self/exe", out, out_cap - 1);
-    if (n <= 0 || (size_t)n >= out_cap - 1)
+    if (n <= 0 || (size_t)n >= out_cap - 1) {
         return false;
+    }
     out[n] = '\0';
     return true;
 #endif
@@ -204,20 +209,23 @@ bool shimmy_paths_binary_path(char *out, size_t out_cap)
 
 bool shimmy_paths_binary_dir(char *out, size_t out_cap)
 {
-    if (!shimmy_paths_binary_path(out, out_cap))
+    if (!shimmy_paths_binary_path(out, out_cap)) {
         return false;
+    }
     char *slash = strrchr(out, '/');
 #if defined(_WIN32)
     char *bslash = strrchr(out, '\\');
     if (!slash || (bslash && bslash > slash))
         slash = bslash;
 #endif
-    if (!slash)
+    if (!slash) {
         return false;
-    if (slash == out)
+    }
+    if (slash == out) {
         slash[1] = '\0';
-    else
+    } else {
         *slash = '\0';
+    }
     return true;
 }
 
@@ -244,8 +252,9 @@ bool shimmy_paths_resolve(const ShimmyGameDescriptor *desc, ShimmyPaths *out, ch
 
 bool shimmy_paths_ensure(const ShimmyPaths *paths, char *err, size_t err_cap)
 {
-    if (!paths)
+    if (!paths) {
         return false;
+    }
     return shimmy_desktop_mkdir_p(paths->user_dir, err, err_cap) &&
            shimmy_desktop_mkdir_p(paths->crash_dir, err, err_cap);
 }

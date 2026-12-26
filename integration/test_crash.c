@@ -1,14 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 /* Real crashes of a child process, captured by the installed handler, with the next start handoff and
  * on Linux the pre-spawned helper. */
-#if !defined(_WIN32)
-#define _GNU_SOURCE
-#endif
-
 #include "shimmy/crash.h"
 #include "shimmy/desktop.h"
 #include "shimmy_crash_internal.h"
 #include "shimmy_fs.h"
+#include "must_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,7 +32,7 @@ static void check(int cond, const char *what)
     g_checks++;
     if (!cond) {
         g_failures++;
-        fprintf(stderr, "FAIL: %s\n", what);
+        (void)fprintf(stderr, "FAIL: %s\n", what);
     }
 }
 
@@ -48,7 +45,7 @@ static const ShimmyGameDescriptor k_desc = {
 static void join(char *out, size_t cap, const char *a, const char *b)
 {
     if (!shimmy_fs_join(out, cap, a, b)) {
-        fprintf(stderr, "join overflow\n");
+        (void)fprintf(stderr, "join overflow\n");
         exit(2);
     }
 }
@@ -67,8 +64,9 @@ static void test_live_capture(void)
     bool any_resolved = false;
     for (size_t i = 0; i < depth; ++i) {
         ShimmyCrashResolvedAddr f;
-        if (shimmy_crash_resolve_address(frames[i], mods, count, &f))
+        if (shimmy_crash_resolve_address(frames[i], mods, count, &f)) {
             any_resolved = true;
+        }
     }
     check(any_resolved, "at least one live backtrace frame resolves against live module table");
 }
@@ -99,7 +97,7 @@ static void test_real_crash_windows(const char *scratch)
         return;
     }
     char cmd[3 * MAX_PATH];
-    snprintf(cmd, sizeof cmd, "\"%s\" --crash-child \"%s\"", self, crash_dir);
+    must_format(cmd, sizeof cmd, "\"%s\" --crash-child \"%s\"", self, crash_dir);
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     memset(&si, 0, sizeof si);
@@ -141,8 +139,11 @@ static void child_quiet(void)
     static const int signals[] = {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE};
     struct rlimit no_core = {0, 0};
     setrlimit(RLIMIT_CORE, &no_core);
-    for (size_t i = 0; i < sizeof signals / sizeof signals[0]; ++i)
-        signal(signals[i], SIG_DFL);
+    for (size_t i = 0; i < sizeof signals / sizeof signals[0]; ++i) {
+        if (signal(signals[i], SIG_DFL) == SIG_ERR) {
+            _exit(89);
+        }
+    }
 }
 
 static void prev_abort_handler(int sig)
@@ -175,17 +176,23 @@ FAULTS static void trigger_null_fn_call(void)
 static pid_t crash_child(const char *crash_dir, const char *how, ShimmyCrashPresent present)
 {
     pid_t pid = fork();
-    if (pid != 0)
+    if (pid != 0) {
         return pid;
+    }
     child_quiet();
-    if (strcmp(how, "chain") == 0)
-        signal(SIGABRT, prev_abort_handler);
+    if (strcmp(how, "chain") == 0) {
+        if (signal(SIGABRT, prev_abort_handler) == SIG_ERR) {
+            _exit(89);
+        }
+    }
     ShimmyCrashConfig cfg = {&k_desc, crash_dir, NULL, present, true, "posix-test-commit"};
     char err[256];
-    if (!shimmy_crash_install(&cfg, err, sizeof err))
+    if (!shimmy_crash_install(&cfg, err, sizeof err)) {
         _exit(90);
-    if (!shimmy_crash_install(&cfg, err, sizeof err) && strstr(err, "already") == NULL)
+    }
+    if (!shimmy_crash_install(&cfg, err, sizeof err) && strstr(err, "already") == NULL) {
         _exit(91);
+    }
     if (strcmp(how, "segv") == 0) {
         trigger_null_store();
     } else if (strcmp(how, "nullcall") == 0) {
@@ -251,8 +258,9 @@ static void test_real_crashes(const char *scratch)
 #endif
     bool bt_has_caller = false;
     for (size_t i = 0; i < b.record.backtrace_count; ++i) {
-        if (b.record.backtrace[i].resolved && strstr(b.record.backtrace[i].module_name, "integration_crash") != NULL)
+        if (b.record.backtrace[i].resolved && strstr(b.record.backtrace[i].module_name, "integration_crash") != NULL) {
             bt_has_caller = true;
+        }
     }
     check(bt_has_caller, "NULL call backtrace pinpoints its caller in this program");
 
@@ -281,10 +289,11 @@ typedef struct {
 static bool count_entry(const char *name, bool is_dir, void *userdata)
 {
     DirCount *c = (DirCount *)userdata;
-    if (is_dir)
+    if (is_dir) {
         c->dirs++;
-    else if (strncmp(name, SHIMMY_CRASH_PENDING_PREFIX, strlen(SHIMMY_CRASH_PENDING_PREFIX)) == 0)
+    } else if (strncmp(name, SHIMMY_CRASH_PENDING_PREFIX, strlen(SHIMMY_CRASH_PENDING_PREFIX)) == 0) {
         c->pending++;
+    }
     return true;
 }
 
@@ -338,19 +347,20 @@ int main(int argc, char **argv)
     const char *helper_dir = getenv("SHIMMY_TEST_CRASH_HELPER_DIR");
     ShimmyCrashConfig helper_cfg = {&k_desc, helper_dir, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL};
     int helper_rc = shimmy_crash_helper_main(argc, argv, helper_dir ? &helper_cfg : NULL);
-    if (helper_rc >= 0)
+    if (helper_rc >= 0) {
         return helper_rc;
+    }
 #else
     if (argc >= 3 && strcmp(argv[1], "--crash-child") == 0)
         return run_crash_child(argv[2]);
 #endif
     if (argc < 2) {
-        fprintf(stderr, "usage: integration_crash <scratch folder>\n");
+        (void)fprintf(stderr, "usage: integration_crash <scratch folder>\n");
         return 2;
     }
     const char *scratch = argv[1];
     if (!shimmy_desktop_mkdir_p(scratch, NULL, 0)) {
-        fprintf(stderr, "cannot create %s\n", scratch);
+        (void)fprintf(stderr, "cannot create %s\n", scratch);
         return 2;
     }
     test_live_capture();

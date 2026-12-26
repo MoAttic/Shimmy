@@ -2,6 +2,7 @@
 /* Path helpers and the file work of the library on top of one ShimmyFsOps table. */
 
 #include "shimmy_fs.h"
+#include "shimmy_format.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -17,8 +18,9 @@ void shimmy_fs_use(const ShimmyFsOps *ops)
 
 static void set_err(char *err, size_t cap, const char *what, const char *path)
 {
-    if (err && cap)
-        snprintf(err, cap, "%s: %s", what, path ? path : "(none)");
+    if (err && cap) {
+        shimmy_format_clip(err, cap, "%s: %s", what, path ? path : "(none)");
+    }
 }
 
 static bool is_sep(char c)
@@ -32,8 +34,9 @@ static bool is_sep(char c)
 
 void shimmy_fs_strip_seps(char *path)
 {
-    if (!path)
+    if (!path) {
         return;
+    }
     size_t len = strlen(path);
     while (len > 1 && is_sep(path[len - 1])) {
 #if defined(_WIN32)
@@ -46,22 +49,26 @@ void shimmy_fs_strip_seps(char *path)
 
 bool shimmy_fs_join(char *out, size_t cap, const char *base, const char *leaf)
 {
-    if (!out || cap == 0 || !base || !base[0] || !leaf)
+    if (!out || cap == 0 || !base || !base[0] || !leaf) {
         return false;
-    while (is_sep(*leaf))
+    }
+    while (is_sep(*leaf)) {
         ++leaf;
+    }
     size_t blen = strlen(base);
-    while (blen > 1 && is_sep(base[blen - 1]))
+    while (blen > 1 && is_sep(base[blen - 1])) {
         --blen;
+    }
     bool need_sep = !(blen > 0 && is_sep(base[blen - 1])) && leaf[0];
-    int n = snprintf(out, cap, "%.*s%s%s", (int)blen, base, need_sep ? SHIMMY_SEP_STR : "", leaf);
+    int n = shimmy_format_len(out, cap, "%.*s%s%s", (int)blen, base, need_sep ? SHIMMY_SEP_STR : "", leaf);
     return n > 0 && (size_t)n < cap;
 }
 
 bool shimmy_fs_copy_path(char *out, size_t cap, const char *path)
 {
-    if (!out || cap == 0)
+    if (!out || cap == 0) {
         return false;
+    }
     size_t len = path ? strlen(path) : cap;
     if (len >= cap) {
         out[0] = '\0';
@@ -73,17 +80,20 @@ bool shimmy_fs_copy_path(char *out, size_t cap, const char *path)
 
 bool shimmy_fs_path_within(const char *child, const char *parent)
 {
-    if (!child || !parent || !child[0] || !parent[0])
+    if (!child || !parent || !child[0] || !parent[0]) {
         return false;
+    }
     size_t plen = strlen(parent);
-    while (plen > 1 && is_sep(parent[plen - 1]))
+    while (plen > 1 && is_sep(parent[plen - 1])) {
         --plen;
+    }
 #if defined(_WIN32)
     if (_strnicmp(child, parent, plen) != 0)
         return false;
 #else
-    if (strncmp(child, parent, plen) != 0)
+    if (strncmp(child, parent, plen) != 0) {
         return false;
+    }
 #endif
     char next = child[plen];
     return next == '\0' || is_sep(next) || (plen > 0 && is_sep(parent[plen - 1]));
@@ -155,14 +165,17 @@ static bool remove_entry(const char *name, bool is_dir, void *userdata)
 
 bool shimmy_fs_remove_tree(const char *path, char *err, size_t err_cap)
 {
-    if (!path || !path[0])
+    if (!path || !path[0]) {
         return false;
+    }
     ShimmyFsKind kind = g_ops->kind(path);
-    if (kind == SHIMMY_FS_ABSENT)
+    if (kind == SHIMMY_FS_ABSENT) {
         return true;
+    }
     if (kind != SHIMMY_FS_DIR) {
-        if (shimmy_fs_remove_file(path))
+        if (shimmy_fs_remove_file(path)) {
             return true;
+        }
         set_err(err, err_cap, "cannot remove file", path);
         return false;
     }
@@ -171,8 +184,9 @@ bool shimmy_fs_remove_tree(const char *path, char *err, size_t err_cap)
         set_err(err, err_cap, "cannot list folder", path);
         return false;
     }
-    if (!t.ok)
+    if (!t.ok) {
         return false;
+    }
     if (!shimmy_fs_remove_empty_dir(path)) {
         set_err(err, err_cap, "cannot remove folder", path);
         return false;
@@ -182,8 +196,9 @@ bool shimmy_fs_remove_tree(const char *path, char *err, size_t err_cap)
 
 static long read_terminated(const char *path, bool tail, char *out, size_t cap)
 {
-    if (!out || cap == 0)
+    if (!out || cap == 0) {
         return -1;
+    }
     long n = path ? g_ops->read(path, tail, out, cap - 1) : -1;
     out[n > 0 ? n : 0] = '\0';
     return n;
@@ -206,15 +221,19 @@ long shimmy_fs_read_tail(const char *path, char *out, size_t tail_cap)
 
 bool shimmy_fs_read_all(const char *path, size_t max_size, uint8_t **out, size_t *out_size)
 {
-    if (out)
+    if (out) {
         *out = NULL;
-    if (out_size)
+    }
+    if (out_size) {
         *out_size = 0;
-    if (!path || !out || !out_size)
+    }
+    if (!path || !out || !out_size) {
         return false;
+    }
     long size = g_ops->size(path);
-    if (size <= 0 || (unsigned long)size > max_size)
+    if (size <= 0 || (unsigned long)size > max_size) {
         return false;
+    }
     uint8_t *buf = (uint8_t *)malloc((size_t)size);
     if (!buf || g_ops->read(path, false, buf, (size_t)size) != size) {
         free(buf);
@@ -227,8 +246,9 @@ bool shimmy_fs_read_all(const char *path, size_t max_size, uint8_t **out, size_t
 
 static bool write_file(const char *path, const void *data, size_t len, bool executable, char *err, size_t err_cap)
 {
-    if (path && g_ops->write(path, data, len, executable))
+    if (path && g_ops->write(path, data, len, executable)) {
         return true;
+    }
     set_err(err, err_cap, "cannot write file", path);
     return false;
 }

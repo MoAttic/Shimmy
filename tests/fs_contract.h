@@ -24,19 +24,21 @@ typedef struct {
 static bool fs_contract_count(const char *name, bool is_dir, void *userdata)
 {
     FsContractCount *c = (FsContractCount *)userdata;
-    if (name[0] == '.')
+    if (name[0] == '.') {
         return false;
-    if (is_dir)
+    }
+    if (is_dir) {
         c->dirs++;
-    else
+    } else {
         c->files++;
+    }
     return c->stop_after == 0 || c->files + c->dirs < c->stop_after;
 }
 
 static void fs_contract_path(char out[1024], const char *root, const char *leaf)
 {
     if (!shimmy_fs_join(out, 1024, root, leaf)) {
-        fprintf(stderr, "contract path too long\n");
+        (void)fprintf(stderr, "contract path too long\n");
         exit(2);
     }
 }

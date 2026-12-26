@@ -2,6 +2,7 @@
 /* Unit tests for the pure C11 UI layout helpers. No SDL. */
 
 #include "shimmy/runtime/ui_layout.h"
+#include "must_format.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -14,7 +15,7 @@ static void check(int cond, const char *what)
     g_checks++;
     if (!cond) {
         g_failures++;
-        fprintf(stderr, "FAIL: %s\n", what);
+        (void)fprintf(stderr, "FAIL: %s\n", what);
     }
 }
 
@@ -56,9 +57,9 @@ static void test_safe_zone(void)
     check(near(shimmy_ui_safe_zone_clamp(0.15), 0.15, 1e-12), "upper bound kept");
     check(shimmy_ui_safe_zone_clamp(-0.5) == 0.0, "negative clamps to 0");
     check(near(shimmy_ui_safe_zone_clamp(0.9), 0.15, 1e-12), "large clamps to 0.15");
-    check(shimmy_ui_safe_zone_clamp(NAN) == 0.0, "NaN is 0");
-    check(near(shimmy_ui_safe_zone_clamp(INFINITY), 0.15, 1e-12), "inf clamps high");
-    check(shimmy_ui_safe_zone_clamp(-INFINITY) == 0.0, "-inf clamps low");
+    check(shimmy_ui_safe_zone_clamp((double)NAN) == 0.0, "NaN is 0");
+    check(near(shimmy_ui_safe_zone_clamp((double)INFINITY), 0.15, 1e-12), "inf clamps high");
+    check(shimmy_ui_safe_zone_clamp(-(double)INFINITY) == 0.0, "-inf clamps low");
 
     r = shimmy_ui_safe_zone_rect(0.0);
     check(rect_is(r, 0.0, 0.0, 1.0, 1.0), "no inset is full");
@@ -88,14 +89,14 @@ static void test_anchors(void)
     check(rect_is(r, 0.0, 0.0, 0.0, 0.0), "unknown corner is empty");
     r = shimmy_ui_corner_anchor(area, SHIMMY_UI_CORNER_TOP_LEFT, -1.0, 0.1);
     check(rect_is(r, 0.0, 0.0, 0.0, 0.0), "negative width is empty");
-    r = shimmy_ui_corner_anchor(area, SHIMMY_UI_CORNER_TOP_LEFT, 0.1, NAN);
+    r = shimmy_ui_corner_anchor(area, SHIMMY_UI_CORNER_TOP_LEFT, 0.1, (double)NAN);
     check(rect_is(r, 0.0, 0.0, 0.0, 0.0), "NaN height is empty");
 
     r = shimmy_ui_centered_anchor(area, 0.4, 0.2);
     check(rect_is(r, 0.3, 0.4, 0.4, 0.2), "centered");
     r = shimmy_ui_centered_anchor(area, 9.0, 9.0);
     check(rect_is(r, 0.1, 0.2, 0.8, 0.6), "centered oversize limited");
-    r = shimmy_ui_centered_anchor(area, INFINITY, 0.2);
+    r = shimmy_ui_centered_anchor(area, (double)INFINITY, 0.2);
     check(rect_is(r, 0.0, 0.0, 0.0, 0.0), "centered inf width is empty");
     r = shimmy_ui_centered_anchor(area, 0.2, -0.2);
     check(rect_is(r, 0.0, 0.0, 0.0, 0.0), "centered negative height is empty");
@@ -105,23 +106,23 @@ static void test_transition_guards(void)
 {
     check(shimmy_ui_transition_linear(0.25, 1.0, 1.0, 0.0) == 0.25, "linear dt zero");
     check(shimmy_ui_transition_linear(0.25, 1.0, 1.0, -1.0) == 0.25, "linear dt negative");
-    check(shimmy_ui_transition_linear(0.25, 1.0, 1.0, NAN) == 0.25, "linear dt NaN");
-    check(shimmy_ui_transition_linear(0.25, 1.0, 1.0, INFINITY) == 0.25, "linear dt inf");
+    check(shimmy_ui_transition_linear(0.25, 1.0, 1.0, (double)NAN) == 0.25, "linear dt NaN");
+    check(shimmy_ui_transition_linear(0.25, 1.0, 1.0, (double)INFINITY) == 0.25, "linear dt inf");
     check(shimmy_ui_transition_linear(0.25, 1.0, 0.0, 0.1) == 0.25, "linear rate zero");
     check(shimmy_ui_transition_linear(0.25, 1.0, -2.0, 0.1) == 0.25, "linear rate negative");
-    check(shimmy_ui_transition_linear(0.25, 1.0, INFINITY, 0.1) == 0.25, "linear rate inf");
-    check(shimmy_ui_transition_linear(0.25, NAN, 1.0, 0.1) == 0.25, "linear target NaN");
-    check(shimmy_ui_transition_linear(0.25, INFINITY, 1.0, 0.1) == 0.25, "linear target inf");
-    check(shimmy_ui_transition_linear(NAN, 1.0, 1.0, 0.1) == 1.0, "linear current NaN snaps to target");
+    check(shimmy_ui_transition_linear(0.25, 1.0, (double)INFINITY, 0.1) == 0.25, "linear rate inf");
+    check(shimmy_ui_transition_linear(0.25, (double)NAN, 1.0, 0.1) == 0.25, "linear target NaN");
+    check(shimmy_ui_transition_linear(0.25, (double)INFINITY, 1.0, 0.1) == 0.25, "linear target inf");
+    check(shimmy_ui_transition_linear((double)NAN, 1.0, 1.0, 0.1) == 1.0, "linear current NaN snaps to target");
 
     check(shimmy_ui_transition_damp(0.25, 1.0, 5.0, 0.0) == 0.25, "damp dt zero");
     check(shimmy_ui_transition_damp(0.25, 1.0, 5.0, -0.5) == 0.25, "damp dt negative");
-    check(shimmy_ui_transition_damp(0.25, 1.0, 5.0, NAN) == 0.25, "damp dt NaN");
-    check(shimmy_ui_transition_damp(0.25, 1.0, 5.0, INFINITY) == 0.25, "damp dt inf");
+    check(shimmy_ui_transition_damp(0.25, 1.0, 5.0, (double)NAN) == 0.25, "damp dt NaN");
+    check(shimmy_ui_transition_damp(0.25, 1.0, 5.0, (double)INFINITY) == 0.25, "damp dt inf");
     check(shimmy_ui_transition_damp(0.25, 1.0, 0.0, 0.1) == 0.25, "damp rate zero");
-    check(shimmy_ui_transition_damp(0.25, 1.0, NAN, 0.1) == 0.25, "damp rate NaN");
-    check(shimmy_ui_transition_damp(0.25, NAN, 5.0, 0.1) == 0.25, "damp target NaN");
-    check(shimmy_ui_transition_damp(INFINITY, 1.0, 5.0, 0.1) == 1.0, "damp current inf snaps to target");
+    check(shimmy_ui_transition_damp(0.25, 1.0, (double)NAN, 0.1) == 0.25, "damp rate NaN");
+    check(shimmy_ui_transition_damp(0.25, (double)NAN, 5.0, 0.1) == 0.25, "damp target NaN");
+    check(shimmy_ui_transition_damp((double)INFINITY, 1.0, 5.0, 0.1) == 1.0, "damp current inf snaps to target");
 }
 
 static void test_transition_math(void)
@@ -144,8 +145,9 @@ static double run_damp(double hz)
     double v = 0.0;
     long frames = (long)hz;
     long i;
-    for (i = 0; i < frames; i++)
+    for (i = 0; i < frames; i++) {
         v = shimmy_ui_transition_damp(v, 1.0, 4.0, 1.0 / hz);
+    }
     return v;
 }
 
@@ -154,8 +156,9 @@ static double run_linear(double hz)
     double v = 0.0;
     long frames = (long)hz;
     long i;
-    for (i = 0; i < frames; i++)
+    for (i = 0; i < frames; i++) {
         v = shimmy_ui_transition_linear(v, 1.0, 0.5, 1.0 / hz);
+    }
     return v;
 }
 
@@ -166,9 +169,9 @@ static void test_infinite_hz_convergence(void)
     size_t i;
     for (i = 0; i < sizeof rates / sizeof rates[0]; i++) {
         char what[64];
-        snprintf(what, sizeof what, "damp %.0f Hz matches closed form", rates[i]);
+        must_format(what, sizeof what, "damp %.0f Hz matches closed form", rates[i]);
         check(near(run_damp(rates[i]), expected_damp, 1e-9), what);
-        snprintf(what, sizeof what, "linear %.0f Hz reaches 0.5", rates[i]);
+        must_format(what, sizeof what, "linear %.0f Hz reaches 0.5", rates[i]);
         check(near(run_linear(rates[i]), 0.5, 1e-9), what);
     }
     /* A huge frame rate still works because no fixed cap exists. */
@@ -188,13 +191,13 @@ static void test_stage_invalid(void)
 static void check_stage_basics(const ShimmyUiStageLayout *s, const char *name)
 {
     char what[96];
-    snprintf(what, sizeof what, "%s surround is full surface", name);
+    must_format(what, sizeof what, "%s surround is full surface", name);
     check(rect_is(s->surround, 0.0, 0.0, 1.0, 1.0), what);
-    snprintf(what, sizeof what, "%s stage inside safe", name);
+    must_format(what, sizeof what, "%s stage inside safe", name);
     check(rect_inside(s->stage, s->safe), what);
-    snprintf(what, sizeof what, "%s bay inside stage", name);
+    must_format(what, sizeof what, "%s bay inside stage", name);
     check(rect_inside(s->preview_bay, s->stage), what);
-    snprintf(what, sizeof what, "%s pane inside stage", name);
+    must_format(what, sizeof what, "%s pane inside stage", name);
     check(rect_inside(s->main_pane, s->stage), what);
 }
 
@@ -282,8 +285,9 @@ static void test_nine_patch(void)
     check(rect_is(p.region[3], 0.1, 0.25, 0.1, 0.3), "left rail stretches on y only");
     check(rect_is(p.region[5], 0.6, 0.25, 0.1, 0.3), "right rail stretches on y only");
     check(rect_is(p.region[4], 0.2, 0.25, 0.4, 0.3), "center fills");
-    for (i = 0; i < 9; i++)
+    for (i = 0; i < 9; i++) {
         area += p.region[i].w * p.region[i].h;
+    }
     check(near(area, dest.w * dest.h, 1e-9), "regions tile dest exactly");
 
     /* Growing dest changes rails and center, never corners. */
@@ -306,22 +310,22 @@ static void test_nine_patch(void)
     check(!shimmy_ui_nine_patch(dest, 0.1, 0.05, NULL), "null out fails");
     check(!shimmy_ui_nine_patch(dest, -0.1, 0.05, &p), "negative corner w fails");
     check(p.region[4].w == 0.0, "failure zeroes out");
-    check(!shimmy_ui_nine_patch(dest, 0.1, NAN, &p), "NaN corner h fails");
+    check(!shimmy_ui_nine_patch(dest, 0.1, (double)NAN, &p), "NaN corner h fails");
     dest.w = 0.0;
     check(!shimmy_ui_nine_patch(dest, 0.1, 0.05, &p), "empty width fails");
     dest.w = 0.6;
     dest.h = -1.0;
     check(!shimmy_ui_nine_patch(dest, 0.1, 0.05, &p), "negative height fails");
-    dest.h = INFINITY;
+    dest.h = (double)INFINITY;
     check(!shimmy_ui_nine_patch(dest, 0.1, 0.05, &p), "inf height fails");
     dest.h = 0.4;
-    dest.w = INFINITY;
+    dest.w = (double)INFINITY;
     check(!shimmy_ui_nine_patch(dest, 0.1, 0.05, &p), "inf width fails");
     dest.w = 0.6;
-    dest.x = NAN;
+    dest.x = (double)NAN;
     check(!shimmy_ui_nine_patch(dest, 0.1, 0.05, &p), "NaN x fails");
     dest.x = 0.1;
-    dest.y = INFINITY;
+    dest.y = (double)INFINITY;
     check(!shimmy_ui_nine_patch(dest, 0.1, 0.05, &p), "inf y fails");
 }
 
@@ -339,7 +343,7 @@ int main(void)
     test_stage_high_dpi_and_safe_zone();
     test_nine_patch();
     if (g_failures != 0) {
-        fprintf(stderr, "%d of %d checks failed\n", g_failures, g_checks);
+        (void)fprintf(stderr, "%d of %d checks failed\n", g_failures, g_checks);
         return 1;
     }
     printf("%d checks passed\n", g_checks);

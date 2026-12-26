@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-#define _POSIX_C_SOURCE 200809L
 
 #include "shimmy/payload.h"
+#include "shimmy_format.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -24,14 +24,17 @@ typedef struct {
 
 static bool buf_reserve(ByteBuf *b, size_t extra)
 {
-    if (b->size + extra <= b->cap)
+    if (b->size + extra <= b->cap) {
         return true;
+    }
     size_t ncap = b->cap ? b->cap * 2u : 65536u;
-    while (ncap < b->size + extra)
+    while (ncap < b->size + extra) {
         ncap *= 2u;
+    }
     uint8_t *p = (uint8_t *)realloc(b->data, ncap);
-    if (!p)
+    if (!p) {
         return false;
+    }
     b->data = p;
     b->cap = ncap;
     return true;
@@ -39,20 +42,24 @@ static bool buf_reserve(ByteBuf *b, size_t extra)
 
 static bool buf_append(ByteBuf *b, const void *src, size_t n)
 {
-    if (!buf_reserve(b, n))
+    if (!buf_reserve(b, n)) {
         return false;
-    if (n > 0)
+    }
+    if (n > 0) {
         memcpy(b->data + b->size, src, n);
+    }
     b->size += n;
     return true;
 }
 
 static bool buf_append_zeros(ByteBuf *b, size_t n)
 {
-    if (!buf_reserve(b, n))
+    if (!buf_reserve(b, n)) {
         return false;
-    if (n > 0)
+    }
+    if (n > 0) {
         memset(b->data + b->size, 0, n);
+    }
     b->size += n;
     return true;
 }
@@ -66,9 +73,10 @@ typedef struct {
 
 static void bundle_free(Bundle *b)
 {
-    for (size_t i = 0; i < b->name_count; ++i)
+    for (size_t i = 0; i < b->name_count; ++i) {
         free(b->names[i]);
-    free(b->names);
+    }
+    free((void *)b->names);
     free(b->tar.data);
     *b = (Bundle){0};
 }
@@ -80,17 +88,19 @@ static uint32_t posix_cksum(const uint8_t *data, size_t len)
     for (uint32_t i = 0; i < 256u; ++i) {
         uint32_t c = i << 24;
         for (int bit = 0; bit < 8; ++bit) {
-            if (c & 0x80000000u)
+            if (c & 0x80000000u) {
                 c = (c << 1) ^ 0x04C11DB7u;
-            else
+            } else {
                 c <<= 1;
+            }
         }
         table[i] = c;
     }
 
     uint32_t crc = 0u;
-    for (size_t i = 0; i < len; ++i)
+    for (size_t i = 0; i < len; ++i) {
         crc = (crc << 8) ^ table[((crc >> 24) ^ data[i]) & 0xFFu];
+    }
 
     size_t rem = len;
     while (rem > 0) {
@@ -112,7 +122,7 @@ static bool tar_add_bytes(ByteBuf *tar, const char *tar_name, const uint8_t *dat
     uint8_t hdr[512];
     memset(hdr, 0, sizeof hdr);
     if ((unsigned long long)size > TAR_SIZE_MAX) {
-        fprintf(stderr, "shimmy_pack_run: %s is over the 8 GiB limit of a tar entry\n", tar_name);
+        (void)fprintf(stderr, "shimmy_pack_run: %s is over the 8 GiB limit of a tar entry\n", tar_name);
         return false;
     }
 
@@ -123,18 +133,18 @@ static bool tar_add_bytes(ByteBuf *tar, const char *tar_name, const uint8_t *dat
         /* Split into ustar prefix (155) + name (100). */
         const char *split = strrchr(tar_name, '/');
         if (!split || (size_t)(split - tar_name) > 155 || strlen(split + 1) > 100) {
-            fprintf(stderr, "shimmy_pack_run: archive path too long: %s\n", tar_name);
+            (void)fprintf(stderr, "shimmy_pack_run: archive path too long: %s\n", tar_name);
             return false;
         }
         memcpy(hdr + 345, tar_name, (size_t)(split - tar_name));
         memcpy(hdr, split + 1, strlen(split + 1));
     }
 
-    snprintf((char *)(hdr + 100), 8, "%07o", mode & 07777u);
-    snprintf((char *)(hdr + 108), 8, "%07o", 0u);
-    snprintf((char *)(hdr + 116), 8, "%07o", 0u);
-    snprintf((char *)(hdr + 124), 12, "%011llo", (unsigned long long)size);
-    snprintf((char *)(hdr + 136), 12, "%011o", 0u); /* Deterministic mtime = 0 */
+    shimmy_format_clip((char *)(hdr + 100), 8, "%07o", mode & 07777u);
+    shimmy_format_clip((char *)(hdr + 108), 8, "%07o", 0u);
+    shimmy_format_clip((char *)(hdr + 116), 8, "%07o", 0u);
+    shimmy_format_clip((char *)(hdr + 124), 12, "%011llo", (unsigned long long)size);
+    shimmy_format_clip((char *)(hdr + 136), 12, "%011o", 0u); /* Deterministic mtime = 0 */
     memset(hdr + 148, ' ', 8);
     hdr[156] = '0'; /* Regular file */
     memcpy(hdr + 257, "ustar", 6);
@@ -142,19 +152,23 @@ static bool tar_add_bytes(ByteBuf *tar, const char *tar_name, const uint8_t *dat
     hdr[264] = '0';
 
     unsigned sum = 0;
-    for (size_t i = 0; i < 512; ++i)
+    for (size_t i = 0; i < 512; ++i) {
         sum += hdr[i];
-    snprintf((char *)(hdr + 148), 7, "%06o", sum);
+    }
+    shimmy_format_clip((char *)(hdr + 148), 7, "%06o", sum);
     hdr[154] = '\0';
     hdr[155] = ' ';
 
-    if (!buf_append(tar, hdr, 512))
+    if (!buf_append(tar, hdr, 512)) {
         return false;
-    if (size > 0 && !buf_append(tar, data, size))
+    }
+    if (size > 0 && !buf_append(tar, data, size)) {
         return false;
+    }
     size_t pad = (512u - (size % 512u)) % 512u;
-    if (pad > 0 && !buf_append_zeros(tar, pad))
+    if (pad > 0 && !buf_append_zeros(tar, pad)) {
         return false;
+    }
     return true;
 }
 
@@ -162,33 +176,34 @@ static bool tar_add_file(ByteBuf *tar, const char *src_path, const char *tar_nam
 {
     struct stat st;
     if (stat(src_path, &st) != 0) {
-        fprintf(stderr, "shimmy_pack_run: cannot stat '%s': %s\n", src_path, strerror(errno));
+        (void)fprintf(stderr, "shimmy_pack_run: cannot stat '%s': %s\n", src_path, strerror(errno));
         return false;
     }
     if (!S_ISREG(st.st_mode)) {
-        fprintf(stderr, "shimmy_pack_run: not a regular file: %s\n", src_path);
+        (void)fprintf(stderr, "shimmy_pack_run: not a regular file: %s\n", src_path);
         return false;
     }
 
     FILE *f = fopen(src_path, "rb");
     if (!f) {
-        fprintf(stderr, "shimmy_pack_run: cannot open '%s': %s\n", src_path, strerror(errno));
+        (void)fprintf(stderr, "shimmy_pack_run: cannot open '%s': %s\n", src_path, strerror(errno));
         return false;
     }
     size_t sz = (size_t)st.st_size;
     uint8_t *data = sz > 0 ? (uint8_t *)malloc(sz) : NULL;
     if (sz > 0 && !data) {
-        fclose(f);
-        fprintf(stderr, "shimmy_pack_run: out of memory reading '%s'\n", src_path);
+        if (fclose(f) != 0) {
+            (void)fprintf(stderr, "shimmy_pack_run: close failed on '%s'\n", src_path);
+        }
+        (void)fprintf(stderr, "shimmy_pack_run: out of memory reading '%s'\n", src_path);
         return false;
     }
-    if (sz > 0 && fread(data, 1, sz, f) != sz) {
+    bool whole = sz == 0 || fread(data, 1, sz, f) == sz;
+    if (fclose(f) != 0 || !whole) {
         free(data);
-        fclose(f);
-        fprintf(stderr, "shimmy_pack_run: read failed on '%s'\n", src_path);
+        (void)fprintf(stderr, "shimmy_pack_run: read failed on '%s'\n", src_path);
         return false;
     }
-    fclose(f);
 
     unsigned mode = override_mode ? override_mode : (unsigned)(st.st_mode & 0777u);
     bool ok = tar_add_bytes(tar, tar_name, data, sz, mode);
@@ -201,17 +216,18 @@ static bool add_payload_file(Bundle *b, const char *src_path, const char *entry)
 {
     for (size_t i = 0; i < b->name_count; ++i) {
         if (strcmp(b->names[i], entry) == 0) {
-            fprintf(stderr, "shimmy_pack_run: two payloads hold %s\n", entry);
+            (void)fprintf(stderr, "shimmy_pack_run: two payloads hold %s\n", entry);
             return false;
         }
     }
-    char **names = (char **)realloc(b->names, (b->name_count + 1) * sizeof *names);
+    char **names = (char **)realloc((void *)b->names, (b->name_count + 1) * sizeof *names);
     char *name = strdup(entry);
-    if (names)
+    if (names) {
         b->names = names;
+    }
     if (!names || !name) {
         free(name);
-        fprintf(stderr, "shimmy_pack_run: out of memory\n");
+        (void)fprintf(stderr, "shimmy_pack_run: out of memory\n");
         return false;
     }
     b->names[b->name_count++] = name;
@@ -221,9 +237,10 @@ static bool add_payload_file(Bundle *b, const char *src_path, const char *entry)
 static bool join_path(char *out, size_t cap, const char *dir, const char *name)
 {
     int n = snprintf(out, cap, "%s/%s", dir, name);
-    if (n > 0 && (size_t)n < cap)
+    if (n > 0 && (size_t)n < cap) {
         return true;
-    fprintf(stderr, "shimmy_pack_run: path too long: %s/%s\n", dir, name);
+    }
+    (void)fprintf(stderr, "shimmy_pack_run: path too long: %s/%s\n", dir, name);
     return false;
 }
 
@@ -238,16 +255,17 @@ static bool add_payload(Bundle *b, const char *src_path, const char *entry)
 {
     struct stat st;
     if (stat(src_path, &st) != 0) {
-        fprintf(stderr, "shimmy_pack_run: cannot stat payload '%s': %s\n", src_path, strerror(errno));
+        (void)fprintf(stderr, "shimmy_pack_run: cannot stat payload '%s': %s\n", src_path, strerror(errno));
         return false;
     }
-    if (!S_ISDIR(st.st_mode))
+    if (!S_ISDIR(st.st_mode)) {
         return add_payload_file(b, src_path, entry);
+    }
 
     struct dirent **list = NULL;
     int count = scandir(src_path, &list, NULL, by_name);
     if (count < 0) {
-        fprintf(stderr, "shimmy_pack_run: cannot read folder '%s': %s\n", src_path, strerror(errno));
+        (void)fprintf(stderr, "shimmy_pack_run: cannot read folder '%s': %s\n", src_path, strerror(errno));
         return false;
     }
     bool ok = true;
@@ -261,7 +279,7 @@ static bool add_payload(Bundle *b, const char *src_path, const char *entry)
         }
         free(list[i]);
     }
-    free(list);
+    free((void *)list);
     return ok;
 }
 
@@ -270,7 +288,7 @@ static bool payload_entry(const char *src_path, char *out, size_t cap)
 {
     struct stat st;
     if (stat(src_path, &st) == 0 && S_ISDIR(st.st_mode)) {
-        snprintf(out, cap, "payload");
+        shimmy_format_clip(out, cap, "payload");
         return true;
     }
     return join_path(out, cap, "payload", path_basename(src_path));
@@ -279,17 +297,18 @@ static bool payload_entry(const char *src_path, char *out, size_t cap)
 static bool write_safe_shell_value(const char *s)
 {
     for (const char *p = s; *p; ++p) {
-        if (*p == '\'' || *p == '\n' || *p == '\r')
+        if (*p == '\'' || *p == '\n' || *p == '\r') {
             return false;
+        }
     }
     return true;
 }
 
 static void print_usage(void)
 {
-    fprintf(stderr,
-            "Usage: shimmy_pack_run --output <out.run> --installer <bin> --game-bin <bin> "
-            "--id <game-id> --version <ver> [--payload <file-or-dir> ...]\n");
+    (void)fprintf(stderr,
+                  "Usage: shimmy_pack_run --output <out.run> --installer <bin> --game-bin <bin> "
+                  "--id <game-id> --version <ver> [--payload <file-or-dir> ...]\n");
 }
 
 int main(int argc, char **argv)
@@ -315,7 +334,7 @@ int main(int argc, char **argv)
             version = argv[++i];
         } else if (strcmp(argv[i], "--payload") == 0 && i + 1 < argc) {
             if (payload_count >= 64) {
-                fprintf(stderr, "shimmy_pack_run: more than 64 --payload entries\n");
+                (void)fprintf(stderr, "shimmy_pack_run: more than 64 --payload entries\n");
                 return 2;
             }
             payloads[payload_count++] = argv[++i];
@@ -336,7 +355,7 @@ int main(int argc, char **argv)
         !write_safe_shell_value(version) ||
         !write_safe_shell_value(installer_name) ||
         !write_safe_shell_value(game_bin_name)) {
-        fprintf(stderr, "shimmy_pack_run: metadata contains invalid characters\n");
+        (void)fprintf(stderr, "shimmy_pack_run: metadata contains invalid characters\n");
         return 1;
     }
 
@@ -357,7 +376,7 @@ int main(int argc, char **argv)
                       "game_id=%s\nversion=%s\ninstaller_bin=%s\ngame_bin=%s\npayload_files=%zu\n",
                       game_id, version, installer_name, game_bin_name, bundle.name_count);
     if (built && (mn <= 0 || (size_t)mn >= sizeof manifest)) {
-        fprintf(stderr, "shimmy_pack_run: the id, version and file names are too long\n");
+        (void)fprintf(stderr, "shimmy_pack_run: the id, version and file names are too long\n");
         built = false;
     }
     /* A ustar archive ends with two 512 byte zero blocks. */
@@ -365,7 +384,7 @@ int main(int argc, char **argv)
             buf_append_zeros(&bundle.tar, 1024);
     if (!built) {
         bundle_free(&bundle);
-        fprintf(stderr, "shimmy_pack_run: no bundle written\n");
+        (void)fprintf(stderr, "shimmy_pack_run: no bundle written\n");
         return 1;
     }
 
@@ -376,87 +395,90 @@ int main(int argc, char **argv)
     size_t tar_size = bundle.tar.size;
     bundle_free(&bundle);
     if (pst != SHIMMY_PAYLOAD_OK) {
-        fprintf(stderr, "shimmy_pack_run: compression failed: %s\n", shimmy_payload_status_string(pst));
+        (void)fprintf(stderr, "shimmy_pack_run: compression failed: %s\n", shimmy_payload_status_string(pst));
         return 1;
     }
     uint32_t cksum = posix_cksum(packed, packed_size);
-    fprintf(stderr, "shimmy_pack_run: payload %zu bytes tar, %zu bytes gzip\n", tar_size, packed_size);
+    (void)fprintf(stderr, "shimmy_pack_run: payload %zu bytes tar, %zu bytes gzip\n", tar_size, packed_size);
 
     FILE *out = fopen(output_path, "wb");
     if (!out) {
-        fprintf(stderr, "shimmy_pack_run: cannot open output '%s': %s\n", output_path, strerror(errno));
+        (void)fprintf(stderr, "shimmy_pack_run: cannot open output '%s': %s\n", output_path, strerror(errno));
         shimmy_payload_free(packed);
         return 1;
     }
 
-    fprintf(out,
-            "#!/bin/sh\n"
-            "# SPDX-License-Identifier: MIT\n"
-            "# SHIMMY-RUN-INTEGRITY-V1\n"
-            "set -eu\n"
-            "SHIMMY_GAME_ID='%s'\n"
-            "SHIMMY_VERSION='%s'\n"
-            "SHIMMY_INSTALLER_BIN='%s'\n"
-            "SHIMMY_GAME_BIN_NAME='%s'\n"
-            "SHIMMY_PAYLOAD_BYTES=%zu\n"
-            "SHIMMY_PAYLOAD_CKSUM=%u\n"
-            "\n"
-            "verify_payload() {\n"
-            "    if ! grep -q '^__SHIMMY_PAYLOAD_BELOW__$' \"$0\"; then\n"
-            "        echo \"$SHIMMY_GAME_ID: this file is damaged, its integrity marker is missing\" >&2\n"
-            "        return 1\n"
-            "    fi\n"
-            "    actual=\"$(tail -c \"$SHIMMY_PAYLOAD_BYTES\" \"$0\" | cksum | awk '{print $1 \" \" $2}')\"\n"
-            "    expected=\"$SHIMMY_PAYLOAD_CKSUM $SHIMMY_PAYLOAD_BYTES\"\n"
-            "    if [ \"$actual\" != \"$expected\" ]; then\n"
-            "        echo \"$SHIMMY_GAME_ID: this file is damaged (got $actual, expected $expected)\" >&2\n"
-            "        return 1\n"
-            "    fi\n"
-            "    return 0\n"
-            "}\n"
-            "\n"
-            "if [ \"${1:-}\" = '--check' ]; then\n"
-            "    verify_payload\n"
-            "    echo \"OK $SHIMMY_GAME_ID $SHIMMY_VERSION\"\n"
-            "    exit 0\n"
-            "fi\n"
-            "\n"
-            "if [ \"${1:-}\" = '--extract' ]; then\n"
-            "    if [ -z \"${2:-}\" ]; then\n"
-            "        echo \"Usage: $0 --extract <dir>\" >&2\n"
-            "        exit 2\n"
-            "    fi\n"
-            "    verify_payload\n"
-            "    mkdir -p \"$2\"\n"
-            "    tail -c \"$SHIMMY_PAYLOAD_BYTES\" \"$0\" | tar -xzf - -C \"$2\"\n"
-            "    exit 0\n"
-            "fi\n"
-            "\n"
-            "verify_payload\n"
-            "TMPDIR_RUN=\"$(mktemp -d)\"\n"
-            "trap 'rm -rf \"$TMPDIR_RUN\"' EXIT INT TERM\n"
-            "tail -c \"$SHIMMY_PAYLOAD_BYTES\" \"$0\" | tar -xzf - -C \"$TMPDIR_RUN\"\n"
-            "export SHIMMY_BUNDLE_DIR=\"$TMPDIR_RUN\"\n"
-            "export SHIMMY_GAME_BIN=\"$TMPDIR_RUN/game/$SHIMMY_GAME_BIN_NAME\"\n"
-            "export SHIMMY_PAYLOAD_DIR=\"$TMPDIR_RUN/payload\"\n"
-            "status=0\n"
-            "\"$TMPDIR_RUN/installer/$SHIMMY_INSTALLER_BIN\" \"$@\" || status=$?\n"
-            "exit $status\n"
-            "__SHIMMY_PAYLOAD_BELOW__\n",
-            game_id, version, installer_name, game_bin_name, packed_size, cksum);
+    (void)fprintf(out,
+                  "#!/bin/sh\n"
+                  "# SPDX-License-Identifier: MIT\n"
+                  "# SHIMMY-RUN-INTEGRITY-V1\n"
+                  "set -eu\n"
+                  "SHIMMY_GAME_ID='%s'\n"
+                  "SHIMMY_VERSION='%s'\n"
+                  "SHIMMY_INSTALLER_BIN='%s'\n"
+                  "SHIMMY_GAME_BIN_NAME='%s'\n"
+                  "SHIMMY_PAYLOAD_BYTES=%zu\n"
+                  "SHIMMY_PAYLOAD_CKSUM=%u\n"
+                  "\n"
+                  "verify_payload() {\n"
+                  "    if ! grep -q '^__SHIMMY_PAYLOAD_BELOW__$' \"$0\"; then\n"
+                  "        echo \"$SHIMMY_GAME_ID: this file is damaged, its integrity marker is missing\" >&2\n"
+                  "        return 1\n"
+                  "    fi\n"
+                  "    actual=\"$(tail -c \"$SHIMMY_PAYLOAD_BYTES\" \"$0\" | cksum | awk '{print $1 \" \" $2}')\"\n"
+                  "    expected=\"$SHIMMY_PAYLOAD_CKSUM $SHIMMY_PAYLOAD_BYTES\"\n"
+                  "    if [ \"$actual\" != \"$expected\" ]; then\n"
+                  "        echo \"$SHIMMY_GAME_ID: this file is damaged (got $actual, expected $expected)\" >&2\n"
+                  "        return 1\n"
+                  "    fi\n"
+                  "    return 0\n"
+                  "}\n"
+                  "\n"
+                  "if [ \"${1:-}\" = '--check' ]; then\n"
+                  "    verify_payload\n"
+                  "    echo \"OK $SHIMMY_GAME_ID $SHIMMY_VERSION\"\n"
+                  "    exit 0\n"
+                  "fi\n"
+                  "\n"
+                  "if [ \"${1:-}\" = '--extract' ]; then\n"
+                  "    if [ -z \"${2:-}\" ]; then\n"
+                  "        echo \"Usage: $0 --extract <dir>\" >&2\n"
+                  "        exit 2\n"
+                  "    fi\n"
+                  "    verify_payload\n"
+                  "    mkdir -p \"$2\"\n"
+                  "    tail -c \"$SHIMMY_PAYLOAD_BYTES\" \"$0\" | tar -xzf - -C \"$2\"\n"
+                  "    exit 0\n"
+                  "fi\n"
+                  "\n"
+                  "verify_payload\n"
+                  "TMPDIR_RUN=\"$(mktemp -d)\"\n"
+                  "trap 'rm -rf \"$TMPDIR_RUN\"' EXIT INT TERM\n"
+                  "tail -c \"$SHIMMY_PAYLOAD_BYTES\" \"$0\" | tar -xzf - -C \"$TMPDIR_RUN\"\n"
+                  "export SHIMMY_BUNDLE_DIR=\"$TMPDIR_RUN\"\n"
+                  "export SHIMMY_GAME_BIN=\"$TMPDIR_RUN/game/$SHIMMY_GAME_BIN_NAME\"\n"
+                  "export SHIMMY_PAYLOAD_DIR=\"$TMPDIR_RUN/payload\"\n"
+                  "status=0\n"
+                  "\"$TMPDIR_RUN/installer/$SHIMMY_INSTALLER_BIN\" \"$@\" || status=$?\n"
+                  "exit $status\n"
+                  "__SHIMMY_PAYLOAD_BELOW__\n",
+                  game_id, version, installer_name, game_bin_name, packed_size, cksum);
 
     bool ok = fwrite(packed, 1, packed_size, out) == packed_size && !ferror(out);
-    if (fclose(out) != 0)
+    if (fclose(out) != 0) {
         ok = false;
+    }
     shimmy_payload_free(packed);
 
     if (!ok) {
-        fprintf(stderr, "shimmy_pack_run: write failed for '%s'\n", output_path);
-        remove(output_path);
+        (void)fprintf(stderr, "shimmy_pack_run: write failed for '%s'\n", output_path);
+        if (remove(output_path) != 0) {
+            (void)fprintf(stderr, "shimmy_pack_run: cannot remove '%s': %s\n", output_path, strerror(errno));
+        }
         return 1;
     }
     if (chmod(output_path, 0755) != 0) {
-        fprintf(stderr, "shimmy_pack_run: chmod failed for '%s': %s\n", output_path, strerror(errno));
+        (void)fprintf(stderr, "shimmy_pack_run: chmod failed for '%s': %s\n", output_path, strerror(errno));
         return 1;
     }
     return 0;

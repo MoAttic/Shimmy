@@ -1,10 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* The CPU budget of the machine that runs this, and the hints in the real environment. */
 
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "shimmy/runtime/cpu_budget.h"
 
 #include <stdio.h>
@@ -19,7 +15,7 @@ static void check(int cond, const char *what)
     g_checks++;
     if (!cond) {
         g_failures++;
-        fprintf(stderr, "FAIL: %s\n", what);
+        (void)fprintf(stderr, "FAIL: %s\n", what);
     }
 }
 

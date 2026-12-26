@@ -1,12 +1,9 @@
 /* SPDX-License-Identifier: MIT */
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "shimmy/manifest.h"
 
 #include "shimmy/desktop.h"
 #include "shimmy_fs.h"
+#include "shimmy_format.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -18,17 +15,21 @@
 
 static void set_err(char *err, size_t cap, const char *what, const char *detail)
 {
-    if (!err || !cap)
+    if (!err || !cap) {
         return;
+    }
     char clipped[200];
     size_t dn = detail ? strlen(detail) : 0;
-    if (dn >= sizeof clipped)
+    if (dn >= sizeof clipped) {
         dn = sizeof clipped - 1;
-    if (dn)
+    }
+    if (dn) {
         memcpy(clipped, detail, dn);
+    }
     clipped[dn] = '\0';
-    if (snprintf(err, cap, "%s%s%s", what, clipped[0] ? ": " : "", clipped) < 0)
+    if (shimmy_format_len(err, cap, "%s%s%s", what, clipped[0] ? ": " : "", clipped) < 0) {
         err[0] = '\0';
+    }
 }
 
 /* ---- string lists ----------------------------------------------------------------------- */
@@ -43,15 +44,17 @@ static bool list_push(StrList *l, const char *s)
 {
     if (l->n == l->cap) {
         size_t cap = l->cap ? l->cap * 2 : 16;
-        char **grown = (char **)realloc(l->v, cap * sizeof *grown);
-        if (!grown)
+        char **grown = (char **)realloc((void *)l->v, cap * sizeof *grown);
+        if (!grown) {
             return false;
+        }
         l->v = grown;
         l->cap = cap;
     }
     char *copy = (char *)malloc(strlen(s) + 1);
-    if (!copy)
+    if (!copy) {
         return false;
+    }
     memcpy(copy, s, strlen(s) + 1);
     l->v[l->n++] = copy;
     return true;
@@ -59,9 +62,10 @@ static bool list_push(StrList *l, const char *s)
 
 static void list_free(StrList *l)
 {
-    for (size_t i = 0; i < l->n; ++i)
+    for (size_t i = 0; i < l->n; ++i) {
         free(l->v[i]);
-    free(l->v);
+    }
+    free((void *)l->v);
     l->v = NULL;
     l->n = l->cap = 0;
 }
@@ -74,15 +78,17 @@ static int cmp_str(const void *a, const void *b)
 /* Sorts and drops duplicates. */
 static void list_normalize(StrList *l)
 {
-    if (l->n < 2)
+    if (l->n < 2) {
         return;
-    qsort(l->v, l->n, sizeof l->v[0], cmp_str);
+    }
+    qsort((void *)l->v, l->n, sizeof l->v[0], cmp_str);
     size_t out = 1;
     for (size_t i = 1; i < l->n; ++i) {
-        if (strcmp(l->v[i], l->v[out - 1]) == 0)
+        if (strcmp(l->v[i], l->v[out - 1]) == 0) {
             free(l->v[i]);
-        else
+        } else {
             l->v[out++] = l->v[i];
+        }
     }
     l->n = out;
 }
@@ -91,33 +97,37 @@ static void list_normalize(StrList *l)
 
 static void binary_free(ShimmyManifest *m)
 {
-    for (size_t i = 0; i < m->binary_count; ++i)
+    for (size_t i = 0; i < m->binary_count; ++i) {
         free(m->binary_files[i]);
-    free(m->binary_files);
+    }
+    free((void *)m->binary_files);
     m->binary_files = NULL;
     m->binary_count = 0;
 }
 
 void shimmy_manifest_init(ShimmyManifest *m)
 {
-    if (!m)
+    if (!m) {
         return;
+    }
     memset(m, 0, sizeof *m);
     m->format = SHIMMY_MANIFEST_FORMAT;
 }
 
 void shimmy_manifest_free(ShimmyManifest *m)
 {
-    if (!m)
+    if (!m) {
         return;
+    }
     binary_free(m);
     shimmy_manifest_init(m);
 }
 
 bool shimmy_manifest_set_binary_files(ShimmyManifest *m, const char *const *files, size_t count)
 {
-    if (!m)
+    if (!m) {
         return false;
+    }
     StrList l = {0};
     for (size_t i = 0; i < count; ++i) {
         if (files[i] && files[i][0] && !list_push(&l, files[i])) {
@@ -143,12 +153,14 @@ typedef struct {
 
 static void buf_put(Buf *b, const char *s, size_t len)
 {
-    if (b->bad)
+    if (b->bad) {
         return;
+    }
     if (b->n + len + 1 > b->cap) {
         size_t cap = b->cap ? b->cap : 1024;
-        while (b->n + len + 1 > cap)
+        while (b->n + len + 1 > cap) {
             cap *= 2;
+        }
         char *grown = (char *)realloc(b->p, cap);
         if (!grown) {
             b->bad = true;
@@ -178,7 +190,7 @@ static void buf_json_string(Buf *b, const char *s)
             esc[1] = (char)c;
             buf_put(b, esc, 2);
         } else if (c < 0x20) {
-            snprintf(esc, sizeof esc, "\\u%04x", c);
+            shimmy_format_clip(esc, sizeof esc, "\\u%04x", c);
             buf_put(b, esc, 6);
         } else {
             buf_put(b, (const char *)&c, 1);
@@ -204,12 +216,13 @@ static void buf_string_array(Buf *b, char *const *v, size_t n)
 
 char *shimmy_manifest_to_json(const ShimmyManifest *m, size_t *out_len)
 {
-    if (!m)
+    if (!m) {
         return NULL;
+    }
     Buf b = {0};
     char num[32];
     buf_str(&b, "{\n  \"manifest_format\": ");
-    snprintf(num, sizeof num, "%u", (unsigned)SHIMMY_MANIFEST_FORMAT);
+    shimmy_format_clip(num, sizeof num, "%u", (unsigned)SHIMMY_MANIFEST_FORMAT);
     buf_str(&b, num);
     buf_str(&b, ",\n  \"game_id\": ");
     buf_json_string(&b, m->game_id);
@@ -224,8 +237,9 @@ char *shimmy_manifest_to_json(const ShimmyManifest *m, size_t *out_len)
         free(b.p);
         return NULL;
     }
-    if (out_len)
+    if (out_len) {
         *out_len = b.n;
+    }
     return b.p;
 }
 
@@ -272,8 +286,9 @@ typedef struct {
 
 static void j_ws(Json *j)
 {
-    while (j->p < j->end && (*j->p == ' ' || *j->p == '\t' || *j->p == '\n' || *j->p == '\r'))
+    while (j->p < j->end && (*j->p == ' ' || *j->p == '\t' || *j->p == '\n' || *j->p == '\r')) {
         ++j->p;
+    }
 }
 
 static bool j_eat(Json *j, char c)
@@ -318,8 +333,9 @@ static char *j_string(Json *j)
     while (j->p < j->end && *j->p != '"') {
         char c = *j->p++;
         if (c == '\\') {
-            if (j->p >= j->end)
+            if (j->p >= j->end) {
                 break;
+            }
             char e = *j->p++;
             switch (e) {
             case 'n': buf_put(&b, "\n", 1); break;
@@ -338,10 +354,12 @@ static char *j_string(Json *j)
                     cp = cp * 16 + (unsigned)(isdigit((unsigned char)h) ? h - '0' : (tolower((unsigned char)h) - 'a' + 10));
                 }
                 /* A zero would end the string early and half a surrogate pair is no character. */
-                if (cp == 0 || (cp >= 0xD800u && cp <= 0xDFFFu))
+                if (cp == 0 || (cp >= 0xD800u && cp <= 0xDFFFu)) {
                     j->bad = true;
-                if (!j->bad)
+                }
+                if (!j->bad) {
                     put_utf8(&b, cp);
+                }
                 break;
             }
             case '"':
@@ -354,8 +372,9 @@ static char *j_string(Json *j)
         } else {
             buf_put(&b, &c, 1);
         }
-        if (j->bad || b.bad)
+        if (j->bad || b.bad) {
             break;
+        }
     }
     if (j->bad || b.bad || j->p >= j->end) {
         free(b.p);
@@ -388,13 +407,16 @@ static bool j_number(Json *j, uint32_t *out)
 /* True for true, false, null and anything built only from the characters of a number. */
 static bool scalar_ok(const char *s, size_t n)
 {
-    if ((n == 4 && (memcmp(s, "true", 4) == 0 || memcmp(s, "null", 4) == 0)) || (n == 5 && memcmp(s, "false", 5) == 0))
+    if ((n == 4 && (memcmp(s, "true", 4) == 0 || memcmp(s, "null", 4) == 0)) || (n == 5 && memcmp(s, "false", 5) == 0)) {
         return true;
-    if (n == 0 || !(s[0] == '-' || isdigit((unsigned char)s[0])))
+    }
+    if (n == 0 || !(s[0] == '-' || isdigit((unsigned char)s[0]))) {
         return false;
+    }
     for (size_t i = 0; i < n; ++i) {
-        if (!s[i] || !strchr("0123456789+-.eE", s[i]))
+        if (!s[i] || !strchr("0123456789+-.eE", s[i])) {
             return false;
+        }
     }
     return true;
 }
@@ -412,8 +434,9 @@ static void j_skip(Json *j, int depth)
     } else if (c == '{' || c == '[') {
         char close = c == '{' ? '}' : ']';
         ++j->p;
-        if (j_eat(j, close))
+        if (j_eat(j, close)) {
             return;
+        }
         for (;;) {
             if (c == '{') {
                 free(j_string(j));
@@ -423,10 +446,12 @@ static void j_skip(Json *j, int depth)
                 }
             }
             j_skip(j, depth + 1);
-            if (j->bad)
+            if (j->bad) {
                 return;
-            if (j_eat(j, close))
+            }
+            if (j_eat(j, close)) {
                 return;
+            }
             if (!j_eat(j, ',')) {
                 j->bad = true;
                 return;
@@ -434,10 +459,12 @@ static void j_skip(Json *j, int depth)
         }
     } else {
         const char *start = j->p;
-        while (j->p < j->end && *j->p != ',' && *j->p != '}' && *j->p != ']' && !isspace((unsigned char)*j->p))
+        while (j->p < j->end && *j->p != ',' && *j->p != '}' && *j->p != ']' && !isspace((unsigned char)*j->p)) {
             ++j->p;
-        if (!scalar_ok(start, (size_t)(j->p - start)))
+        }
+        if (!scalar_ok(start, (size_t)(j->p - start))) {
             j->bad = true;
+        }
     }
 }
 
@@ -445,8 +472,9 @@ static void j_skip(Json *j, int depth)
 static void j_field(Json *j, char *dst, size_t cap)
 {
     char *v = j_string(j);
-    if (v && !shimmy_fs_copy_path(dst, cap, v))
+    if (v && !shimmy_fs_copy_path(dst, cap, v)) {
         j->bad = true;
+    }
     free(v);
 }
 
@@ -456,20 +484,23 @@ static bool j_string_array(Json *j, StrList *out)
         j->bad = true;
         return false;
     }
-    if (j_eat(j, ']'))
+    if (j_eat(j, ']')) {
         return true;
+    }
     for (;;) {
         char *s = j_string(j);
-        if (!s)
+        if (!s) {
             return false;
+        }
         bool ok = list_push(out, s);
         free(s);
         if (!ok) {
             j->bad = true;
             return false;
         }
-        if (j_eat(j, ']'))
+        if (j_eat(j, ']')) {
             return true;
+        }
         if (!j_eat(j, ',')) {
             j->bad = true;
             return false;
@@ -526,10 +557,12 @@ static bool parse_manifest(const char *text, size_t len, ShimmyManifest *m, char
                 j_skip(&j, 1);
             }
             free(name);
-            if (j.bad)
+            if (j.bad) {
                 break;
-            if (j_eat(&j, '}'))
+            }
+            if (j_eat(&j, '}')) {
                 break;
+            }
             if (!j_eat(&j, ',')) {
                 j.bad = true;
                 break;
@@ -538,8 +571,9 @@ static bool parse_manifest(const char *text, size_t len, ShimmyManifest *m, char
     }
     if (!j.bad) {
         j_ws(&j);
-        if (j.p != j.end)
+        if (j.p != j.end) {
             j.bad = true;
+        }
     }
     if (j.bad || !saw_format) {
         list_free(&binary);
@@ -563,18 +597,21 @@ static bool parse_manifest(const char *text, size_t len, ShimmyManifest *m, char
 
 ShimmyManifestLoad shimmy_manifest_load(const char *root, ShimmyManifest *m, char *err, size_t err_cap)
 {
-    if (!m)
+    if (!m) {
         return SHIMMY_MANIFEST_INVALID;
+    }
     shimmy_manifest_free(m);
     char path[1024];
-    if (!root || !root[0])
+    if (!root || !root[0]) {
         return SHIMMY_MANIFEST_MISSING;
+    }
     if (!shimmy_fs_join(path, sizeof path, root, SHIMMY_MANIFEST_FILE)) {
         set_err(err, err_cap, "install folder path is too long", NULL);
         return SHIMMY_MANIFEST_INVALID;
     }
-    if (!shimmy_fs_exists(path))
+    if (!shimmy_fs_exists(path)) {
         return SHIMMY_MANIFEST_MISSING;
+    }
     uint8_t *data = NULL;
     size_t size = 0;
     if (!shimmy_fs_read_all(path, MANIFEST_MAX_BYTES, &data, &size)) {

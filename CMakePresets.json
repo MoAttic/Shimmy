@@ -8,7 +8,8 @@
       "binaryDir": "${sourceDir}/build-sanitize",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+        "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer",
+        "MOTECH_SANITIZE_FLAGS": "-fsanitize=address,undefined"
       }
     },
     {

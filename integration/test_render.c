@@ -4,6 +4,7 @@
 #include "shimmy/render.h"
 #include "shimmy/wizard.h"
 #include "test_shimmy_png_fixtures.h"
+#include "must_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,7 +13,7 @@
 static void check(bool cond, const char *msg)
 {
     if (!cond) {
-        fprintf(stderr, "FAIL: %s\n", msg);
+        (void)fprintf(stderr, "FAIL: %s\n", msg);
         exit(1);
     }
 }
@@ -53,8 +54,9 @@ int main(void)
 
     char rerr[256] = {0};
     ShimmyRenderContext *ctx = shimmy_render_create(rerr, sizeof rerr);
-    if (!ctx)
-        fprintf(stderr, "%s\n", rerr);
+    if (!ctx) {
+        (void)fprintf(stderr, "%s\n", rerr);
+    }
     check(ctx != NULL, "create render context with the Fontconfig sans-serif face");
 
     /* FreeType text: proportional advances, anti-aliased coverage, and nothing without a context. */
@@ -64,12 +66,14 @@ int main(void)
         int thin = shimmy_draw_text(ctx, rgba, w, h, 10, 50, 20, 0x000000u, "iiii", 0);
         check(wide > thin && thin > 0, "glyph advances are proportional");
         bool partial = false;
-        for (int y = 10; y < 34 && !partial; ++y)
-            for (int x = 10; x < 10 + wide && !partial; ++x) {
+        for (int y = 10; y < 34 && !partial; ++y) {
+            for (int dx = 0; dx < wide && !partial; ++dx) {
+                int x = 10 + dx;
                 uint8_t p[4];
                 get_pixel(rgba, w, x, y, p);
                 partial = p[0] > 0x10 && p[0] < 0xF0;
             }
+        }
         check(partial, "glyph edges are anti-aliased");
         int plain = shimmy_draw_text(ctx, rgba, w, h, 10, 90, 20, 0x000000u, "Pokemon", 0);
         int accented = shimmy_draw_text(ctx, rgba, w, h, 10, 90, 20, 0x000000u, "Pok\xC3\xA9mon", 0);
@@ -86,9 +90,9 @@ int main(void)
 
     ShimmyWizardState st;
     shimmy_wizard_init(&st, &desc);
-    snprintf(st.install_dir, sizeof st.install_dir, "/players/user/.local/share/render-test");
-    snprintf(st.installed_binary_path, sizeof st.installed_binary_path,
-             "/players/user/.local/share/render-test/render-test");
+    must_format(st.install_dir, sizeof st.install_dir, "/players/user/.local/share/render-test");
+    must_format(st.installed_binary_path, sizeof st.installed_binary_path,
+                "/players/user/.local/share/render-test/render-test");
 
     uint64_t step_hashes[SHIMMY_STEP_COUNT];
     ShimmyRenderOptions opts = {SHIMMY_CTRL_NEXT, SHIMMY_CTRL_NONE};
@@ -98,7 +102,7 @@ int main(void)
         st.step = (ShimmyWizardStep)i;
         if (st.step == SHIMMY_STEP_INSTALL) {
             st.progress_percent = 64;
-            snprintf(st.progress_stage, sizeof st.progress_stage, "Installing standalone game binary...");
+            must_format(st.progress_stage, sizeof st.progress_stage, "Installing standalone game binary...");
         } else if (st.step == SHIMMY_STEP_COMPLETE) {
             st.install_succeeded = true;
         }
@@ -123,13 +127,15 @@ int main(void)
 
         /* No step subtitle: the band between the title and its divider holds no ink. */
         int sub_ink = 0;
-        for (int y = 60; y < SHIMMY_RENDER_HEADER_DIVIDER_Y; ++y)
-            for (int x = layout.content_rect.x + 32; x < w - 32; ++x) {
+        for (int y = 60; y < SHIMMY_RENDER_HEADER_DIVIDER_Y; ++y) {
+            for (unsigned x = (unsigned)layout.content_rect.x + 32u; x < (unsigned)w - 32u; ++x) {
                 uint8_t p[4];
-                get_pixel(rgba, w, x, y, p);
-                if (p[0] != 0xF8 || p[1] != 0xFA || p[2] != 0xFC)
+                get_pixel(rgba, w, (int)x, y, p);
+                if (p[0] != 0xF8 || p[1] != 0xFA || p[2] != 0xFC) {
                     sub_ink++;
+                }
             }
+        }
         check(sub_ink == 0, "no step draws a subtitle under its title");
         uint8_t div_px[4];
         get_pixel(rgba, w, layout.content_rect.x + 40, SHIMMY_RENDER_HEADER_DIVIDER_Y, div_px);
@@ -146,21 +152,25 @@ int main(void)
             }
             check(next_on, "Next is open on Welcome");
             int ink = 0;
-            for (int y = SHIMMY_RENDER_BODY_Y; y < SHIMMY_RENDER_BODY_Y + 20; ++y)
-                for (int x = layout.content_rect.x + 32; x < w - 32; ++x) {
+            for (int y = SHIMMY_RENDER_BODY_Y; y < SHIMMY_RENDER_BODY_Y + 20; ++y) {
+                for (unsigned x = (unsigned)layout.content_rect.x + 32u; x < (unsigned)w - 32u; ++x) {
                     uint8_t p[4];
-                    get_pixel(rgba, w, x, y, p);
+                    get_pixel(rgba, w, (int)x, y, p);
                     ink += p[0] < 0x80;
                 }
+            }
             check(ink > 40, "Welcome says what it installs");
         }
         if (st.step == SHIMMY_STEP_OPTIONS) {
             ShimmyRect desk = {0}, menu = {0}, portable = {0};
             for (size_t r = 0; r < layout.region_count; ++r) {
                 const ShimmyHitRegion *hit = &layout.regions[r];
-                if (hit->id == SHIMMY_CTRL_TOGGLE_DESKTOP) desk = hit->rect;
-                if (hit->id == SHIMMY_CTRL_TOGGLE_MENU) menu = hit->rect;
-                if (hit->id == SHIMMY_CTRL_TOGGLE_PORTABLE) portable = hit->rect;
+                if (hit->id == SHIMMY_CTRL_TOGGLE_DESKTOP) { desk = hit->rect;
+                }
+                if (hit->id == SHIMMY_CTRL_TOGGLE_MENU) { menu = hit->rect;
+                }
+                if (hit->id == SHIMMY_CTRL_TOGGLE_PORTABLE) { portable = hit->rect;
+                }
             }
             check(desk.h && menu.h && portable.h && desk.y + desk.h <= menu.y &&
                   menu.y + menu.h <= portable.y && portable.y + portable.h <= h,
@@ -201,8 +211,9 @@ int main(void)
                 link = &fl.regions[r];
                 link_count++;
             }
-            if (fl.regions[r].id == SHIMMY_CTRL_TOGGLE_LAUNCH)
+            if (fl.regions[r].id == SHIMMY_CTRL_TOGGLE_LAUNCH) {
                 launch = &fl.regions[r];
+            }
         }
         check(link_count == 1 && link->enabled, "successful Finish exposes one support badge region");
         check(launch != NULL, "successful Finish keeps the launch checkbox");
@@ -211,28 +222,32 @@ int main(void)
                   link->rect.w == SHIMMY_SUPPORT_BADGE_W && link->rect.h == SHIMMY_SUPPORT_BADGE_H,
               "the badge region is exactly the 197 by 28 badge, left aligned with the content");
         check(launch->rect.y == SHIMMY_RENDER_BODY_Y + SHIMMY_RENDER_FINISH_CHECK_DY &&
-                  launch->rect.y + launch->rect.h <= link->rect.y && link->rect.y + link->rect.h < h - 68,
+                  (unsigned)launch->rect.y + (unsigned)launch->rect.h <= (unsigned)link->rect.y && (unsigned)link->rect.y + (unsigned)link->rect.h < (unsigned)h - 68u,
               "the sentence, then the launch checkbox, then the badge, all above the action bar");
 
         /* The sentence is plain text on the pane: ink in its row, no banner box around it. */
         int text_ink = 0;
         uint8_t px[4];
-        for (int y = SHIMMY_RENDER_BODY_Y; y < SHIMMY_RENDER_BODY_Y + 20; ++y)
-            for (int x = cx; x < cx + 300; ++x) {
-                get_pixel(rgba, w, x, y, px);
-                if (px[0] < 0x80 && px[1] < 0x80 && px[2] < 0x80)
+        for (int dy = 0; dy < 20; ++dy) {
+            for (int dx = 0; dx < 300; ++dx) {
+                get_pixel(rgba, w, cx + dx, SHIMMY_RENDER_BODY_Y + dy, px);
+                if (px[0] < 0x80 && px[1] < 0x80 && px[2] < 0x80) {
                     text_ink++;
+                }
             }
+        }
         check(text_ink > 40, "the success sentence is drawn in dark text");
         get_pixel(rgba, w, cx + 2, SHIMMY_RENDER_BODY_Y - 4, px);
         check(px[0] == 0xF8 && px[1] == 0xFA && px[2] == 0xFC, "no banner box sits behind the sentence");
         int path_ink = 0;
-        for (int y = SHIMMY_RENDER_BODY_Y + 22; y < launch->rect.y; ++y)
-            for (int x = cx; x < w - 32; ++x) {
-                get_pixel(rgba, w, x, y, px);
-                if (px[0] != 0xF8 || px[1] != 0xFA || px[2] != 0xFC)
+        for (int y = SHIMMY_RENDER_BODY_Y + 22; y < launch->rect.y; ++y) {
+            for (unsigned x = (unsigned)cx; x < (unsigned)w - 32u; ++x) {
+                get_pixel(rgba, w, (int)x, y, px);
+                if (px[0] != 0xF8 || px[1] != 0xFA || px[2] != 0xFC) {
                     path_ink++;
+                }
             }
+        }
         check(path_ink == 0, "a line break, not the install path, sits between the sentence and the checkbox");
 
         /* The badge pixels: the f57873 field to its edges and the white logo and lettering. */
@@ -243,12 +258,14 @@ int main(void)
         get_pixel(rgba, w, link->rect.x - 1, link->rect.y + 10, px);
         check(px[0] == 0xF8 && px[1] == 0xFA && px[2] == 0xFC, "the pane shows just left of the badge");
         int white = 0;
-        for (int y = link->rect.y; y < link->rect.y + link->rect.h; ++y)
-            for (int x = link->rect.x; x < link->rect.x + link->rect.w; ++x) {
-                get_pixel(rgba, w, x, y, px);
-                if (px[0] > 0xF0 && px[1] > 0xF0 && px[2] > 0xF0)
+        for (int dy = 0; dy < link->rect.h; ++dy) {
+            for (int dx = 0; dx < link->rect.w; ++dx) {
+                get_pixel(rgba, w, link->rect.x + dx, link->rect.y + dy, px);
+                if (px[0] > 0xF0 && px[1] > 0xF0 && px[2] > 0xF0) {
                     white++;
+                }
             }
+        }
         check(white > 150, "the badge carries its white logo and SUPPORT ME ON KO-FI lettering");
 
         int mx = link->rect.x + link->rect.w / 2;
@@ -272,10 +289,11 @@ int main(void)
         desc.support_url = NULL;
 
         st.install_succeeded = false;
-        snprintf(st.error_message, sizeof st.error_message, "Disk full.");
+        must_format(st.error_message, sizeof st.error_message, "Disk full.");
         check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &fl), "render failed Finish");
-        for (size_t r = 0; r < fl.region_count; ++r)
+        for (size_t r = 0; r < fl.region_count; ++r) {
             check(fl.regions[r].id != SHIMMY_CTRL_SUPPORT_LINK, "a failed Finish has no support link");
+        }
         check(!shimmy_wizard_success_text(&st, ok, sizeof ok) && ok[0] == '\0',
               "a failed Finish has no success sentence");
         st.install_succeeded = true;
@@ -283,8 +301,9 @@ int main(void)
 
         st.step = SHIMMY_STEP_OPTIONS;
         check(shimmy_render_wizard(ctx, &st, NULL, rgba, w, h, &fl), "render Install Options");
-        for (size_t r = 0; r < fl.region_count; ++r)
+        for (size_t r = 0; r < fl.region_count; ++r) {
             check(fl.regions[r].id != SHIMMY_CTRL_SUPPORT_LINK, "Install Options has no support link");
+        }
     }
 
     /* Header icon: no icon draws the accent square, installer_icon_png draws the real icon, and the
@@ -297,12 +316,14 @@ int main(void)
         get_pixel(rgba, w, 26, 70, px);
         check(px[0] == 0xF0 && px[1] == 0x48 && px[2] == 0x20, "no icon keeps the accent square");
         int footer_ink = 0;
-        for (int y = h - 34; y < h - 12; ++y)
+        for (int dy = 0; dy < 22; ++dy) {
             for (int x = 20; x < 240; ++x) {
-                get_pixel(rgba, w, x, y, px);
-                if (px[0] != 0x14 || px[1] != 0x18 || px[2] != 0x21)
+                get_pixel(rgba, w, x, h - 34 + dy, px);
+                if (px[0] != 0x14 || px[1] != 0x18 || px[2] != 0x21) {
                     footer_ink++;
+                }
             }
+        }
         check(footer_ink == 0, "the sidebar footer shows no library name");
 
         desc.installer_icon_png = k_png_teal_icon;

@@ -1,10 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "shimmy/desktop.h"
 #include "shimmy_fs.h"
+#include "shimmy_format.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -31,8 +28,9 @@
 
 static void set_err(char *err, size_t err_cap, const char *msg)
 {
-    if (err && err_cap > 0)
-        snprintf(err, err_cap, "%s", msg ? msg : "unknown error");
+    if (err && err_cap > 0) {
+        shimmy_format_clip(err, err_cap, "%s", msg ? msg : "unknown error");
+    }
 }
 
 /* Forward slashes, no leading "./" and no doubled or trailing slash. False when out is too small. */
@@ -40,20 +38,25 @@ static bool normalize_rel_path(const char *in, char *out, size_t out_cap)
 {
     size_t j = 0;
     size_t i = 0;
-    while (in[i] == '/' || in[i] == '\\')
+    while (in[i] == '/' || in[i] == '\\') {
         ++i;
-    while (in[i] == '.' && (in[i + 1] == '/' || in[i + 1] == '\\'))
+    }
+    while (in[i] == '.' && (in[i + 1] == '/' || in[i + 1] == '\\')) {
         i += 2;
+    }
     for (; in[i]; ++i) {
         char c = in[i] == '\\' ? '/' : in[i];
-        if (c == '/' && j > 0 && out[j - 1] == '/')
+        if (c == '/' && j > 0 && out[j - 1] == '/') {
             continue;
-        if (j + 1 >= out_cap)
+        }
+        if (j + 1 >= out_cap) {
             return false;
+        }
         out[j++] = c;
     }
-    while (j > 0 && out[j - 1] == '/')
+    while (j > 0 && out[j - 1] == '/') {
         --j;
+    }
     out[j] = '\0';
     return true;
 }
@@ -69,12 +72,14 @@ static int path_char_cmp(char a, char b)
 
 static bool rel_path_matches_entry(const char *norm_rel, const char *norm_entry)
 {
-    if (!norm_entry[0])
+    if (!norm_entry[0]) {
         return false;
+    }
     size_t i = 0;
     while (norm_entry[i]) {
-        if (!norm_rel[i] || path_char_cmp(norm_rel[i], norm_entry[i]) != 0)
+        if (!norm_rel[i] || path_char_cmp(norm_rel[i], norm_entry[i]) != 0) {
             return false;
+        }
         ++i;
     }
     return norm_rel[i] == '\0' || norm_rel[i] == '/';
@@ -82,12 +87,14 @@ static bool rel_path_matches_entry(const char *norm_rel, const char *norm_entry)
 
 static bool rel_path_is_ancestor_of_entry(const char *norm_rel, const char *norm_entry)
 {
-    if (!norm_rel[0])
+    if (!norm_rel[0]) {
         return false;
+    }
     size_t i = 0;
     while (norm_rel[i]) {
-        if (!norm_entry[i] || path_char_cmp(norm_rel[i], norm_entry[i]) != 0)
+        if (!norm_entry[i] || path_char_cmp(norm_rel[i], norm_entry[i]) != 0) {
             return false;
+        }
         ++i;
     }
     return norm_entry[i] == '/';
@@ -98,18 +105,22 @@ typedef bool (*PathRelation)(const char *norm_rel, const char *norm_entry);
 /* A path too long to compare counts as related, so nothing unchecked is ever removed. */
 static bool any_entry_relates(const char *rel_path, const char *const *entries, size_t count, PathRelation relates)
 {
-    if (!rel_path || !entries || count == 0)
+    if (!rel_path || !entries || count == 0) {
         return false;
+    }
     char norm_rel[1024];
-    if (!normalize_rel_path(rel_path, norm_rel, sizeof norm_rel))
+    if (!normalize_rel_path(rel_path, norm_rel, sizeof norm_rel)) {
         return true;
-    if (!norm_rel[0])
+    }
+    if (!norm_rel[0]) {
         return false;
+    }
     for (size_t i = 0; i < count; ++i) {
         char norm_entry[1024];
         if (entries[i] && (!normalize_rel_path(entries[i], norm_entry, sizeof norm_entry) ||
-                           relates(norm_rel, norm_entry)))
+                           relates(norm_rel, norm_entry))) {
             return true;
+        }
     }
     return false;
 }
@@ -132,25 +143,32 @@ bool shimmy_read_version_file(const char *install_dir,
                               char *out_version,
                               size_t out_cap)
 {
-    if (out_version && out_cap > 0)
+    if (out_version && out_cap > 0) {
         out_version[0] = '\0';
-    if (!install_dir || !install_dir[0] || !out_version || out_cap == 0)
+    }
+    if (!install_dir || !install_dir[0] || !out_version || out_cap == 0) {
         return false;
+    }
     char path[1024];
-    if (!shimmy_fs_join(path, sizeof path, install_dir, "version.txt"))
+    if (!shimmy_fs_join(path, sizeof path, install_dir, "version.txt")) {
         return false;
+    }
     char buf[256];
-    if (shimmy_fs_read_text(path, buf, sizeof buf) < 0)
+    if (shimmy_fs_read_text(path, buf, sizeof buf) < 0) {
         return false;
+    }
 
     char *start = buf;
-    while (*start && isspace((unsigned char)*start))
+    while (*start && isspace((unsigned char)*start)) {
         ++start;
+    }
     char *end = start + strlen(start);
-    while (end > start && isspace((unsigned char)end[-1]))
+    while (end > start && isspace((unsigned char)end[-1])) {
         *--end = '\0';
-    if (!start[0])
+    }
+    if (!start[0]) {
         return false;
+    }
     return shimmy_fs_copy_path(out_version, out_cap, start);
 }
 
@@ -176,8 +194,9 @@ bool shimmy_desktop_mkdir_p(const char *path, char *err, size_t err_cap)
         if (tmp[i] == '/' || tmp[i] == '\\') {
             char saved = tmp[i];
             tmp[i] = '\0';
-            if (tmp[0])
+            if (tmp[0]) {
                 shimmy_fs_make_dir(tmp); /* The last call reports a parent that could not be made. */
+            }
             tmp[i] = saved;
         }
     }
@@ -198,8 +217,9 @@ bool shimmy_write_version_file(const char *install_dir,
         set_err(err, err_cap, "invalid version file parameters");
         return false;
     }
-    if (!shimmy_desktop_mkdir_p(install_dir, err, err_cap))
+    if (!shimmy_desktop_mkdir_p(install_dir, err, err_cap)) {
         return false;
+    }
     char path[1024];
     if (!shimmy_fs_join(path, sizeof path, install_dir, "version.txt")) {
         set_err(err, err_cap, "version.txt path too long");
@@ -216,8 +236,9 @@ bool shimmy_write_version_file(const char *install_dir,
 
 bool shimmy_desktop_user_data_dir(const char *game_id, char *out_path, size_t out_cap)
 {
-    if (!game_id || !game_id[0] || !out_path || out_cap == 0)
+    if (!game_id || !game_id[0] || !out_path || out_cap == 0) {
         return false;
+    }
 #if defined(_WIN32)
     char base[1024];
     DWORD len = GetEnvironmentVariableA("LOCALAPPDATA", base, (DWORD)sizeof base);
@@ -241,19 +262,22 @@ bool shimmy_desktop_user_data_dir(const char *game_id, char *out_path, size_t ou
         return shimmy_fs_join(out_path, out_cap, xdg, game_id);
     }
     const char *home = getenv("HOME");
-    if (!home || !home[0])
+    if (!home || !home[0]) {
         return false;
+    }
     char local_share[1024];
-    if (!shimmy_fs_join(local_share, sizeof local_share, home, ".local/share"))
+    if (!shimmy_fs_join(local_share, sizeof local_share, home, ".local/share")) {
         return false;
+    }
     return shimmy_fs_join(out_path, out_cap, local_share, game_id);
 #endif
 }
 
 bool shimmy_desktop_default_install_dir(const char *game_id, char *out_path, size_t out_cap)
 {
-    if (!game_id || !game_id[0] || !out_path || out_cap == 0)
+    if (!game_id || !game_id[0] || !out_path || out_cap == 0) {
         return false;
+    }
 #if defined(_WIN32)
     char base[1024];
     DWORD len = GetEnvironmentVariableA("LOCALAPPDATA", base, (DWORD)sizeof base);
@@ -276,24 +300,27 @@ bool shimmy_desktop_clean_binary_path(const ShimmyGameDescriptor *desc,
                                       char *out_path,
                                       size_t out_cap)
 {
-    if (!desc || !install_dir || !install_dir[0] || !out_path || out_cap == 0)
+    if (!desc || !install_dir || !install_dir[0] || !out_path || out_cap == 0) {
         return false;
+    }
     const char *exe = (desc->executable_name && desc->executable_name[0]) ? desc->executable_name : desc->id;
-    if (!exe || !exe[0])
+    if (!exe || !exe[0]) {
         return false;
+    }
 #if defined(_WIN32)
     char exe_name[256];
+    bool named = false;
     size_t len = strlen(exe);
     if (len >= 4 &&
         tolower((unsigned char)exe[len - 4]) == '.' &&
         tolower((unsigned char)exe[len - 3]) == 'e' &&
         tolower((unsigned char)exe[len - 2]) == 'x' &&
         tolower((unsigned char)exe[len - 1]) == 'e') {
-        snprintf(exe_name, sizeof exe_name, "%s", exe);
+        named = shimmy_format(exe_name, sizeof exe_name, "%s", exe);
     } else {
-        snprintf(exe_name, sizeof exe_name, "%s.exe", exe);
+        named = shimmy_format(exe_name, sizeof exe_name, "%s.exe", exe);
     }
-    return shimmy_fs_join(out_path, out_cap, install_dir, exe_name);
+    return named && shimmy_fs_join(out_path, out_cap, install_dir, exe_name);
 #else
     return shimmy_fs_join(out_path, out_cap, install_dir, exe);
 #endif
@@ -302,30 +329,36 @@ bool shimmy_desktop_clean_binary_path(const ShimmyGameDescriptor *desc,
 /* The words for a PE machine or an ELF e_machine value. */
 static const char *arch_words(uint32_t pe_machine, uint32_t elf_machine)
 {
-    if (pe_machine == 0x8664u || elf_machine == 62u)
+    if (pe_machine == 0x8664u || elf_machine == 62u) {
         return "64-bit";
-    if (pe_machine == 0x014Cu || elf_machine == 3u)
+    }
+    if (pe_machine == 0x014Cu || elf_machine == 3u) {
         return "32-bit";
-    if (pe_machine == 0xAA64u || elf_machine == 183u)
+    }
+    if (pe_machine == 0xAA64u || elf_machine == 183u) {
         return "ARM64";
-    if (pe_machine == 0x01C4u || elf_machine == 40u)
+    }
+    if (pe_machine == 0x01C4u || elf_machine == 40u) {
         return "32-bit ARM";
+    }
     return NULL;
 }
 
 static uint32_t read_le(const unsigned char *bytes, int count)
 {
     uint32_t value = 0;
-    for (int i = count - 1; i >= 0; --i)
+    for (int i = count; i-- > 0;) {
         value = (value << 8) | bytes[i];
+    }
     return value;
 }
 
 /* The machine of the PE header at offset at, within the first n bytes of an image. */
 static const char *pe_arch(const unsigned char *image, size_t n, uint32_t at)
 {
-    if (n < (size_t)at + 6 || memcmp(image + at, "PE\0\0", 4) != 0)
+    if (n < (size_t)at + 6 || memcmp(image + at, "PE\0\0", 4) != 0) {
         return NULL;
+    }
     return arch_words(read_le(image + at + 4, 2), 0);
 }
 
@@ -333,23 +366,29 @@ const char *shimmy_program_arch(const char *path)
 {
     unsigned char head[1024];
     long got = shimmy_fs_read_head(path, head, sizeof head);
-    if (got < 20)
+    if (got < 20) {
         return NULL;
+    }
     size_t n = (size_t)got;
-    if (memcmp(head, "\177ELF", 4) == 0)
+    if (memcmp(head, "\177ELF", 4) == 0) {
         return head[5] == 1 ? arch_words(0, read_le(head + 18, 2)) : NULL;
-    if (n < 64 || memcmp(head, "MZ", 2) != 0)
+    }
+    if (n < 64 || memcmp(head, "MZ", 2) != 0) {
         return NULL;
+    }
     uint32_t at = read_le(head + 0x3C, 4);
-    if (at >= 0x100000u)
+    if (at >= 0x100000u) {
         return NULL;
+    }
     size_t need = (size_t)at + 6;
-    if (need <= sizeof head)
+    if (need <= sizeof head) {
         return pe_arch(head, n, at);
+    }
     /* The file calls read from the start only, so a late PE header needs the whole prefix. */
     unsigned char *image = (unsigned char *)malloc(need);
-    if (!image)
+    if (!image) {
         return NULL;
+    }
     long whole = shimmy_fs_read_head(path, image, need);
     const char *arch = whole > 0 ? pe_arch(image, (size_t)whole, at) : NULL;
     free(image);
@@ -402,16 +441,18 @@ static bool utf8_is_well_formed(const unsigned char *s)
             extra = 1;
         } else if (c >= 0xE0 && c <= 0xEF) {
             extra = 2;
-            if (c == 0xE0)
+            if (c == 0xE0) {
                 lo = 0xA0;
-            else if (c == 0xED)
+            } else if (c == 0xED) {
                 hi = 0x9F;
+            }
         } else if (c >= 0xF0 && c <= 0xF4) {
             extra = 3;
-            if (c == 0xF0)
+            if (c == 0xF0) {
                 lo = 0x90;
-            else if (c == 0xF4)
+            } else if (c == 0xF4) {
                 hi = 0x8F;
+            }
         } else {
             return false;
         }
@@ -419,8 +460,9 @@ static bool utf8_is_well_formed(const unsigned char *s)
         for (size_t k = 0; k < extra; ++k, ++s) {
             unsigned char lim_lo = k == 0 ? lo : 0x80;
             unsigned char lim_hi = k == 0 ? hi : 0xBF;
-            if (*s < lim_lo || *s > lim_hi)
+            if (*s < lim_lo || *s > lim_hi) {
                 return false;
+            }
         }
     }
     return true;
@@ -466,8 +508,9 @@ static bool check_exec_path_text(const char *path, bool from_quoted, char *err, 
             set_err(err, err_cap, "Desktop Entry executable path must not contain '='");
             return false;
         }
-        if (from_quoted)
+        if (from_quoted) {
             continue;
+        }
         if (c == '"') {
             set_err(err, err_cap, "binary path contains an unescaped double quote");
             return false;
@@ -501,16 +544,18 @@ static bool decode_quoted_exec(const char *exec, char *out, size_t out_cap, char
             case 't': lit = '\t'; break;
             case 'r': lit = '\r'; break;
             default:
-                if (n + 2 >= sizeof unescaped)
+                if (n + 2 >= sizeof unescaped) {
                     goto too_long;
+                }
                 unescaped[n++] = '\\';
                 unescaped[n++] = e;
                 continue;
             }
             c = lit;
         }
-        if (n + 1 >= sizeof unescaped)
+        if (n + 1 >= sizeof unescaped) {
             goto too_long;
+        }
         unescaped[n++] = c;
     }
     unescaped[n] = '\0';
@@ -553,8 +598,9 @@ static bool decode_quoted_exec(const char *exec, char *out, size_t out_cap, char
             }
             ++i;
         }
-        if (j + 1 >= out_cap)
+        if (j + 1 >= out_cap) {
             goto too_long;
+        }
         out[j++] = c;
     }
     out[j] = '\0';
@@ -588,7 +634,7 @@ bool shimmy_desktop_exec_to_path(const char *exec_or_path,
     if (exec_or_path[0] == '"') {
         ok = decode_quoted_exec(exec_or_path, out_path, out_cap, err, err_cap);
     } else {
-        int wn = snprintf(out_path, out_cap, "%s", exec_or_path);
+        int wn = shimmy_format_len(out_path, out_cap, "%s", exec_or_path);
         if (wn < 0 || (size_t)wn >= out_cap) {
             set_err(err, err_cap, "binary path too long");
             ok = false;
@@ -596,8 +642,9 @@ bool shimmy_desktop_exec_to_path(const char *exec_or_path,
             ok = check_exec_path_text(out_path, false, err, err_cap);
         }
     }
-    if (!ok)
+    if (!ok) {
         out_path[0] = '\0';
+    }
     return ok;
 }
 
@@ -619,8 +666,9 @@ bool shimmy_desktop_format_exec(const char *exec_or_path,
     }
     out[0] = '\0';
     char path[SHIMMY_EXEC_TEXT_MAX];
-    if (!shimmy_desktop_exec_to_path(exec_or_path, path, sizeof path, err, err_cap))
+    if (!shimmy_desktop_exec_to_path(exec_or_path, path, sizeof path, err, err_cap)) {
         return false;
+    }
 
     /* Reserved characters from the spec, plus percent, force the quoted form. */
     bool needs_quotes = strpbrk(path, " \t\n\"'\\><~|&;$*?#()`%") != NULL;
@@ -690,8 +738,9 @@ static char *put_desktop_line(char *out, const char *key, const char *value)
     *out++ = '=';
     for (const char *p = value; *p; ++p) {
         char escape = desktop_escape(*p, p == value);
-        if (escape)
+        if (escape) {
             *out++ = '\\';
+        }
         *out++ = escape ? escape : *p;
     }
     *out++ = '\n';
@@ -711,8 +760,9 @@ bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
         return false;
     }
     char exec_value[SHIMMY_EXEC_TEXT_MAX];
-    if (!shimmy_desktop_format_exec(binary_path, exec_value, sizeof exec_value, err, err_cap))
+    if (!shimmy_desktop_format_exec(binary_path, exec_value, sizeof exec_value, err, err_cap)) {
         return false;
+    }
 
     /* Ensure parent directory exists. */
     char parent[1024];
@@ -723,8 +773,9 @@ bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
     char *slash = strrchr(parent, '/');
     if (slash && slash != parent) {
         *slash = '\0';
-        if (!shimmy_desktop_mkdir_p(parent, err, err_cap))
+        if (!shimmy_desktop_mkdir_p(parent, err, err_cap)) {
             return false;
+        }
     }
 
     static const char head[] = "[Desktop Entry]\nVersion=1.0\nType=Application\n";
@@ -745,10 +796,12 @@ bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
     end = put_text(end, "Exec=");
     end = put_text(end, exec_value);
     end = put_text(end, "\n");
-    if (folder[0])
+    if (folder[0]) {
         end = put_desktop_line(end, "Path", folder);
-    if (icon[0])
+    }
+    if (icon[0]) {
         end = put_desktop_line(end, "Icon", icon);
+    }
     end = put_text(end, foot);
     bool ok = shimmy_fs_write_executable(desktop_file_path, text, (size_t)(end - text), err, err_cap);
     free(text);
@@ -776,19 +829,23 @@ bool shimmy_desktop_write_hicolor_icon(const char *xdg_data_home,
         set_err(err, err_cap, "icon directory path too long");
         return false;
     }
-    if (!shimmy_desktop_mkdir_p(dir, err, err_cap))
+    if (!shimmy_desktop_mkdir_p(dir, err, err_cap)) {
         return false;
+    }
 
     char file_path[1024];
-    int fn = snprintf(file_path, sizeof file_path, "%s/%s.png", dir, icon_name);
+    int fn = shimmy_format_len(file_path, sizeof file_path, "%s/%s.png", dir, icon_name);
     if (fn <= 0 || (size_t)fn >= sizeof file_path) {
         set_err(err, err_cap, "icon file path too long");
         return false;
     }
-    if (!shimmy_fs_write(file_path, png_bytes, png_size, err, err_cap))
+    if (!shimmy_fs_write(file_path, png_bytes, png_size, err, err_cap)) {
         return false;
-    if (out_path && out_cap > 0)
-        snprintf(out_path, out_cap, "%s", file_path);
+    }
+    if (out_path && out_cap > 0 && !shimmy_format(out_path, out_cap, "%s", file_path)) {
+        set_err(err, err_cap, "icon file path too long");
+        return false;
+    }
     return true;
 }
 
@@ -882,11 +939,13 @@ bool shimmy_desktop_write_windows_lnk(const char *lnk_path,
 
 bool shimmy_desktop_shortcut_stem(const char *title, char *out, size_t out_cap)
 {
-    if (!title || !title[0] || !shimmy_fs_copy_path(out, out_cap, title))
+    if (!title || !title[0] || !shimmy_fs_copy_path(out, out_cap, title)) {
         return false;
+    }
     for (char *p = out; *p; ++p) {
-        if ((unsigned char)*p < 0x20 || strchr("<>:\"/\\|?*", *p))
+        if ((unsigned char)*p < 0x20 || strchr("<>:\"/\\|?*", *p)) {
             *p = '-';
+        }
     }
     return true;
 }
@@ -925,10 +984,12 @@ bool shimmy_desktop_register_shortcuts(const ShimmyGameDescriptor *desc,
         set_err(err, err_cap, "invalid game descriptor");
         return false;
     }
-    if (!create_desktop_shortcut && !create_menu_shortcut)
+    if (!create_desktop_shortcut && !create_menu_shortcut) {
         return true;
-    if (!shimmy_desktop_validate_clean_exec(binary_path, err, err_cap))
+    }
+    if (!shimmy_desktop_validate_clean_exec(binary_path, err, err_cap)) {
         return false;
+    }
 
 #if defined(_WIN32)
     char stem[250];
@@ -937,7 +998,10 @@ bool shimmy_desktop_register_shortcuts(const ShimmyGameDescriptor *desc,
         set_err(err, err_cap, "the game title cannot name a shortcut");
         return false;
     }
-    snprintf(lnk_name, sizeof lnk_name, "%s.lnk", stem);
+    if (!shimmy_format(lnk_name, sizeof lnk_name, "%s.lnk", stem)) {
+        set_err(err, err_cap, "the game title cannot name a shortcut");
+        return false;
+    }
     if (create_desktop_shortcut && !write_known_folder_lnk(CSIDL_DESKTOPDIRECTORY, lnk_name, desc, binary_path,
                                                            install_dir, icon_path, err, err_cap))
         return false;
@@ -967,20 +1031,22 @@ bool shimmy_desktop_register_shortcuts(const ShimmyGameDescriptor *desc,
     if (desc->game_icon_png && desc->game_icon_png_size >= 8 && (!icon_path || !icon_path[0])) {
         char written_icon[1024];
         if (!shimmy_desktop_write_hicolor_icon(xdg_base, desc->id, desc->game_icon_png, desc->game_icon_png_size,
-                                               256, written_icon, sizeof written_icon, err, err_cap))
+                                               256, written_icon, sizeof written_icon, err, err_cap)) {
             return false;
+        }
     }
 
     char desktop_file[1024];
     if (create_menu_shortcut) {
-        int n = snprintf(desktop_file, sizeof desktop_file, "%s/applications/%s.desktop", xdg_base, desc->id);
+        int n = shimmy_format_len(desktop_file, sizeof desktop_file, "%s/applications/%s.desktop", xdg_base, desc->id);
         if (n <= 0 || (size_t)n >= sizeof desktop_file) {
             set_err(err, err_cap, "application menu shortcut path too long");
             return false;
         }
         if (!shimmy_desktop_write_linux_desktop_entry(desktop_file, desc, binary_path,
-                                                      install_dir, icon_ref, err, err_cap))
+                                                      install_dir, icon_ref, err, err_cap)) {
             return false;
+        }
     }
     /* A session without a Desktop folder shows no desktop icons, so there is none to make. */
     char desktop_dir[1024];
@@ -994,8 +1060,9 @@ bool shimmy_desktop_register_shortcuts(const ShimmyGameDescriptor *desc,
         }
         if (shimmy_fs_is_dir(desktop_dir) &&
             !shimmy_desktop_write_linux_desktop_entry(desktop_file, desc, binary_path, install_dir, icon_ref, err,
-                                                      err_cap))
+                                                      err_cap)) {
             return false;
+        }
     }
     return true;
 #endif
@@ -1017,8 +1084,9 @@ bool shimmy_desktop_launch_binary(const char *binary_path,
                                   size_t err_cap)
 {
     char raw_binary[SHIMMY_EXEC_TEXT_MAX];
-    if (!shimmy_desktop_exec_to_path(binary_path, raw_binary, sizeof raw_binary, err, err_cap))
+    if (!shimmy_desktop_exec_to_path(binary_path, raw_binary, sizeof raw_binary, err, err_cap)) {
         return false;
+    }
     binary_path = raw_binary;
 #if defined(_WIN32)
     wchar_t w_bin[MAX_PATH];
@@ -1051,14 +1119,20 @@ bool shimmy_desktop_launch_binary(const char *binary_path,
 #else
     /* The game is a grandchild, so nobody has to reap it. Its end of the pipe closes on a successful
      * exec, so the parent reads either the cause of a failure or nothing. */
+    char program[SHIMMY_EXEC_TEXT_MAX];
+    if (!shimmy_format(program, sizeof program, "%s", binary_path)) {
+        set_err(err, err_cap, "the game binary path is too long");
+        return false;
+    }
     int report[2];
     if (pipe(report) != 0) {
         set_err(err, err_cap, strerror(errno));
         return false;
     }
     pid_t pid = -1;
-    if (fcntl(report[0], F_SETFD, FD_CLOEXEC) == 0 && fcntl(report[1], F_SETFD, FD_CLOEXEC) == 0)
+    if (fcntl(report[0], F_SETFD, FD_CLOEXEC) == 0 && fcntl(report[1], F_SETFD, FD_CLOEXEC) == 0) {
         pid = fork();
+    }
     if (pid < 0) {
         set_err(err, err_cap, strerror(errno));
         close(report[0]);
@@ -1067,14 +1141,17 @@ bool shimmy_desktop_launch_binary(const char *binary_path,
     }
     if (pid == 0) {
         pid_t game = fork();
-        if (game < 0)
+        if (game < 0) {
             launch_failed(report[1]);
-        if (game > 0)
+        }
+        if (game > 0) {
             _exit(0);
-        if (working_dir && working_dir[0] && chdir(working_dir) != 0)
+        }
+        if (working_dir && working_dir[0] && chdir(working_dir) != 0) {
             launch_failed(report[1]);
-        char *argv[2] = {(char *)binary_path, NULL};
-        execv(binary_path, argv);
+        }
+        char *argv[2] = {program, NULL};
+        execv(program, argv);
         launch_failed(report[1]);
     }
     close(report[1]);
@@ -1086,14 +1163,15 @@ bool shimmy_desktop_launch_binary(const char *binary_path,
     close(report[0]);
     while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
     }
-    if (got == 0)
+    if (got == 0) {
         return true;
+    }
     set_err(err, err_cap, got == (ssize_t)sizeof cause ? strerror(cause) : "the game did not start");
     return false;
 #endif
 }
 
-/* --- Minimal pure-C11 uncompressed RGBA PNG writer (zero external libs) --- */
+/* --- Minimal plain C uncompressed RGBA PNG writer (zero external libs) --- */
 
 static uint32_t png_adler32(const uint8_t *data, size_t len)
 {
@@ -1119,14 +1197,16 @@ static size_t put_png_chunk(uint8_t *dst, const char type[4], const uint8_t *dat
 {
     put_be32(dst, (uint32_t)len);
     memcpy(dst + 4, type, 4);
-    if (len > 0)
+    if (len > 0) {
         memcpy(dst + 8, data, len);
+    }
 
     uint32_t crc = 0xFFFFFFFFu;
     for (size_t i = 0; i < 4 + len; ++i) {
         crc ^= dst[4 + i];
-        for (int b = 0; b < 8; ++b)
+        for (int b = 0; b < 8; ++b) {
             crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+        }
     }
     put_be32(dst + 8 + len, crc ^ 0xFFFFFFFFu);
     return 12 + len;
@@ -1160,8 +1240,9 @@ static uint8_t *encode_rgba_png(const uint8_t *rgba,
     }
 
     size_t block_count = (raw_size + 65534u) / 65535u;
-    if (block_count == 0)
+    if (block_count == 0) {
         block_count = 1;
+    }
     size_t zlib_size = 2u + raw_size + block_count * 5u + 4u;
     uint8_t *zbuf = (uint8_t *)malloc(zlib_size);
     if (!zbuf) {
@@ -1177,16 +1258,17 @@ static uint8_t *encode_rgba_png(const uint8_t *rgba,
     size_t offset = 0;
     while (offset < raw_size) {
         size_t chunk = raw_size - offset;
-        if (chunk > 65535u)
+        if (chunk > 65535u) {
             chunk = 65535u;
+        }
         bool last = (offset + chunk >= raw_size);
         zbuf[pos++] = last ? 0x01 : 0x00;
         uint16_t len16 = (uint16_t)chunk;
         uint16_t nlen16 = (uint16_t)(~len16);
         zbuf[pos++] = (uint8_t)(len16 & 0xFFu);
-        zbuf[pos++] = (uint8_t)((len16 >> 8) & 0xFFu);
+        zbuf[pos++] = (uint8_t)(((unsigned)len16 >> 8u) & 0xFFu);
         zbuf[pos++] = (uint8_t)(nlen16 & 0xFFu);
-        zbuf[pos++] = (uint8_t)((nlen16 >> 8) & 0xFFu);
+        zbuf[pos++] = (uint8_t)(((unsigned)nlen16 >> 8u) & 0xFFu);
         memcpy(zbuf + pos, raw + offset, chunk);
         pos += chunk;
         offset += chunk;
@@ -1236,8 +1318,9 @@ bool shimmy_write_rgba_png(const char *path,
     }
     size_t png_size = 0;
     uint8_t *png = encode_rgba_png(rgba, width, height, &png_size, err, err_cap);
-    if (!png)
+    if (!png) {
         return false;
+    }
     bool ok = shimmy_fs_write(path, png, png_size, err, err_cap);
     free(png);
     return ok;
@@ -1248,7 +1331,7 @@ bool shimmy_write_rgba_png(const char *path,
 static void put_le16(uint8_t *p, uint16_t v)
 {
     p[0] = (uint8_t)(v & 0xFFu);
-    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[1] = (uint8_t)(((uint32_t)v >> 8u) & 0xFFu);
 }
 
 static void put_le32(uint8_t *p, uint32_t v)
@@ -1264,11 +1347,13 @@ static uint32_t get_be32(const uint8_t *p)
 
 bool shimmy_desktop_path_is_png(const char *path)
 {
-    if (!path)
+    if (!path) {
         return false;
+    }
     size_t len = strlen(path);
-    if (len < 5)
+    if (len < 5) {
         return false;
+    }
     const char *ext = path + len - 4;
     return ext[0] == '.' && tolower((unsigned char)ext[1]) == 'p' &&
            tolower((unsigned char)ext[2]) == 'n' && tolower((unsigned char)ext[3]) == 'g';
@@ -1278,25 +1363,31 @@ const char *shimmy_desktop_windows_icon_location(const char *icon_path,
                                                  const char *binary_path,
                                                  int *out_index)
 {
-    if (out_index)
+    if (out_index) {
         *out_index = 0;
-    if (!icon_path || !icon_path[0] || shimmy_desktop_path_is_png(icon_path))
+    }
+    if (!icon_path || !icon_path[0] || shimmy_desktop_path_is_png(icon_path)) {
         return binary_path;
+    }
     return icon_path;
 }
 
 bool shimmy_desktop_windows_backslashes(const char *path, char *out, size_t out_cap)
 {
-    if (!out || out_cap == 0)
+    if (!out || out_cap == 0) {
         return false;
+    }
     out[0] = '\0';
-    if (!path)
+    if (!path) {
         return false;
+    }
     size_t len = strlen(path);
-    if (len >= out_cap)
+    if (len >= out_cap) {
         return false;
-    for (size_t i = 0; i <= len; ++i)
+    }
+    for (size_t i = 0; i <= len; ++i) {
         out[i] = path[i] == '/' ? '\\' : path[i];
+    }
     return true;
 }
 
@@ -1353,8 +1444,9 @@ bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
                                        char *err,
                                        size_t err_cap)
 {
-    if (out_path && out_cap > 0)
+    if (out_path && out_cap > 0) {
         out_path[0] = '\0';
+    }
     if (!install_dir || !install_dir[0] || !out_path || out_cap == 0) {
         set_err(err, err_cap, "invalid shortcut icon parameters");
         return false;
@@ -1378,10 +1470,10 @@ bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
     } else {
         ok = shimmy_fs_write(path, png_bytes, png_size, err, err_cap);
     }
-    if (!ok)
+    if (!ok) {
         return false;
-    snprintf(out_path, out_cap, "%s", path);
-    return true;
+    }
+    return shimmy_format(out_path, out_cap, "%s", path);
 }
 
 bool shimmy_desktop_save_install_icons(const char *install_dir,
@@ -1397,19 +1489,20 @@ bool shimmy_desktop_save_install_icons(const char *install_dir,
     char png_path[SHIMMY_EXEC_TEXT_MAX];
     if (!shimmy_desktop_save_shortcut_icon(install_dir, id, png_bytes, png_size, false,
                                            png_path, sizeof png_path, err, err_cap)) {
-        if (shortcut_path && shortcut_cap > 0)
+        if (shortcut_path && shortcut_cap > 0) {
             shortcut_path[0] = '\0';
+        }
         return false;
     }
     if (!windows_ico) {
         if (!shortcut_path || shortcut_cap == 0 || strlen(png_path) >= shortcut_cap) {
-            if (shortcut_path && shortcut_cap > 0)
+            if (shortcut_path && shortcut_cap > 0) {
                 shortcut_path[0] = '\0';
+            }
             set_err(err, err_cap, "shortcut icon path too long");
             return false;
         }
-        snprintf(shortcut_path, shortcut_cap, "%s", png_path);
-        return true;
+        return shimmy_format(shortcut_path, shortcut_cap, "%s", png_path);
     }
     return shimmy_desktop_save_shortcut_icon(install_dir, id, png_bytes, png_size, true,
                                              shortcut_path, shortcut_cap, err, err_cap);

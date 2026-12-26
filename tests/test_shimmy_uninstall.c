@@ -6,10 +6,21 @@
 #include "shimmy/uninstall.h"
 #include "memfs.h"
 #include "shimmy_fs.h"
+#include "must_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static char s_arg_game[] = "game";
+static char s_arg_uninstall[] = "--uninstall";
+static char s_arg_install_dir[] = "--install-dir";
+static char s_arg_silent[] = "--silent";
+static char s_arg_keep_user_data[] = "--keep-user-data";
+static char s_arg_games_game[] = "/games/game";
+static char s_arg_remove_everything[] = "--remove-everything";
+static char s_arg_install_dir_x_y[] = "--install-dir=/x y";
+static char s_arg_force[] = "--force";
 
 static int g_failures;
 static int g_checks;
@@ -19,7 +30,7 @@ static void check(int cond, const char *what)
     g_checks++;
     if (!cond) {
         g_failures++;
-        fprintf(stderr, "FAIL: %s\n", what);
+        (void)fprintf(stderr, "FAIL: %s\n", what);
     }
 }
 
@@ -37,7 +48,7 @@ static const ShimmyGameDescriptor k_desc = {
 static void join(char *out, size_t cap, const char *a, const char *b)
 {
     if (!shimmy_fs_join(out, cap, a, b)) {
-        fprintf(stderr, "join overflow\n");
+        (void)fprintf(stderr, "join overflow\n");
         exit(2);
     }
 }
@@ -47,15 +58,17 @@ static void put(const char *dir, const char *rel, const char *text)
     char path[1024];
     char parent[1024];
     join(path, sizeof path, dir, rel);
-    snprintf(parent, sizeof parent, "%s", path);
+    must_format(parent, sizeof parent, "%s", path);
     char *slash = strrchr(parent, SHIMMY_SEP);
     char *fwd = strrchr(parent, '/');
-    if (fwd && (!slash || fwd > slash))
+    if (fwd && (!slash || fwd > slash)) {
         slash = fwd;
-    if (slash)
+    }
+    if (slash) {
         *slash = '\0';
+    }
     if (!shimmy_desktop_mkdir_p(parent, NULL, 0) || !shimmy_fs_write(path, text, strlen(text), NULL, 0)) {
-        fprintf(stderr, "cannot write %s\n", path);
+        (void)fprintf(stderr, "cannot write %s\n", path);
         exit(2);
     }
 }
@@ -128,24 +141,24 @@ static void build_standard(Standard *s, const char *scratch)
     fill_install(s->install);
     char err[256];
     if (!shimmy_paths_resolve_with(&k_desc, s->install, &s->env.path_env, &s->paths, err, sizeof err)) {
-        fprintf(stderr, "resolve failed: %s\n", err);
+        (void)fprintf(stderr, "resolve failed: %s\n", err);
         exit(2);
     }
-    snprintf(s->crash, sizeof s->crash, "%s", s->paths.crash_dir);
+    must_format(s->crash, sizeof s->crash, "%s", s->paths.crash_dir);
     put(s->crash, "20261216-000000-1/report.txt", "report");
 #if defined(_WIN32)
     put(s->paths.user_dir, "profile.dat", "profile");
     char lnk[300];
-    snprintf(lnk, sizeof lnk, "%s.lnk", k_desc.title);
+    must_format(lnk, sizeof lnk, "%s.lnk", k_desc.title);
     put(s->desktop, lnk, "lnk");
     put(s->programs, lnk, "lnk");
 #else
     char rel[300];
-    snprintf(rel, sizeof rel, "applications/%s.desktop", k_desc.id);
+    must_format(rel, sizeof rel, "applications/%s.desktop", k_desc.id);
     put(s->data_base, rel, "[Desktop Entry]");
-    snprintf(rel, sizeof rel, "icons/hicolor/256x256/apps/%s.png", k_desc.id);
+    must_format(rel, sizeof rel, "icons/hicolor/256x256/apps/%s.png", k_desc.id);
     put(s->data_base, rel, "png");
-    snprintf(rel, sizeof rel, "Desktop/%s.desktop", k_desc.id);
+    must_format(rel, sizeof rel, "Desktop/%s.desktop", k_desc.id);
     put(s->home, rel, "[Desktop Entry]");
     char state[1024];
     join(state, sizeof state, s->home, ".local/state");
@@ -157,9 +170,11 @@ static void build_standard(Standard *s, const char *scratch)
 static size_t count_action(const ShimmyUninstallPlan *p, ShimmyUninstallAction a, ShimmyUninstallItemKind k)
 {
     size_t n = 0;
-    for (size_t i = 0; i < p->item_count; ++i)
-        if (p->items[i].action == a && p->items[i].kind == k)
+    for (size_t i = 0; i < p->item_count; ++i) {
+        if (p->items[i].action == a && p->items[i].kind == k) {
             n++;
+        }
+    }
     return n;
 }
 
@@ -198,15 +213,15 @@ static void test_standard_keep(const char *scratch)
 #if defined(_WIN32)
     check(has(s.paths.user_dir, "profile.dat"), "the per-user data folder stays");
     char lnk[300];
-    snprintf(lnk, sizeof lnk, "%s.lnk", k_desc.title);
+    must_format(lnk, sizeof lnk, "%s.lnk", k_desc.title);
     check(!has(s.desktop, lnk) && !has(s.programs, lnk), "both shortcuts are gone");
 #else
     char rel[300];
-    snprintf(rel, sizeof rel, "applications/%s.desktop", k_desc.id);
+    must_format(rel, sizeof rel, "applications/%s.desktop", k_desc.id);
     check(!has(s.data_base, rel), "the menu entry is gone");
-    snprintf(rel, sizeof rel, "Desktop/%s.desktop", k_desc.id);
+    must_format(rel, sizeof rel, "Desktop/%s.desktop", k_desc.id);
     check(!has(s.home, rel), "the Desktop entry is gone");
-    snprintf(rel, sizeof rel, "icons/hicolor/256x256/apps/%s.png", k_desc.id);
+    must_format(rel, sizeof rel, "icons/hicolor/256x256/apps/%s.png", k_desc.id);
     check(!has(s.data_base, rel), "the menu icon is gone");
     check(has(s.state_game, "other-state.txt"), "other state stays");
 #endif
@@ -262,7 +277,7 @@ static void test_portable(const char *scratch)
     join(fake_home, sizeof fake_home, scratch, "portable-home");
     shimmy_fs_remove_tree(fake_home, NULL, 0);
     char desktop_rel[300];
-    snprintf(desktop_rel, sizeof desktop_rel, "Desktop/%s.desktop", k_desc.id);
+    must_format(desktop_rel, sizeof desktop_rel, "Desktop/%s.desktop", k_desc.id);
     put(fake_home, desktop_rel, "[Desktop Entry]");
     ShimmyUninstallEnv env;
     memset(&env, 0, sizeof env);
@@ -312,13 +327,13 @@ static void test_refusals(const char *scratch)
     char err[512];
 
 #if defined(_WIN32)
-    snprintf(paths.install_dir, sizeof paths.install_dir, "C:\\");
+    must_format(paths.install_dir, sizeof paths.install_dir, "C:\\");
 #else
-    snprintf(paths.install_dir, sizeof paths.install_dir, "/");
+    must_format(paths.install_dir, sizeof paths.install_dir, "/");
 #endif
     check(!shimmy_uninstall_plan(&k_desc, &paths, SHIMMY_UNINSTALL_REMOVE_EVERYTHING, &env, plan, err, sizeof err),
           "a root is refused");
-    snprintf(paths.install_dir, sizeof paths.install_dir, "relative/game");
+    must_format(paths.install_dir, sizeof paths.install_dir, "relative/game");
     check(!shimmy_uninstall_plan(&k_desc, &paths, SHIMMY_UNINSTALL_REMOVE_EVERYTHING, &env, plan, err, sizeof err),
           "a relative folder is refused");
 
@@ -326,7 +341,7 @@ static void test_refusals(const char *scratch)
     join(unmarked, sizeof unmarked, scratch, "unmarked");
     shimmy_fs_remove_tree(unmarked, NULL, 0);
     put(unmarked, "holiday-photos/1.jpg", "jpg");
-    snprintf(paths.install_dir, sizeof paths.install_dir, "%s", unmarked);
+    must_format(paths.install_dir, sizeof paths.install_dir, "%s", unmarked);
     check(!shimmy_uninstall_plan(&k_desc, &paths, SHIMMY_UNINSTALL_REMOVE_EVERYTHING, &env, plan, err, sizeof err),
           "a folder with no game marker is refused");
     check(strstr(err, "not a game install") != NULL, "the refusal says why");
@@ -337,13 +352,13 @@ static void test_refusals(const char *scratch)
     join(home, sizeof home, scratch, "refuse-home");
     put(home, "version.txt", "1.0.0");
     env.path_env.home = home;
-    snprintf(paths.install_dir, sizeof paths.install_dir, "%s", home);
+    must_format(paths.install_dir, sizeof paths.install_dir, "%s", home);
     check(!shimmy_uninstall_plan(&k_desc, &paths, SHIMMY_UNINSTALL_REMOVE_EVERYTHING, &env, plan, err, sizeof err),
           "the home folder is refused even with a version.txt");
     char data_base[1024];
     join(data_base, sizeof data_base, home, ".local/share");
     put(data_base, "version.txt", "1.0.0");
-    snprintf(paths.install_dir, sizeof paths.install_dir, "%s", data_base);
+    must_format(paths.install_dir, sizeof paths.install_dir, "%s", data_base);
     check(!shimmy_uninstall_plan(&k_desc, &paths, SHIMMY_UNINSTALL_REMOVE_EVERYTHING, &env, plan, err, sizeof err),
           "the data base folder is refused");
 #endif
@@ -409,8 +424,9 @@ static void test_unkeepable_paths(const char *scratch)
     memset(long_path, 'a', sizeof long_path);
     long_path[sizeof long_path - 1] = '\0';
     static const char *many[SHIMMY_UNINSTALL_MAX_PRESERVED + 1];
-    for (size_t i = 0; i < SHIMMY_UNINSTALL_MAX_PRESERVED + 1; ++i)
+    for (size_t i = 0; i < SHIMMY_UNINSTALL_MAX_PRESERVED + 1; ++i) {
         many[i] = "saves";
+    }
     const char *climbing[] = {"saves", "mods/../../other"};
     const char *too_long[] = {"saves", long_path};
     const char *dotted[] = {"saves", "save..old"};
@@ -449,40 +465,40 @@ static void test_args(const char *scratch)
     long_dir[sizeof long_dir - 1] = '\0';
     ShimmyUninstallArgs long_args;
     char long_err[256];
-    char *too_long[] = {(char *)"game", (char *)"--uninstall", (char *)"--install-dir", long_dir, NULL};
+    char *too_long[] = {s_arg_game, s_arg_uninstall, s_arg_install_dir, long_dir, NULL};
     check(!shimmy_uninstall_parse_args(4, too_long, &long_args, long_err, sizeof long_err) &&
               strstr(long_err, "too long"),
           "an overlong folder is refused, never cut");
 
     ShimmyUninstallArgs a;
     char err[256];
-    char *none[] = {(char *)"game", NULL};
+    char *none[] = {s_arg_game, NULL};
     check(shimmy_uninstall_parse_args(1, none, &a, err, sizeof err) && !a.uninstall, "no flag is no uninstall");
 
-    char *gui[] = {(char *)"game", (char *)"--uninstall", NULL};
+    char *gui[] = {s_arg_game, s_arg_uninstall, NULL};
     check(shimmy_uninstall_parse_args(2, gui, &a, err, sizeof err) && a.uninstall && !a.silent && !a.choice_given,
           "--uninstall alone opens the dialog");
 
-    char *silent_keep[] = {(char *)"game", (char *)"--uninstall", (char *)"--silent", (char *)"--keep-user-data",
-                           (char *)"--install-dir", (char *)"/games/game", NULL};
+    char *silent_keep[] = {s_arg_game, s_arg_uninstall, s_arg_silent, s_arg_keep_user_data,
+                           s_arg_install_dir, s_arg_games_game, NULL};
     check(shimmy_uninstall_parse_args(6, silent_keep, &a, err, sizeof err) && a.silent && a.choice_given &&
               a.choice == SHIMMY_UNINSTALL_KEEP_USER_DATA && strcmp(a.install_dir, "/games/game") == 0,
           "silent keep parses");
 
-    char *eq[] = {(char *)"game", (char *)"--uninstall", (char *)"--remove-everything", (char *)"--install-dir=/x y", NULL};
+    char *eq[] = {s_arg_game, s_arg_uninstall, s_arg_remove_everything, s_arg_install_dir_x_y, NULL};
     check(shimmy_uninstall_parse_args(4, eq, &a, err, sizeof err) && a.choice == SHIMMY_UNINSTALL_REMOVE_EVERYTHING &&
               strcmp(a.install_dir, "/x y") == 0,
           "--install-dir= parses");
 
-    char *silent_none[] = {(char *)"game", (char *)"--uninstall", (char *)"--silent", NULL};
+    char *silent_none[] = {s_arg_game, s_arg_uninstall, s_arg_silent, NULL};
     check(!shimmy_uninstall_parse_args(3, silent_none, &a, err, sizeof err) && strstr(err, "--silent needs"),
           "silent without a choice is refused");
-    char *both[] = {(char *)"game", (char *)"--uninstall", (char *)"--keep-user-data", (char *)"--remove-everything", NULL};
+    char *both[] = {s_arg_game, s_arg_uninstall, s_arg_keep_user_data, s_arg_remove_everything, NULL};
     check(!shimmy_uninstall_parse_args(4, both, &a, err, sizeof err), "both choices are refused");
-    char *unknown[] = {(char *)"game", (char *)"--uninstall", (char *)"--force", NULL};
+    char *unknown[] = {s_arg_game, s_arg_uninstall, s_arg_force, NULL};
     check(!shimmy_uninstall_parse_args(3, unknown, &a, err, sizeof err) && strstr(err, "--force"),
           "an unknown flag is refused by name");
-    char *missing[] = {(char *)"game", (char *)"--uninstall", (char *)"--install-dir", NULL};
+    char *missing[] = {s_arg_game, s_arg_uninstall, s_arg_install_dir, NULL};
     check(!shimmy_uninstall_parse_args(3, missing, &a, err, sizeof err), "a missing folder value is refused");
 
     check(shimmy_uninstall_main(&k_desc, 1, none) == -1, "main answers -1 for a normal start");
@@ -492,8 +508,8 @@ static void test_args(const char *scratch)
     char dir[1024];
     char outside[1024];
     build_portable(dir, sizeof dir, scratch, outside, sizeof outside);
-    char *run[] = {(char *)"game", (char *)"--uninstall", (char *)"--silent", (char *)"--keep-user-data",
-                   (char *)"--install-dir", dir, NULL};
+    char *run[] = {s_arg_game, s_arg_uninstall, s_arg_silent, s_arg_keep_user_data,
+                   s_arg_install_dir, dir, NULL};
     check(shimmy_uninstall_main(&k_desc, 6, run) == 0, "silent portable uninstall answers 0");
     check(!has(dir, binary_name()) && has(dir, "user/settings.cfg"), "silent keep removed the game and kept user/");
     check(shimmy_fs_exists(outside), "silent mode left the sibling file");

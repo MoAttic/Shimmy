@@ -3,13 +3,13 @@
 # It adds Shimmy with FetchContent_MakeAvailable as a port does, then checks what the port sees:
 # SHIMMY_LINUX_DEB_RECOMMENDS in its own scope, and shimmy_patch_sdl3_wayland on a stand in SDL3
 # target built from sdl/, which keeps the pinned SDL3 lookup text. No SDL3 checkout is needed.
-cmake_minimum_required(VERSION 3.18)
+cmake_minimum_required(VERSION 3.25)
 project(ShimmySDL3WaylandFixture LANGUAGES C)
 
 if(NOT SHIMMY_SOURCE_DIR)
     message(FATAL_ERROR "Pass -DSHIMMY_SOURCE_DIR=<the Shimmy checkout>.")
 endif()
-set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(SHIMMY_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)

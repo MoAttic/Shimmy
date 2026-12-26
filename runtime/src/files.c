@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: MIT */
-#define _POSIX_C_SOURCE 200809L
 #include "shimmy/runtime/files.h"
 
 #include <errno.h>
@@ -15,14 +14,17 @@
 #include <unistd.h>
 #endif
 static bool valid(const char *name) {
-    if (!name || strpbrk(name, "\\:"))
+    if (!name || strpbrk(name, "\\:")) {
         return false;
+    }
     while (true) {
         size_t n = strcspn(name, "/");
-        if (!n || name[n - 1] == '.' || name[n - 1] == ' ')
+        if (!n || name[n - 1] == '.' || name[n - 1] == ' ') {
             return false;
-        if (!name[n])
+        }
+        if (!name[n]) {
             return true;
+        }
         name += n + 1;
     }
 }
@@ -64,8 +66,9 @@ static FILE *read_layer(const char *root, const char *name) {
 #else
 static FILE *read_layer(const char *root, const char *name) {
     int fd = open(root, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
+    if (fd < 0) {
         return NULL;
+    }
     char *copy = strdup(name);
     if (!copy) {
         close(fd);
@@ -74,25 +77,30 @@ static FILE *read_layer(const char *root, const char *name) {
     char *part = copy;
     while (fd >= 0) {
         char *slash = strchr(part, '/');
-        if (slash)
+        if (slash) {
             *slash = 0;
+        }
         int child = openat(
             fd, part, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | (slash ? O_DIRECTORY : 0));
         close(fd);
         fd = child;
-        if (!slash)
+        if (!slash) {
             break;
+        }
         part = slash + 1;
     }
     free(copy);
-    if (fd < 0)
+    if (fd < 0) {
         return NULL;
+    }
     struct stat st;
     FILE *file = NULL;
-    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode))
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
         file = fdopen(fd, "rb");
-    if (!file)
+    }
+    if (!file) {
         close(fd);
+    }
     return file;
 }
 #endif
@@ -130,28 +138,32 @@ static bool make_folder(const char *path) {
     DWORD flags = GetFileAttributesA(path);
     return flags != INVALID_FILE_ATTRIBUTES && (flags & FILE_ATTRIBUTE_DIRECTORY);
 #else
-    if (mkdir(path, 0777) == 0)
+    if (mkdir(path, 0777) == 0) {
         return true;
+    }
     struct stat st;
     return errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 #endif
 }
 
 bool shimmy_files_persist_mount(const char *mount_path) {
-    if (!mount_path || !*mount_path)
+    if (!mount_path || !*mount_path) {
         return false;
+    }
     char inbox[512];
     int n = snprintf(inbox, sizeof inbox, "%s/inbox", mount_path);
-    if (n < 0 || (size_t)n >= sizeof inbox)
+    if (n < 0 || (size_t)n >= sizeof inbox) {
         return false;
+    }
 #ifdef __EMSCRIPTEN__
     backend_t opfs = shimmy_js_opfs_ready() ? wasmfs_create_opfs_backend() : NULL;
     bool mounted = opfs && wasmfs_create_directory(mount_path, 0777, opfs) == 0;
 #else
     bool mounted = make_folder(mount_path);
 #endif
-    if (!mounted || !make_folder(inbox))
+    if (!mounted || !make_folder(inbox)) {
         return false;
+    }
 #ifdef __EMSCRIPTEN__
     shimmy_js_persist_mounted(mount_path);
 #endif
@@ -178,22 +190,27 @@ void shimmy_files_on_upload(ShimmyFileReady ready, void *arg) {
 EMSCRIPTEN_KEEPALIVE
 #endif
 void shimmy_files_upload_done(const char *path, uint64_t size) {
-    if (upload_ready)
+    if (upload_ready) {
         upload_ready(upload_arg, path, size);
+    }
 }
 
 FILE *shimmy_files_open(const ShimmyFiles *files, const char *name) {
-    if (!files || (files->count && !files->mods) || !valid(name))
+    if (!files || (files->count && !files->mods) || !valid(name)) {
         return NULL;
+    }
     for (size_t i = 0; i < files->count; i++) {
-        if (!files->mods[i] || !*files->mods[i])
+        if (!files->mods[i] || !*files->mods[i]) {
             continue;
+        }
         FILE *file = read_layer(files->mods[i], name);
-        if (file)
+        if (file) {
             return file;
+        }
     }
     FILE *file = files->user && *files->user ? read_layer(files->user, name) : NULL;
-    if (!file && files->base && *files->base)
+    if (!file && files->base && *files->base) {
         file = read_layer(files->base, name);
+    }
     return file;
 }

@@ -19,31 +19,38 @@ typedef struct {
 
 static void trim_copy(const char *src, char *dst, size_t dst_cap)
 {
-    if (!dst || dst_cap == 0)
+    if (!dst || dst_cap == 0) {
         return;
+    }
     dst[0] = '\0';
-    if (!src)
+    if (!src) {
         return;
-    while (*src && isspace((unsigned char)*src))
+    }
+    while (*src && isspace((unsigned char)*src)) {
         ++src;
+    }
     size_t len = strlen(src);
-    while (len > 0 && isspace((unsigned char)src[len - 1]))
+    while (len > 0 && isspace((unsigned char)src[len - 1])) {
         --len;
-    if (len >= dst_cap)
+    }
+    if (len >= dst_cap) {
         len = dst_cap - 1;
+    }
     memcpy(dst, src, len);
     dst[len] = '\0';
 }
 
 static bool parse_ulong(const char **p, unsigned long *out)
 {
-    if (!isdigit((unsigned char)**p))
+    if (!isdigit((unsigned char)**p)) {
         return false;
+    }
     unsigned long v = 0;
     while (isdigit((unsigned char)**p)) {
         unsigned digit = (unsigned)(**p - '0');
-        if (v > (ULONG_MAX - digit) / 10ul)
+        if (v > (ULONG_MAX - digit) / 10ul) {
             return false;
+        }
         v = v * 10ul + digit;
         ++(*p);
     }
@@ -55,29 +62,36 @@ static ParsedVersion parse_version(const char *s)
 {
     ParsedVersion pv;
     memset(&pv, 0, sizeof pv);
-    if (!s || !s[0])
+    if (!s || !s[0]) {
         return pv;
-    while (*s && isspace((unsigned char)*s))
+    }
+    while (*s && isspace((unsigned char)*s)) {
         ++s;
-    if (*s == 'v' || *s == 'V')
+    }
+    if (*s == 'v' || *s == 'V') {
         ++s;
-    if (!parse_ulong(&s, &pv.major) || *s != '.')
+    }
+    if (!parse_ulong(&s, &pv.major) || *s != '.') {
         return pv;
+    }
     ++s;
-    if (!parse_ulong(&s, &pv.minor))
+    if (!parse_ulong(&s, &pv.minor)) {
         return pv;
+    }
     if (*s == '.') {
         ++s;
-        if (!parse_ulong(&s, &pv.patch))
+        if (!parse_ulong(&s, &pv.patch)) {
             return pv;
+        }
     }
     if (*s == '-') {
         ++s;
         pv.has_prerelease = true;
         size_t i = 0;
         while (*s && *s != '+' && !isspace((unsigned char)*s)) {
-            if (i + 1 < sizeof pv.prerelease)
+            if (i + 1 < sizeof pv.prerelease) {
                 pv.prerelease[i++] = *s;
+            }
             ++s;
         }
         pv.prerelease[i] = '\0';
@@ -85,8 +99,9 @@ static ParsedVersion parse_version(const char *s)
     if (*s == '+') {
         ++s;
         unsigned long commits = 0;
-        if (parse_ulong(&s, &commits))
+        if (parse_ulong(&s, &commits)) {
             pv.commits = commits;
+        }
     }
     pv.valid = true;
     return pv;
@@ -94,11 +109,13 @@ static ParsedVersion parse_version(const char *s)
 
 static bool identifier_is_numeric(const char *s, size_t len)
 {
-    if (len == 0)
+    if (len == 0) {
         return false;
+    }
     for (size_t i = 0; i < len; ++i) {
-        if (!isdigit((unsigned char)s[i]))
+        if (!isdigit((unsigned char)s[i])) {
             return false;
+        }
     }
     return true;
 }
@@ -117,19 +134,23 @@ static int compare_identifier(const char *a, size_t alen, const char *b, size_t 
             ++b;
             --blen;
         }
-        if (alen != blen)
+        if (alen != blen) {
             return alen < blen ? -1 : 1;
+        }
         int c = memcmp(a, b, alen);
         return c < 0 ? -1 : (c > 0 ? 1 : 0);
     }
-    if (a_num != b_num)
+    if (a_num != b_num) {
         return a_num ? -1 : 1;
+    }
     size_t n = alen < blen ? alen : blen;
     int c = memcmp(a, b, n);
-    if (c != 0)
+    if (c != 0) {
         return c < 0 ? -1 : 1;
-    if (alen != blen)
+    }
+    if (alen != blen) {
         return alen < blen ? -1 : 1;
+    }
     return 0;
 }
 
@@ -141,14 +162,18 @@ static int compare_prerelease(const char *a, const char *b)
         size_t alen = a_end ? (size_t)(a_end - a) : strlen(a);
         size_t blen = b_end ? (size_t)(b_end - b) : strlen(b);
         int c = compare_identifier(a, alen, b, blen);
-        if (c != 0)
+        if (c != 0) {
             return c;
-        if (!a_end && !b_end)
+        }
+        if (!a_end && !b_end) {
             return 0;
-        if (!a_end)
+        }
+        if (!a_end) {
             return -1;
-        if (!b_end)
+        }
+        if (!b_end) {
             return 1;
+        }
         a = a_end + 1;
         b = b_end + 1;
     }
@@ -156,21 +181,27 @@ static int compare_prerelease(const char *a, const char *b)
 
 static int compare_parsed(const ParsedVersion *a, const ParsedVersion *b)
 {
-    if (a->major != b->major)
+    if (a->major != b->major) {
         return a->major < b->major ? -1 : 1;
-    if (a->minor != b->minor)
+    }
+    if (a->minor != b->minor) {
         return a->minor < b->minor ? -1 : 1;
-    if (a->patch != b->patch)
+    }
+    if (a->patch != b->patch) {
         return a->patch < b->patch ? -1 : 1;
-    if (a->has_prerelease != b->has_prerelease)
+    }
+    if (a->has_prerelease != b->has_prerelease) {
         return a->has_prerelease ? -1 : 1;
+    }
     if (a->has_prerelease) {
         int c = compare_prerelease(a->prerelease, b->prerelease);
-        if (c != 0)
+        if (c != 0) {
             return c;
+        }
     }
-    if (a->commits != b->commits)
+    if (a->commits != b->commits) {
         return a->commits < b->commits ? -1 : 1;
+    }
     return 0;
 }
 
@@ -218,15 +249,17 @@ ShimmyVersionSummary shimmy_compare_versions(const char *installed, const char *
 
 const char *shimmy_display_title(const ShimmyGameDescriptor *desc)
 {
-    if (desc && desc->title && desc->title[0])
+    if (desc && desc->title && desc->title[0]) {
         return desc->title;
+    }
     return "Game";
 }
 
 const char *shimmy_support_url(const ShimmyGameDescriptor *desc)
 {
-    if (desc && desc->support_url && desc->support_url[0])
+    if (desc && desc->support_url && desc->support_url[0]) {
         return desc->support_url;
+    }
     return SHIMMY_DEFAULT_SUPPORT_URL;
 }
 

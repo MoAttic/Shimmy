@@ -40,4 +40,8 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
+The build is ISO C23. A Linux, macOS or Android build takes the MoTech lint profile from the pinned MoTech commit: its warnings, its safety checks and its bounds traps, in debug and player builds alike. A warning stops the build, and a bad array index stops the program. That profile needs GCC or Clang 23, and Android needs NDK r29 or newer. Windows and browser builds do not take the profile yet.
+
+The sanitizer build uses the `sanitize` preset, which reports a bad index instead of trapping it.
+
 The WebAssembly build uses the `wasm` preset. See [Browser](Browser).

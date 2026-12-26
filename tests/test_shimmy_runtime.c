@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* The parts of the runtime that need no device: clock steps, input events and settings in a memory
  * stream. integration/test_runtime.c runs video, audio, gamepads and files on SDL. */
-#define _POSIX_C_SOURCE 200809L
 #include "shimmy/runtime.h"
+#include "must_format.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -12,7 +12,7 @@
 #define CHECK(expr)                                                                                \
     do {                                                                                           \
         if (!(expr)) {                                                                             \
-            fprintf(stderr, "%d failed %s\n", __LINE__, #expr);                                    \
+            (void)fprintf(stderr, "%d failed %s\n", __LINE__, #expr);                                    \
             exit(1);                                                                               \
         }                                                                                          \
     } while (0)
@@ -50,7 +50,7 @@ static void input(void) {
     /* A button of a gamepad that is not open changes nothing. */
     e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     e.gbutton.which = 1;
-    e.gbutton.button = jump.button;
+    e.gbutton.button = (Uint8)jump.button;
     shimmy_input_event(&in, &e);
     CHECK(!shimmy_input_down(&in, jump));
 }
@@ -80,8 +80,9 @@ static void finger(ShimmyInput *in, Uint32 type, SDL_FingerID id, float x) {
 
 static void touches(void) {
     ShimmyInput in = {0};
-    for (SDL_FingerID id = 1; id <= SHIMMY_TOUCH_MAX + 1; id++)
+    for (SDL_FingerID id = 1; id <= SHIMMY_TOUCH_MAX + 1; id++) {
         finger(&in, SDL_EVENT_FINGER_DOWN, id, 0.1f);
+    }
     CHECK(in.touch_count == SHIMMY_TOUCH_MAX);
     finger(&in, SDL_EVENT_FINGER_MOTION, 2, 0.5f);
     CHECK(in.touches[1].id == 2 && in.touches[1].x == 0.5f && in.touch_count == SHIMMY_TOUCH_MAX);
@@ -101,11 +102,11 @@ static void touches(void) {
 #if !defined(_WIN32)
 static bool load(const char *text, ShimmySetting *settings, size_t count) {
     char copy[256];
-    snprintf(copy, sizeof copy, "%s", text);
+    must_format(copy, sizeof copy, "%s", text);
     FILE *f = fmemopen(copy, strlen(copy), "r");
     CHECK(f);
     bool ok = shimmy_config_load(f, settings, count);
-    fclose(f);
+    must_close(f);
     return ok;
 }
 
@@ -117,10 +118,11 @@ static void config(void) {
     char text[256] = {0};
     FILE *f = fmemopen(text, sizeof text, "w");
     CHECK(f && shimmy_config_save(f, s, 4));
-    fclose(f);
+    must_close(f);
     CHECK(!strcmp(text, "enabled=true\ncount=-12\ngain=0.375\nname=A = B\n"));
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 4; i++) {
         memset(&s[i].value, 0, sizeof s[i].value);
+    }
     CHECK(load(text, s, 4));
     CHECK(s[0].value.boolean && s[1].value.integer == -12 && s[2].value.number == .375f &&
           !strcmp(s[3].value.string, "A = B"));
@@ -130,7 +132,7 @@ static void config(void) {
     f = fmemopen(text, sizeof text, "w");
     s[2].value.number = INFINITY;
     CHECK(f && !shimmy_config_save(f, s, 4));
-    fclose(f);
+    must_close(f);
 }
 #endif
 

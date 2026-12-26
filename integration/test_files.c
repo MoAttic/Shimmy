@@ -1,14 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 /* The library on the real files of the operating system: the file contract, an executable .desktop
  * file, an uninstall from a relative folder, a started game and on Windows a saved shortcut. */
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "fs_contract.h"
 #include "shimmy/desktop.h"
 #include "shimmy/paths.h"
 #include "shimmy/uninstall.h"
+#include "must_format.h"
 
 #if defined(_WIN32)
 #define COBJMACROS
@@ -23,6 +20,13 @@
 #include <unistd.h>
 #endif
 
+static char s_arg_game[] = "game";
+static char s_arg_uninstall[] = "--uninstall";
+static char s_arg_silent[] = "--silent";
+static char s_arg_remove_everything[] = "--remove-everything";
+static char s_arg_install_dir[] = "--install-dir";
+static char s_arg_sample_game[] = "Sample Game";
+
 static int g_failures;
 static int g_checks;
 
@@ -31,7 +35,7 @@ static void check(int cond, const char *what)
     ++g_checks;
     if (!cond) {
         ++g_failures;
-        fprintf(stderr, "FAIL: %s\n", what);
+        (void)fprintf(stderr, "FAIL: %s\n", what);
     }
 }
 
@@ -64,8 +68,8 @@ static void test_relative_uninstall(const char *scratch)
               shimmy_fs_write(beside, "keep", 4, NULL, 0),
           "a portable install is made");
     check(change_dir(scratch) == 0, "the test moves into the scratch folder");
-    char *args[] = {(char *)"game", (char *)"--uninstall", (char *)"--silent", (char *)"--remove-everything",
-                    (char *)"--install-dir", (char *)"Sample Game", NULL};
+    char *args[] = {s_arg_game, s_arg_uninstall, s_arg_silent, s_arg_remove_everything,
+                    s_arg_install_dir, s_arg_sample_game, NULL};
     check(shimmy_uninstall_main(&k_desc, 6, args) == 0, "silent uninstall of a relative folder answers 0");
     check(!shimmy_fs_exists(dir), "the relative folder resolved and was removed");
     check(shimmy_fs_exists(beside), "the file beside it stays");
@@ -113,7 +117,7 @@ static void test_windows_shortcut(const char *scratch)
 
     /* A .lnk never carries a PNG IconLocation. */
     join(lnk, scratch, "png_icon.lnk");
-    snprintf(icon, sizeof icon, "%s\\sample.png", scratch);
+    must_format(icon, sizeof icon, "%s\\sample.png", scratch);
     check(shimmy_desktop_write_windows_lnk(lnk, self, scratch, icon, "Sample", err, sizeof err),
           "write .lnk with PNG icon path");
     check(read_lnk_icon(lnk, got, sizeof got, &index), "read .lnk icon location");
@@ -122,7 +126,7 @@ static void test_windows_shortcut(const char *scratch)
     /* A forward slash .ico path (the wizard joins with '/') is stored with backslashes. */
     char slashed[1100];
     join(lnk, scratch, "ico_icon.lnk");
-    snprintf(icon, sizeof icon, "%s/sample.ico", scratch);
+    must_format(icon, sizeof icon, "%s/sample.ico", scratch);
     check(shimmy_desktop_write_windows_lnk(lnk, self, scratch, icon, "Sample", err, sizeof err),
           "write .lnk with ico icon path");
     check(read_lnk_icon(lnk, got, sizeof got, &index), "read .lnk ico location");
@@ -165,7 +169,7 @@ static void test_launch_quoted(const char *scratch)
     /* Build the quoted Exec value from the raw path through a validated quoted input. */
     char exec[2400];
     char decoded[1200];
-    snprintf(exec, sizeof exec, "\"%s/Tom & Jerry's \\\\\"Best\\\\\" Game/run game\"", scratch);
+    must_format(exec, sizeof exec, "\"%s/Tom & Jerry's \\\\\"Best\\\\\" Game/run game\"", scratch);
     check(shimmy_desktop_exec_to_path(exec, decoded, sizeof decoded, err, sizeof err) && strcmp(decoded, script) == 0,
           "quoted launch Exec decodes to the script path");
 
@@ -196,12 +200,12 @@ static void test_launch_quoted(const char *scratch)
 int main(int argc, char **argv)
 {
     if (argc < 2) {
-        fprintf(stderr, "usage: integration_files <scratch folder>\n");
+        (void)fprintf(stderr, "usage: integration_files <scratch folder>\n");
         return 2;
     }
     const char *scratch = argv[1];
     if (!shimmy_fs_remove_tree(scratch, NULL, 0) || !shimmy_desktop_mkdir_p(scratch, NULL, 0)) {
-        fprintf(stderr, "cannot create %s\n", scratch);
+        (void)fprintf(stderr, "cannot create %s\n", scratch);
         return 2;
     }
 #if defined(_WIN32)

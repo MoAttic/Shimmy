@@ -2,10 +2,6 @@
 /* Crash report and uninstall dialog models with a fake host. integration_dialog builds this file with
  * SHIMMY_TEST_LINUX_GUI, which adds the RGBA dialog layout in the fonts of the system and a full
  * dialog session on a fake display backend. */
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "shimmy/crash.h"
 #include "shimmy/desktop.h"
 #include "shimmy/dialog.h"
@@ -17,6 +13,7 @@
 #include "shimmy_fs.h"
 #include "shimmy_uninstall_ui.h"
 #include "test_shimmy_png_fixtures.h"
+#include "must_format.h"
 
 #if defined(SHIMMY_TEST_LINUX_GUI)
 #include "shimmy/linux_backend.h"
@@ -35,7 +32,7 @@ static void check(int cond, const char *what)
     g_checks++;
     if (!cond) {
         g_failures++;
-        fprintf(stderr, "FAIL: %s\n", what);
+        (void)fprintf(stderr, "FAIL: %s\n", what);
     }
 }
 
@@ -51,7 +48,7 @@ static ShimmyGameDescriptor g_desc = {
 static void join(char *out, size_t cap, const char *a, const char *b)
 {
     if (!shimmy_fs_join(out, cap, a, b)) {
-        fprintf(stderr, "join overflow\n");
+        (void)fprintf(stderr, "join overflow\n");
         exit(2);
     }
 }
@@ -73,7 +70,7 @@ static bool fake_copy(ShimmyDialogHost *h, const char *text)
 {
     FakeHost *f = (FakeHost *)h->ctx;
     f->copies++;
-    snprintf(f->last_copy, sizeof f->last_copy, "%s", text);
+    must_format(f->last_copy, sizeof f->last_copy, "%s", text);
     return f->copy_ok;
 }
 
@@ -81,7 +78,7 @@ static bool fake_folder(ShimmyDialogHost *h, const char *path)
 {
     FakeHost *f = (FakeHost *)h->ctx;
     f->folders++;
-    snprintf(f->last_folder, sizeof f->last_folder, "%s", path);
+    must_format(f->last_folder, sizeof f->last_folder, "%s", path);
     return f->open_ok;
 }
 
@@ -89,19 +86,19 @@ static bool fake_url(ShimmyDialogHost *h, const char *url)
 {
     FakeHost *f = (FakeHost *)h->ctx;
     f->urls++;
-    snprintf(f->last_url, sizeof f->last_url, "%s", url);
+    must_format(f->last_url, sizeof f->last_url, "%s", url);
     return f->open_ok;
 }
 
 static void sample_bundle(ShimmyCrashBundle *b)
 {
     memset(b, 0, sizeof *b);
-    snprintf(b->dir, sizeof b->dir, "/tmp/crashes/19700102-000000-77");
-    snprintf(b->report_path, sizeof b->report_path, "/tmp/crashes/19700102-000000-77/report.txt");
-    snprintf(b->record.format, sizeof b->record.format, "%s", SHIMMY_CRASH_RECORD_FORMAT);
+    must_format(b->dir, sizeof b->dir, "/tmp/crashes/19700102-000000-77");
+    must_format(b->report_path, sizeof b->report_path, "/tmp/crashes/19700102-000000-77/report.txt");
+    must_format(b->record.format, sizeof b->record.format, "%s", SHIMMY_CRASH_RECORD_FORMAT);
     b->record.pid = 77;
     b->record.signal = 11;
-    snprintf(b->record.signal_name, sizeof b->record.signal_name, "SIGSEGV");
+    must_format(b->record.signal_name, sizeof b->record.signal_name, "SIGSEGV");
 }
 
 static bool has_library_name(const char *s)
@@ -113,22 +110,29 @@ static bool has_library_name(const char *s)
 static bool no_library_name(const ShimmyDialogModel *m)
 {
     if (has_library_name(m->window_title) || has_library_name(m->caption) || has_library_name(m->heading) ||
-        has_library_name(m->summary) || has_library_name(m->status))
+        has_library_name(m->summary) || has_library_name(m->status)) {
         return false;
-    for (size_t i = 0; i < m->choice_count; ++i)
-        if (has_library_name(m->choices[i]))
+    }
+    for (size_t i = 0; i < m->choice_count; ++i) {
+        if (has_library_name(m->choices[i])) {
             return false;
-    for (size_t i = 0; i < m->button_count; ++i)
-        if (has_library_name(m->buttons[i].label))
+        }
+    }
+    for (size_t i = 0; i < m->button_count; ++i) {
+        if (has_library_name(m->buttons[i].label)) {
             return false;
+        }
+    }
     return true;
 }
 
 static int button_index(const ShimmyDialogModel *m, int id)
 {
-    for (size_t i = 0; i < m->button_count; ++i)
-        if (m->buttons[i].id == id)
+    for (size_t i = 0; i < m->button_count; ++i) {
+        if (m->buttons[i].id == id) {
             return (int)i;
+        }
+    }
     return -1;
 }
 
@@ -279,7 +283,7 @@ static void test_uninstall_dialog(const char *scratch)
     d->ran = true;
     d->succeeded = false;
     d->result.failed = 1;
-    snprintf(d->result.first_error, sizeof d->result.first_error, "busy");
+    must_format(d->result.first_error, sizeof d->result.first_error, "busy");
     m.work_done(&m);
     check(m.link_url == NULL && m.status_is_error, "a partial uninstall shows no support link");
     check(!shimmy_dialog_open_link(&m, &host), "no link opens nothing");
@@ -290,7 +294,7 @@ static void test_uninstall_dialog(const char *scratch)
     join(unmarked, sizeof unmarked, scratch, "dialog-unmarked");
     shimmy_desktop_mkdir_p(unmarked, NULL, 0);
     ShimmyPaths bad = paths;
-    snprintf(bad.install_dir, sizeof bad.install_dir, "%s", unmarked);
+    must_format(bad.install_dir, sizeof bad.install_dir, "%s", unmarked);
     bad.mode = SHIMMY_INSTALL_PORTABLE;
     shimmy_uninstall_dialog_init(d, &m, &g_desc, &bad, &env);
     check(!m.buttons[1].enabled, "Uninstall is disabled for a refused folder");
@@ -360,8 +364,9 @@ static void test_render_layout(void)
     ShimmyDialogModel m;
     static const char line[] = "report line\n";
     char report[4096];
-    for (size_t i = 0; i < 60; ++i)
+    for (size_t i = 0; i < 60; ++i) {
         memcpy(report + i * (sizeof line - 1), line, sizeof line);
+    }
     shimmy_crash_dialog_init(d, &m, &g_desc, &b, report);
 
     int w = SHIMMY_DEFAULT_WIDTH;
@@ -370,8 +375,9 @@ static void test_render_layout(void)
     char rerr[256] = {0};
     ShimmyRenderContext *ctx = shimmy_render_create(rerr, sizeof rerr);
     check(ctx != NULL, "the renderer loads the Fontconfig sans-serif face");
-    if (!ctx)
-        fprintf(stderr, "%s\n", rerr);
+    if (!ctx) {
+        (void)fprintf(stderr, "%s\n", rerr);
+    }
     ShimmyDialogLayout layout;
     check(shimmy_render_dialog(ctx, &m, NULL, 0, rgba, w, h, &layout), "dialog renders");
     check(layout.body_total_lines == 60, "body counts 60 lines");
@@ -387,16 +393,18 @@ static void test_render_layout(void)
     int found = 0;
     for (size_t i = 0; i < layout.hit_count; ++i) {
         const ShimmyDialogHit *hit = &layout.hits[i];
-        if (hit->kind != SHIMMY_DIALOG_HIT_BUTTON)
+        if (hit->kind != SHIMMY_DIALOG_HIT_BUTTON) {
             continue;
+        }
         found++;
         ShimmyDialogHit at = shimmy_dialog_hit_test(&layout, hit->rect.x + hit->rect.w / 2, hit->rect.y + hit->rect.h / 2);
         check(at.kind == SHIMMY_DIALOG_HIT_BUTTON && at.index == hit->index && at.enabled, "a button hit tests to itself");
         check(hit->rect.y + hit->rect.h <= h && hit->rect.x + hit->rect.w <= w, "a button fits in the frame");
     }
     check(found == 4, "four button hits");
-    for (size_t i = 0; i < layout.hit_count; ++i)
+    for (size_t i = 0; i < layout.hit_count; ++i) {
         check(layout.hits[i].kind != SHIMMY_DIALOG_HIT_LINK, "the crash dialog has no link");
+    }
     ShimmyDialogHit miss = shimmy_dialog_hit_test(&layout, 5, 5);
     check(miss.kind == 0, "the sidebar is no hit");
 
@@ -412,10 +420,12 @@ static void test_render_layout(void)
     const ShimmyDialogHit *link = NULL;
     const ShimmyDialogHit *close = NULL;
     for (size_t i = 0; i < layout.hit_count; ++i) {
-        if (layout.hits[i].kind == SHIMMY_DIALOG_HIT_LINK)
+        if (layout.hits[i].kind == SHIMMY_DIALOG_HIT_LINK) {
             link = &layout.hits[i];
-        if (layout.hits[i].kind == SHIMMY_DIALOG_HIT_BUTTON)
+        }
+        if (layout.hits[i].kind == SHIMMY_DIALOG_HIT_BUTTON) {
             close = &layout.hits[i];
+        }
     }
     check(link != NULL && close != NULL, "the completion screen has a link and a Close button");
     if (link && close) {
@@ -433,20 +443,24 @@ static void test_render_layout(void)
         const uint8_t *px = rgba + ((size_t)link->rect.y * (size_t)w + (size_t)link->rect.x) * 4u;
         check(px[0] == 0xF5 && px[1] == 0x78 && px[2] == 0x73, "the badge draws its f57873 field");
         int white = 0;
-        for (int y = link->rect.y; y < link->rect.y + link->rect.h; ++y)
+        for (int y = link->rect.y; y < link->rect.y + link->rect.h; ++y) {
             for (int x = link->rect.x; x < link->rect.x + link->rect.w; ++x) {
                 const uint8_t *q = rgba + ((size_t)y * (size_t)w + (size_t)x) * 4u;
-                if (q[0] > 0xF0 && q[1] > 0xF0 && q[2] > 0xF0)
+                if (q[0] > 0xF0 && q[1] > 0xF0 && q[2] > 0xF0) {
                     white++;
+                }
             }
+        }
         check(white > 150, "the badge carries its white logo and lettering");
         int blue = 0;
-        for (int y = h - 68; y < h; ++y)
+        for (int y = h - 68; y < h; ++y) {
             for (int x = shimmy_dialog_sidebar_width(&done, w); x < w; ++x) {
                 const uint8_t *q = rgba + ((size_t)y * (size_t)w + (size_t)x) * 4u;
-                if (q[0] == 0x25 && q[1] == 0x63 && q[2] == 0xEB)
+                if (q[0] == 0x25 && q[1] == 0x63 && q[2] == 0xEB) {
                     blue++;
+                }
             }
+        }
         check(blue == 0, "no blue text URL is drawn");
         ShimmyDialogHit hv = *link;
         check(shimmy_render_dialog(ctx, &done, &hv, 0, rgba, w, h, &layout), "hovered badge renders");
@@ -457,12 +471,14 @@ static void test_render_layout(void)
     check(rgba[(2 * w + 5) * 4 + 0] == 0xE1 && rgba[(2 * w + 5) * 4 + 1] == 0x1D && rgba[(2 * w + 5) * 4 + 2] == 0x48,
           "the uninstall sidebar stripe uses accent_rgb");
     int footer_ink = 0;
-    for (int y = h - 34; y < h - 12; ++y)
+    for (int y = h - 34; y < h - 12; ++y) {
         for (int x = 20; x < 200; ++x) {
             const uint8_t *p = rgba + ((size_t)y * (size_t)w + (size_t)x) * 4u;
-            if (p[0] != 0x14 || p[1] != 0x18 || p[2] != 0x21)
+            if (p[0] != 0x14 || p[1] != 0x18 || p[2] != 0x21) {
                 footer_ink++;
+            }
         }
+    }
     check(footer_ink == 0, "the sidebar footer shows no library name");
     const uint8_t *icon_px = rgba + ((size_t)70 * (size_t)w + 26) * 4;
     check(icon_px[0] == 0xE1 && icon_px[1] == 0x1D, "no game icon keeps the accent square");
@@ -477,9 +493,11 @@ static void test_render_layout(void)
 
     m.busy = true;
     shimmy_render_dialog(ctx, &m, NULL, 0, rgba, w, h, &layout);
-    for (size_t i = 0; i < layout.hit_count; ++i)
-        if (layout.hits[i].kind == SHIMMY_DIALOG_HIT_BUTTON)
+    for (size_t i = 0; i < layout.hit_count; ++i) {
+        if (layout.hits[i].kind == SHIMMY_DIALOG_HIT_BUTTON) {
             check(!layout.hits[i].enabled, "busy disables every button");
+        }
+    }
     m.busy = false;
 
     check(!shimmy_render_dialog(ctx, &m, NULL, 0, rgba, 100, 100, &layout), "a tiny frame is refused");
@@ -537,8 +555,9 @@ static ShimmyLinuxWait script_prepare(ShimmyLinuxWindow *w)
 
 static bool script_dispatch(ShimmyLinuxWindow *w)
 {
-    if (g_script.model && g_script.model->busy)
+    if (g_script.model && g_script.model->busy) {
         return true;
+    }
     if (g_script.next < g_script.count) {
         w->on_event(w->userdata, &g_script.events[g_script.next++]);
         return true;
@@ -573,17 +592,18 @@ static bool script_clipboard(ShimmyLinuxWindow *w, const char *text, char *err, 
     (void)err;
     (void)err_cap;
     g_script.clipboard_sets++;
-    snprintf(g_script.clipboard, sizeof g_script.clipboard, "%s", text);
+    must_format(g_script.clipboard, sizeof g_script.clipboard, "%s", text);
     return true;
 }
 
 static void script_pointer_hand(ShimmyLinuxWindow *w, bool hand)
 {
     (void)w;
-    if (hand)
+    if (hand) {
         g_script.hand_on++;
-    else
+    } else {
         g_script.hand_off++;
+    }
     g_script.hand = hand;
 }
 
@@ -610,7 +630,7 @@ static const ShimmyLinuxBackend *acquire_script(void *ctx, char *err, size_t err
 static const ShimmyLinuxBackend *acquire_none(void *ctx, char *err, size_t err_cap)
 {
     (void)ctx;
-    snprintf(err, err_cap, "no display in this test");
+    must_format(err, err_cap, "no display in this test");
     return NULL;
 }
 
@@ -661,7 +681,7 @@ static bool fake_linux_open(const char *parent, const char *target, bool folder,
     (void)err_cap;
     g_opens++;
     g_open_folder = folder;
-    snprintf(g_open_target, sizeof g_open_target, "%s", target);
+    must_format(g_open_target, sizeof g_open_target, "%s", target);
     return true;
 }
 
@@ -676,9 +696,11 @@ static ShimmyRect hit_rect(const ShimmyDialogModel *m, int kind, int index)
     shimmy_render_dialog(ctx, m, NULL, 0, rgba, w, h, &layout);
     shimmy_render_destroy(ctx);
     free(rgba);
-    for (size_t i = 0; i < layout.hit_count; ++i)
-        if (layout.hits[i].kind == kind && layout.hits[i].index == index)
+    for (size_t i = 0; i < layout.hit_count; ++i) {
+        if (layout.hits[i].kind == kind && layout.hits[i].index == index) {
             return layout.hits[i].rect;
+        }
+    }
     ShimmyRect none = {-100, -100, 1, 1};
     return none;
 }

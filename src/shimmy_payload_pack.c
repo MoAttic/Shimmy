@@ -28,14 +28,15 @@ typedef struct {
     size_t size;
     size_t cap;
     uint64_t acc;
-    int nbits;
+    unsigned nbits;
     bool oom;
 } BitWriter;
 
 static void bw_byte(BitWriter *w, uint8_t b)
 {
-    if (w->oom)
+    if (w->oom) {
         return;
+    }
     if (w->size == w->cap) {
         size_t ncap = w->cap ? w->cap * 2u : 65536u;
         uint8_t *p = (uint8_t *)realloc(w->data, ncap);
@@ -49,21 +50,22 @@ static void bw_byte(BitWriter *w, uint8_t b)
     w->data[w->size++] = b;
 }
 
-static void bw_bits(BitWriter *w, uint32_t value, int count)
+static void bw_bits(BitWriter *w, uint32_t value, unsigned count)
 {
     w->acc |= (uint64_t)value << w->nbits;
     w->nbits += count;
     while (w->nbits >= 8) {
         bw_byte(w, (uint8_t)w->acc);
         w->acc >>= 8;
-        w->nbits -= 8;
+        w->nbits -= 8u;
     }
 }
 
 static void bw_align(BitWriter *w)
 {
-    if (w->nbits > 0)
-        bw_bits(w, 0, 8 - w->nbits);
+    if (w->nbits > 0) {
+        bw_bits(w, 0, 8u - w->nbits);
+    }
 }
 
 /* ---- tables ---- */
@@ -82,21 +84,25 @@ static uint8_t len_code_of[MAX_MATCH + 1u];
 
 static void init_tables(void)
 {
-    for (int c = 0; c < 29; ++c)
-        for (unsigned l = k_len_base[c]; l < (unsigned)k_len_base[c] + (1u << k_len_extra[c]) && l <= MAX_MATCH; ++l)
+    for (int c = 0; c < 29; ++c) {
+        for (unsigned l = k_len_base[c]; l < (unsigned)k_len_base[c] + (1u << k_len_extra[c]) && l <= MAX_MATCH; ++l) {
             len_code_of[l] = (uint8_t)c;
+        }
+    }
     len_code_of[MAX_MATCH] = 28;
 }
 
 static int dist_code_of(unsigned dist)
 {
-    if (dist <= 4)
+    if (dist <= 4) {
         return (int)dist - 1;
+    }
     unsigned d = dist - 1;
     int n = 2; /* d is 4 or more, so its top bit is bit 2 or above. */
-    while ((d >> (n + 1)) != 0)
+    while ((d >> ((unsigned)n + 1u)) != 0) {
         n++;
-    return 2 * n + (int)((d >> (n - 1)) & 1u);
+    }
+    return 2 * n + (int)((d >> ((unsigned)n - 1u)) & 1u);
 }
 
 /* ---- Huffman code lengths ---- */
@@ -107,7 +113,7 @@ static int huffman_depths(const uint32_t *freq, int n, uint8_t *len)
     uint32_t weight[2 * 320];
     int parent[2 * 320];
     int active[320];
-    int count = 0;
+    unsigned count = 0;
     memset(len, 0, (size_t)n);
     for (int i = 0; i < n; ++i) {
         parent[i] = -1;
@@ -116,13 +122,14 @@ static int huffman_depths(const uint32_t *freq, int n, uint8_t *len)
             active[count++] = i;
         }
     }
-    if (count == 0)
+    if (count == 0) {
         return 0;
+    }
     if (count == 1) {
         len[active[0]] = 1;
         return 1;
     }
-    int next = n;
+    unsigned next = (unsigned)n;
     while (count > 1) {
         int a = 0;
         int b = 1;
@@ -130,7 +137,8 @@ static int huffman_depths(const uint32_t *freq, int n, uint8_t *len)
             a = 1;
             b = 0;
         }
-        for (int i = 2; i < count; ++i) {
+        for (unsigned k = 2; k < count; ++k) {
+            int i = (int)k;
             if (weight[active[i]] < weight[active[a]]) {
                 b = a;
                 a = i;
@@ -140,29 +148,31 @@ static int huffman_depths(const uint32_t *freq, int n, uint8_t *len)
         }
         weight[next] = weight[active[a]] + weight[active[b]];
         parent[next] = -1;
-        parent[active[a]] = next;
-        parent[active[b]] = next;
+        parent[active[a]] = (int)next;
+        parent[active[b]] = (int)next;
         int hi = a > b ? a : b;
         int lo = a > b ? b : a;
-        active[lo] = next;
+        active[lo] = (int)next;
         active[hi] = active[count - 1];
         count--;
         next++;
     }
-    int depth[2 * 320];
-    depth[next - 1] = 0;
-    int maxd = 0;
-    for (int i = next - 2; i >= 0; --i) {
-        if (i < n && !freq[i])
+    unsigned depth[2 * 320];
+    depth[next - 1u] = 0;
+    unsigned maxd = 0;
+    for (unsigned i = next - 1u; i-- > 0u;) {
+        if (i < (unsigned)n && !freq[i]) {
             continue;
-        depth[i] = depth[parent[i]] + 1;
-        if (i < n) {
+        }
+        depth[i] = depth[parent[i]] + 1u;
+        if (i < (unsigned)n) {
             len[i] = (uint8_t)(depth[i] > 255 ? 255 : depth[i]);
-            if (depth[i] > maxd)
+            if (depth[i] > maxd) {
                 maxd = depth[i];
+            }
         }
     }
-    return maxd;
+    return (int)maxd;
 }
 
 /* Code lengths no longer than limit. Too deep a tree halves the weights and builds again. */
@@ -170,24 +180,30 @@ static void limited_lengths(const uint32_t *freq, int n, int limit, uint8_t *len
 {
     uint32_t f[320];
     memcpy(f, freq, (size_t)n * sizeof f[0]);
-    while (huffman_depths(f, n, len) > limit)
-        for (int i = 0; i < n; ++i)
-            if (f[i])
+    while (huffman_depths(f, n, len) > limit) {
+        for (int i = 0; i < n; ++i) {
+            if (f[i]) {
                 f[i] = (f[i] + 1u) >> 1;
+            }
+        }
+    }
 }
 
 /* At least two used symbols, so every tree is a complete code. */
 static void ensure_two(uint32_t *freq, int n)
 {
-    int used = 0;
-    for (int i = 0; i < n; ++i)
-        if (freq[i])
+    unsigned used = 0;
+    for (int i = 0; i < n; ++i) {
+        if (freq[i]) {
             used++;
-    for (int i = 0; i < n && used < 2; ++i)
+        }
+    }
+    for (int i = 0; i < n && used < 2; ++i) {
         if (!freq[i]) {
             freq[i] = 1;
             used++;
         }
+    }
 }
 
 static uint32_t reverse_bits(uint32_t v, int bits)
@@ -205,8 +221,9 @@ static void assign_codes(const uint8_t *len, int n, uint16_t *code)
 {
     uint32_t count[MAX_BITS + 1] = {0};
     uint32_t next[MAX_BITS + 2] = {0};
-    for (int i = 0; i < n; ++i)
+    for (int i = 0; i < n; ++i) {
         count[len[i]]++;
+    }
     count[0] = 0;
     uint32_t c = 0;
     for (int b = 1; b <= MAX_BITS; ++b) {
@@ -235,19 +252,20 @@ typedef struct {
     uint8_t extra;
 } ClToken;
 
-static size_t code_length_tokens(const uint8_t *lens, int total, ClToken *out)
+static size_t code_length_tokens(const uint8_t *lens, size_t total, ClToken *out)
 {
     size_t n = 0;
-    int i = 0;
+    size_t i = 0;
     while (i < total) {
         int v = lens[i];
-        int run = 1;
-        while (i + run < total && lens[i + run] == v)
+        size_t run = 1;
+        while (i + run < total && lens[i + run] == v) {
             run++;
+        }
         i += run;
         if (v == 0) {
             while (run >= 11) {
-                int r = run > 138 ? 138 : run;
+                size_t r = run > 138 ? 138 : run;
                 out[n++] = (ClToken){18, 7, (uint8_t)(r - 11)};
                 run -= r;
             }
@@ -255,18 +273,20 @@ static size_t code_length_tokens(const uint8_t *lens, int total, ClToken *out)
                 out[n++] = (ClToken){17, 3, (uint8_t)(run - 3)};
                 run = 0;
             }
-            while (run-- > 0)
+            while (run-- > 0) {
                 out[n++] = (ClToken){0, 0, 0};
+            }
         } else {
             out[n++] = (ClToken){(uint16_t)v, 0, 0};
             run--;
             while (run >= 3) {
-                int r = run > 6 ? 6 : run;
+                size_t r = run > 6 ? 6 : run;
                 out[n++] = (ClToken){16, 2, (uint8_t)(r - 3)};
                 run -= r;
             }
-            while (run-- > 0)
+            while (run-- > 0) {
                 out[n++] = (ClToken){(uint16_t)v, 0, 0};
+            }
         }
     }
     return n;
@@ -277,16 +297,18 @@ static void put_stored(BitWriter *w, const uint8_t *raw, size_t rawlen, bool fin
     size_t pos = 0;
     do {
         size_t n = rawlen - pos;
-        if (n > 65535u)
+        if (n > 65535u) {
             n = 65535u;
+        }
         bool last = final && pos + n == rawlen;
         bw_bits(w, last ? 1u : 0u, 1);
         bw_bits(w, 0, 2);
         bw_align(w);
         bw_bits(w, (uint32_t)n, 16);
         bw_bits(w, (uint32_t)(~n & 0xFFFFu), 16);
-        for (size_t i = 0; i < n; ++i)
+        for (size_t i = 0; i < n; ++i) {
             bw_byte(w, raw[pos + i]);
+        }
         pos += n;
     } while (pos < rawlen);
 }
@@ -300,12 +322,14 @@ static void put_tokens(BitWriter *w, const Token *tok, size_t ntok, const uint16
         } else {
             int lc = len_code_of[tok[i].value];
             bw_bits(w, lcode[257 + lc], llen[257 + lc]);
-            if (k_len_extra[lc])
+            if (k_len_extra[lc]) {
                 bw_bits(w, (uint32_t)(tok[i].value - k_len_base[lc]), k_len_extra[lc]);
+            }
             int dc = dist_code_of(tok[i].dist);
             bw_bits(w, dcode[dc], dlen[dc]);
-            if (k_dist_extra[dc])
+            if (k_dist_extra[dc]) {
                 bw_bits(w, (uint32_t)(tok[i].dist - k_dist_base[dc]), k_dist_extra[dc]);
+            }
         }
     }
     bw_bits(w, lcode[256], llen[256]);
@@ -332,15 +356,18 @@ static void write_block(BitWriter *w, const Token *tok, size_t ntok, const uint8
 
     uint8_t fixed_l[288];
     uint8_t fixed_d[30];
-    for (int i = 0; i < 288; ++i)
+    for (int i = 0; i < 288; ++i) {
         fixed_l[i] = (uint8_t)(i < 144 ? 8 : (i < 256 ? 9 : (i < 280 ? 7 : 8)));
+    }
     memset(fixed_d, 5, sizeof fixed_d);
 
     uint64_t fixed_bits = 3 + extra_bits;
-    for (int i = 0; i < 286; ++i)
+    for (int i = 0; i < 286; ++i) {
         fixed_bits += (uint64_t)lfreq[i] * fixed_l[i];
-    for (int i = 0; i < 30; ++i)
+    }
+    for (int i = 0; i < 30; ++i) {
         fixed_bits += (uint64_t)dfreq[i] * 5u;
+    }
 
     ensure_two(lfreq, 286);
     ensure_two(dfreq, 30);
@@ -348,45 +375,54 @@ static void write_block(BitWriter *w, const Token *tok, size_t ntok, const uint8
     uint8_t dyn_d[32] = {0};
     limited_lengths(lfreq, 286, MAX_BITS, dyn_l);
     limited_lengths(dfreq, 30, MAX_BITS, dyn_d);
-    int hlit = 286;
-    while (hlit > 257 && dyn_l[hlit - 1] == 0)
+    unsigned hlit = 286;
+    while (hlit > 257 && dyn_l[hlit - 1] == 0) {
         hlit--;
-    int hdist = 30;
-    while (hdist > 1 && dyn_d[hdist - 1] == 0)
+    }
+    unsigned hdist = 30;
+    while (hdist > 1 && dyn_d[hdist - 1] == 0) {
         hdist--;
+    }
     uint8_t joined[320];
-    memcpy(joined, dyn_l, (size_t)hlit);
-    memcpy(joined + hlit, dyn_d, (size_t)hdist);
+    memcpy(joined, dyn_l, hlit);
+    memcpy(joined + hlit, dyn_d, hdist);
     ClToken cl[320];
     size_t ncl = code_length_tokens(joined, hlit + hdist, cl);
     uint32_t clfreq[19] = {0};
-    for (size_t i = 0; i < ncl; ++i)
+    for (size_t i = 0; i < ncl; ++i) {
         clfreq[cl[i].sym]++;
+    }
     ensure_two(clfreq, 19);
     uint8_t cllen[19];
     limited_lengths(clfreq, 19, MAX_CL_BITS, cllen);
-    int hclen = 19;
-    while (hclen > 4 && cllen[k_cl_order[hclen - 1]] == 0)
+    unsigned hclen = 19;
+    while (hclen > 4 && cllen[k_cl_order[hclen - 1]] == 0) {
         hclen--;
+    }
 
     /* Real counts after the bumps above: only used symbols cost bits. */
     uint64_t dyn_bits = 3 + 5 + 5 + 4 + 3u * (uint64_t)hclen + extra_bits;
-    for (size_t i = 0; i < ncl; ++i)
+    for (size_t i = 0; i < ncl; ++i) {
         dyn_bits += (uint64_t)cllen[cl[i].sym] + cl[i].extra_bits;
+    }
     {
         uint32_t realf[288] = {0};
         for (size_t i = 0; i < ntok; ++i) {
-            if (tok[i].dist == 0)
+            if (tok[i].dist == 0) {
                 realf[tok[i].value]++;
-            else
+            } else {
                 realf[257 + len_code_of[tok[i].value]]++;
+            }
         }
         realf[256] = 1;
-        for (int i = 0; i < 286; ++i)
+        for (int i = 0; i < 286; ++i) {
             dyn_bits += (uint64_t)realf[i] * dyn_l[i];
-        for (size_t i = 0; i < ntok; ++i)
-            if (tok[i].dist)
+        }
+        for (size_t i = 0; i < ntok; ++i) {
+            if (tok[i].dist) {
                 dyn_bits += dyn_d[dist_code_of(tok[i].dist)];
+            }
+        }
     }
 
     uint64_t stored_bits = (uint64_t)rawlen * 8u + 40u * ((rawlen + 65534u) / 65535u + (rawlen == 0));
@@ -412,12 +448,14 @@ static void write_block(BitWriter *w, const Token *tok, size_t ntok, const uint8
     bw_bits(w, (uint32_t)(hlit - 257), 5);
     bw_bits(w, (uint32_t)(hdist - 1), 5);
     bw_bits(w, (uint32_t)(hclen - 4), 4);
-    for (int i = 0; i < hclen; ++i)
+    for (unsigned i = 0; i < hclen; ++i) {
         bw_bits(w, cllen[k_cl_order[i]], 3);
+    }
     for (size_t i = 0; i < ncl; ++i) {
         bw_bits(w, clcode[cl[i].sym], cllen[cl[i].sym]);
-        if (cl[i].extra_bits)
+        if (cl[i].extra_bits) {
             bw_bits(w, cl[i].extra, cl[i].extra_bits);
+        }
     }
     put_tokens(w, tok, ntok, lcode, dyn_l, dcode, dyn_d);
 }
@@ -435,7 +473,7 @@ typedef struct {
 static uint32_t hash3(const uint8_t *p)
 {
     uint32_t v = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
-    return (v * 2654435761u) >> (32 - HASH_BITS);
+    return (v * 2654435761u) >> (32u - (unsigned)HASH_BITS);
 }
 
 static void mf_insert(Matcher *m, size_t p)
@@ -464,28 +502,33 @@ static void mf_find(Matcher *m, size_t p, unsigned prev_len, size_t *out_len, si
     uint32_t cand = m->head[hash3(d + p)];
     while (cand && chain--) {
         size_t c = cand - 1u;
-        if (p - c > WSIZE)
+        if (p - c > WSIZE) {
             break;
+        }
         if (d[c + best] == d[p + best] && d[c] == d[p] && d[c + 1] == d[p + 1]) {
             size_t l = 2;
-            while (l < maxl && d[c + l] == d[p + l])
+            while (l < maxl && d[c + l] == d[p + l]) {
                 l++;
+            }
             if (l > best) {
                 best = l;
                 *out_dist = p - c;
-                if (l >= maxl)
+                if (l >= maxl) {
                     break;
+                }
             }
         }
         uint32_t nx = m->prev[c & WMASK];
-        if (nx == 0 || (size_t)nx - 1u >= c)
+        if (nx == 0 || (size_t)nx - 1u >= c) {
             break;
+        }
         cand = nx;
     }
-    if (best >= MIN_MATCH && !(best == MIN_MATCH && *out_dist > TOO_FAR))
+    if (best >= MIN_MATCH && !(best == MIN_MATCH && *out_dist > TOO_FAR)) {
         *out_len = best;
-    else
+    } else {
         *out_dist = 0;
+    }
     mf_insert(m, p);
 }
 
@@ -511,8 +554,9 @@ static void emit(Encoder *e, uint16_t value, uint16_t dist)
     e->tok[e->ntok].dist = dist;
     e->ntok++;
     e->cover += dist ? value : 1u;
-    if (e->ntok == MAX_TOKENS)
+    if (e->ntok == MAX_TOKENS) {
         flush_block(e, false);
+    }
 }
 
 static bool deflate_raw(const uint8_t *data, size_t n, BitWriter *w)
@@ -554,8 +598,9 @@ static bool deflate_raw(const uint8_t *data, size_t n, BitWriter *w)
         if (len >= MIN_MATCH) {
             emit(&e, (uint16_t)len, (uint16_t)dist);
             size_t q = p + len;
-            while (m.ins < q)
+            while (m.ins < q) {
                 mf_insert(&m, m.ins);
+            }
             p = q;
         } else {
             emit(&e, data[p], 0);
@@ -573,23 +618,27 @@ static bool deflate_raw(const uint8_t *data, size_t n, BitWriter *w)
 
 ShimmyPayloadStatus shimmy_payload_compress(const uint8_t *data, size_t len, uint8_t **out, size_t *out_len)
 {
-    if ((!data && len) || !out || !out_len || len > 0xFFFFFFFEu)
+    if ((!data && len) || !out || !out_len || len > 0xFFFFFFFEu) {
         return SHIMMY_PAYLOAD_ERR_ARG;
+    }
     *out = NULL;
     *out_len = 0;
     BitWriter w = {NULL, 0, 0, 0, 0, false};
     static const uint8_t header[10] = {0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 2, 3};
-    for (size_t i = 0; i < sizeof header; ++i)
+    for (size_t i = 0; i < sizeof header; ++i) {
         bw_byte(&w, header[i]);
+    }
     if (!deflate_raw(data, len, &w)) {
         free(w.data);
         return SHIMMY_PAYLOAD_ERR_NOMEM;
     }
     uint32_t crc = shimmy_crc32(0, data, len);
-    for (int i = 0; i < 4; ++i)
-        bw_byte(&w, (uint8_t)(crc >> (8 * i)));
-    for (int i = 0; i < 4; ++i)
-        bw_byte(&w, (uint8_t)((uint32_t)len >> (8 * i)));
+    for (int i = 0; i < 4; ++i) {
+        bw_byte(&w, (uint8_t)(crc >> (8u * (unsigned)i)));
+    }
+    for (int i = 0; i < 4; ++i) {
+        bw_byte(&w, (uint8_t)((uint32_t)len >> (8u * (unsigned)i)));
+    }
     if (w.oom) {
         free(w.data);
         return SHIMMY_PAYLOAD_ERR_NOMEM;

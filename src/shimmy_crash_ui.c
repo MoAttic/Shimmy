@@ -7,6 +7,7 @@
 #include "shimmy_crash_internal.h"
 #include "shimmy_crash_ui.h"
 #include "shimmy_fs.h"
+#include "shimmy_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,10 +17,12 @@
 
 static const char *pick(const char *a, const char *b, const char *fallback)
 {
-    if (a && a[0])
+    if (a && a[0]) {
         return a;
-    if (b && b[0])
+    }
+    if (b && b[0]) {
         return b;
+    }
     return fallback;
 }
 
@@ -30,36 +33,36 @@ static ShimmyDialogAfter crash_on_button(ShimmyDialogModel *m, int id, ShimmyDia
     switch (id) {
     case SHIMMY_CRASH_BTN_COPY:
         if (shimmy_dialog_copy_text(host, d->report)) {
-            snprintf(m->status, sizeof m->status, "Report copied to the clipboard.");
+            shimmy_format_clip(m->status, sizeof m->status, "Report copied to the clipboard.");
         } else {
-            snprintf(m->status, sizeof m->status, "The clipboard is not available. The report is in %.200s",
-                     d->bundle.report_path);
+            shimmy_format_clip(m->status, sizeof m->status, "The clipboard is not available. The report is in %.200s",
+                               d->bundle.report_path);
             m->status_is_error = true;
         }
         return SHIMMY_DIALOG_KEEP_OPEN;
     case SHIMMY_CRASH_BTN_OPEN_FOLDER:
         if (shimmy_dialog_open_folder(host, d->bundle.dir)) {
-            snprintf(m->status, sizeof m->status, "Opened the crash folder.");
+            shimmy_format_clip(m->status, sizeof m->status, "Opened the crash folder.");
         } else {
-            snprintf(m->status, sizeof m->status, "Cannot open the folder. It is %.200s", d->bundle.dir);
+            shimmy_format_clip(m->status, sizeof m->status, "Cannot open the folder. It is %.200s", d->bundle.dir);
             m->status_is_error = true;
         }
         return SHIMMY_DIALOG_KEEP_OPEN;
     case SHIMMY_CRASH_BTN_REPORT_ISSUE: {
         if (!d->issue_link[0]) {
-            snprintf(m->status, sizeof m->status, "This game has no issue page.");
+            shimmy_format_clip(m->status, sizeof m->status, "This game has no issue page.");
             m->status_is_error = true;
             return SHIMMY_DIALOG_KEEP_OPEN;
         }
         /* The link carries a short body. The full report goes on the clipboard to paste. */
         bool copied = shimmy_dialog_copy_text(host, d->report);
         if (shimmy_dialog_open_url(host, d->issue_link)) {
-            snprintf(m->status, sizeof m->status, "%s",
-                     copied ? "Issue page opened. The full report is on the clipboard."
+            shimmy_format_clip(m->status, sizeof m->status, "%s",
+                               copied ? "Issue page opened. The full report is on the clipboard."
                             : "Issue page opened. Paste the report from report.txt.");
         } else {
-            snprintf(m->status, sizeof m->status, "Cannot open the browser. The issue page is %.180s",
-                     d->desc && d->desc->issue_url ? d->desc->issue_url : "");
+            shimmy_format_clip(m->status, sizeof m->status, "Cannot open the browser. The issue page is %.180s",
+                               d->desc && d->desc->issue_url ? d->desc->issue_url : "");
             m->status_is_error = true;
         }
         return SHIMMY_DIALOG_KEEP_OPEN;
@@ -90,11 +93,11 @@ void shimmy_crash_dialog_init(ShimmyCrashDialog *d,
     m->desc = desc;
     m->userdata = d;
     m->on_button = crash_on_button;
-    snprintf(m->window_title, sizeof m->window_title, "%.120s Crash Report", title);
-    snprintf(m->caption, sizeof m->caption, "Crash Report");
-    snprintf(m->heading, sizeof m->heading, "%.120s closed unexpectedly", title);
-    snprintf(m->summary, sizeof m->summary, "The game stopped with %.64s. A report was saved on this computer.",
-             what[0] ? what : "an error");
+    shimmy_format_clip(m->window_title, sizeof m->window_title, "%.120s Crash Report", title);
+    shimmy_format_clip(m->caption, sizeof m->caption, "Crash Report");
+    shimmy_format_clip(m->heading, sizeof m->heading, "%.120s closed unexpectedly", title);
+    shimmy_format_clip(m->summary, sizeof m->summary, "The game stopped with %.64s. A report was saved on this computer.",
+                       what[0] ? what : "an error");
     m->plain = true;
     m->body = d->report;
     bool has_issue = d->issue_link[0] != '\0';
@@ -112,13 +115,16 @@ void shimmy_crash_dialog_init(ShimmyCrashDialog *d,
 
 int shimmy_crash_show_report(const ShimmyGameDescriptor *desc, const ShimmyCrashBundle *bundle)
 {
-    if (!bundle)
+    if (!bundle) {
         return 1;
+    }
     char *report = (char *)malloc(SHIMMY_CRASH_REPORT_MAX + SHIMMY_CRASH_LOG_TAIL_MAX);
-    if (!report)
+    if (!report) {
         return 1;
-    if (shimmy_fs_read_text(bundle->report_path, report, SHIMMY_CRASH_REPORT_MAX + SHIMMY_CRASH_LOG_TAIL_MAX) <= 0)
+    }
+    if (shimmy_fs_read_text(bundle->report_path, report, SHIMMY_CRASH_REPORT_MAX + SHIMMY_CRASH_LOG_TAIL_MAX) <= 0) {
         shimmy_crash_format_report(&bundle->record, desc, NULL, report, SHIMMY_CRASH_REPORT_MAX);
+    }
     ShimmyCrashDialog *d = (ShimmyCrashDialog *)malloc(sizeof *d);
     ShimmyDialogModel m;
     int rc = 1;
@@ -127,8 +133,9 @@ int shimmy_crash_show_report(const ShimmyGameDescriptor *desc, const ShimmyCrash
         rc = shimmy_dialog_run(&m);
         free(d);
     }
-    if (rc != 0)
-        fprintf(stderr, "the crash report is in %s\n", bundle->dir);
+    if (rc != 0) {
+        (void)fprintf(stderr, "the crash report is in %s\n", bundle->dir);
+    }
     free(report);
     return rc;
 }

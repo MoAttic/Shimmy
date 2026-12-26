@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: MIT */
 /* Linux session for the shared crash report and uninstall dialog. It runs on the same backends as
  * the wizard: native Wayland first, X11 through libX11.so.6 only when Wayland fails. */
-#define _GNU_SOURCE
 
 #include "shimmy/dialog.h"
 #include "shimmy/linux_backend.h"
 #include "shimmy/render.h"
 #include "shimmy_linux_internal.h"
 #include "shimmy_portal.h"
+#include "shimmy_format.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -21,7 +21,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-extern char **environ;
 
 #define DIALOG_W SHIMMY_DEFAULT_WIDTH
 #define DIALOG_H SHIMMY_DEFAULT_HEIGHT
@@ -60,15 +59,22 @@ static void *reap_child(void *arg)
  * never waits on it. */
 static bool spawn_xdg_open(const char *target, char *err, size_t err_cap)
 {
-    char *argv[] = {(char *)"xdg-open", (char *)target, NULL};
+    static char program[] = "xdg-open";
+    char *address = strdup(target);
+    if (!address) {
+        shimmy_format_clip(err, err_cap, "xdg-open could not start: out of memory");
+        return false;
+    }
+    char *argv[] = {program, address, NULL};
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
     pid_t pid = 0;
     int rc = posix_spawnp(&pid, "xdg-open", NULL, &attr, argv, environ);
     posix_spawnattr_destroy(&attr);
+    free(address);
     if (rc != 0) {
-        snprintf(err, err_cap, "xdg-open could not start: %s", strerror(rc));
+        shimmy_format_clip(err, err_cap, "xdg-open could not start: %s", strerror(rc));
         return false;
     }
     pthread_t t;
@@ -92,17 +98,21 @@ void shimmy_linux_set_opener(ShimmyLinuxOpenFn opener)
 
 bool shimmy_linux_open(const char *parent_handle, const char *target, bool folder, char *err, size_t err_cap)
 {
-    if (g_opener)
+    if (g_opener) {
         return g_opener(parent_handle, target, folder, err, err_cap);
+    }
     char cause[512];
     cause[0] = '\0';
-    if (shimmy_portal_open(parent_handle, target, folder, cause, sizeof cause) == SHIMMY_PORTAL_CHOSEN)
+    if (shimmy_portal_open(parent_handle, target, folder, cause, sizeof cause) == SHIMMY_PORTAL_CHOSEN) {
         return true;
-    if (spawn_xdg_open(target, err, err_cap))
+    }
+    if (spawn_xdg_open(target, err, err_cap)) {
         return true;
+    }
     size_t used = strlen(err ? err : "");
-    if (err && used + 2 < err_cap && cause[0])
-        snprintf(err + used, err_cap - used, ". %s", cause);
+    if (err && used + 2 < err_cap && cause[0]) {
+        shimmy_format_clip(err + used, err_cap - used, ". %s", cause);
+    }
     return false;
 }
 
@@ -112,11 +122,11 @@ static bool host_copy(ShimmyDialogHost *host, const char *text)
     char err[256];
     err[0] = '\0';
     if (!s->be->set_clipboard) {
-        fprintf(stderr, "the %s backend has no clipboard\n", s->be->name);
+        (void)fprintf(stderr, "the %s backend has no clipboard\n", s->be->name);
         return false;
     }
     if (!s->be->set_clipboard(s->win, text, err, sizeof err)) {
-        fprintf(stderr, "clipboard: %s\n", err);
+        (void)fprintf(stderr, "clipboard: %s\n", err);
         return false;
     }
     return true;
@@ -126,13 +136,15 @@ static bool host_open(DialogSession *s, const char *target, bool folder)
 {
     char parent[256];
     parent[0] = '\0';
-    if (s->be->parent_handle && !s->be->parent_handle(s->win, parent, sizeof parent))
+    if (s->be->parent_handle && !s->be->parent_handle(s->win, parent, sizeof parent)) {
         parent[0] = '\0';
+    }
     char err[768];
     err[0] = '\0';
-    if (shimmy_linux_open(parent, target, folder, err, sizeof err))
+    if (shimmy_linux_open(parent, target, folder, err, sizeof err)) {
         return true;
-    fprintf(stderr, "%s\n", err);
+    }
+    (void)fprintf(stderr, "%s\n", err);
     return false;
 }
 
@@ -151,15 +163,17 @@ static bool host_open_url(ShimmyDialogHost *host, const char *url)
 static void notify(DialogSession *s)
 {
     uint8_t b = 1;
-    if (s->pipefd[1] >= 0 && write(s->pipefd[1], &b, 1) < 0)
+    if (s->pipefd[1] >= 0 && write(s->pipefd[1], &b, 1) < 0) {
         (void)errno;
+    }
 }
 
 static void *worker_main(void *arg)
 {
     DialogSession *s = (DialogSession *)arg;
-    if (s->m->work)
+    if (s->m->work) {
         s->m->work(s->m);
+    }
     pthread_mutex_lock(&s->mu);
     s->worker_done = true;
     pthread_mutex_unlock(&s->mu);
@@ -170,8 +184,9 @@ static void *worker_main(void *arg)
 static void press_button(DialogSession *s, int index)
 {
     ShimmyDialogModel *m = s->m;
-    if (m->busy || index < 0 || (size_t)index >= m->button_count || !m->buttons[index].enabled)
+    if (m->busy || index < 0 || (size_t)index >= m->button_count || !m->buttons[index].enabled) {
         return;
+    }
     ShimmyDialogAfter after = m->on_button ? m->on_button(m, m->buttons[index].id, &s->host) : SHIMMY_DIALOG_CLOSE;
     if (after == SHIMMY_DIALOG_CLOSE) {
         s->running = false;
@@ -183,8 +198,9 @@ static void press_button(DialogSession *s, int index)
         } else {
             m->work(m);
             m->busy = false;
-            if (m->work_done)
+            if (m->work_done) {
                 m->work_done(m);
+            }
         }
     }
     s->dirty = true;
@@ -192,17 +208,20 @@ static void press_button(DialogSession *s, int index)
 
 static int primary_index(const ShimmyDialogModel *m)
 {
-    for (size_t i = 0; i < m->button_count; ++i)
-        if (m->buttons[i].primary)
+    for (size_t i = 0; i < m->button_count; ++i) {
+        if (m->buttons[i].primary) {
             return (int)i;
+        }
+    }
     return -1;
 }
 
 static void scroll_body(DialogSession *s, int delta)
 {
     int max = s->layout.body_total_lines - s->layout.body_visible_lines;
-    if (max < 0)
+    if (max < 0) {
         max = 0;
+    }
     int next = s->scroll + delta;
     next = next < 0 ? 0 : (next > max ? max : next);
     if (next != s->scroll) {
@@ -215,32 +234,36 @@ static void on_event(void *userdata, const ShimmyLinuxEvent *ev)
 {
     DialogSession *s = (DialogSession *)userdata;
     if (ev->type == SHIMMY_LEV_CLOSE) {
-        if (!s->m->busy)
+        if (!s->m->busy) {
             s->running = false;
+        }
         return;
     }
     if (ev->type == SHIMMY_LEV_EXPOSE) {
         s->dirty = true;
         return;
     }
-    if (!s->win)
+    if (!s->win) {
         return;
+    }
     switch (ev->type) {
     case SHIMMY_LEV_POINTER_MOTION: {
         ShimmyDialogHit h = shimmy_dialog_hit_test(&s->layout, ev->x, ev->y);
         if (h.kind != s->hovered.kind || h.index != s->hovered.index) {
             bool was_badge = s->hovered.kind == SHIMMY_DIALOG_HIT_LINK;
             bool on_badge = h.kind == SHIMMY_DIALOG_HIT_LINK;
-            if (was_badge != on_badge && s->be->set_pointer_hand)
+            if (was_badge != on_badge && s->be->set_pointer_hand) {
                 s->be->set_pointer_hand(s->win, on_badge);
+            }
             s->hovered = h;
             s->dirty = true;
         }
         break;
     }
     case SHIMMY_LEV_POINTER_BUTTON: {
-        if (ev->button != SHIMMY_BUTTON_PRIMARY)
+        if (ev->button != SHIMMY_BUTTON_PRIMARY) {
             break;
+        }
         ShimmyDialogHit h = shimmy_dialog_hit_test(&s->layout, ev->x, ev->y);
         if (h.kind == SHIMMY_DIALOG_HIT_BUTTON && h.enabled) {
             press_button(s, h.index);
@@ -251,8 +274,9 @@ static void on_event(void *userdata, const ShimmyLinuxEvent *ev)
             if (s->m->choice != h.index) {
                 s->m->choice = h.index;
                 s->scroll = 0;
-                if (s->m->on_choice)
+                if (s->m->on_choice) {
                     s->m->on_choice(s->m);
+                }
             }
             s->dirty = true;
         } else if (h.kind == 0 && s->be->begin_move) {
@@ -264,15 +288,19 @@ static void on_event(void *userdata, const ShimmyLinuxEvent *ev)
         scroll_body(s, ev->scroll * 3);
         break;
     case SHIMMY_LEV_KEY:
-        if (ev->key == SHIMMY_KEY_ESCAPE && !s->m->busy)
+        if (ev->key == SHIMMY_KEY_ESCAPE && !s->m->busy) {
             s->running = false;
-        else if (ev->key == SHIMMY_KEY_RETURN)
+        } else if (ev->key == SHIMMY_KEY_RETURN) {
             press_button(s, primary_index(s->m));
-        else if (ev->key == SHIMMY_KEY_UP)
+        } else if (ev->key == SHIMMY_KEY_UP) {
             scroll_body(s, -1);
-        else if (ev->key == SHIMMY_KEY_DOWN)
+        } else if (ev->key == SHIMMY_KEY_DOWN) {
             scroll_body(s, 1);
+        }
         break;
+    case SHIMMY_LEV_CLOSE:
+    case SHIMMY_LEV_EXPOSE:
+    case SHIMMY_LEV_TEXT:
     default:
         break;
     }
@@ -290,8 +318,9 @@ static void drain(DialogSession *s)
         pthread_join(s->worker, NULL);
         s->worker_active = false;
         s->m->busy = false;
-        if (s->m->work_done)
+        if (s->m->work_done) {
             s->m->work_done(s->m);
+        }
     }
     s->dirty = true;
 }
@@ -299,8 +328,9 @@ static void drain(DialogSession *s)
 static bool wait_and_dispatch(DialogSession *s)
 {
     ShimmyLinuxWait w = s->be->prepare_wait(s->win);
-    if (w == SHIMMY_WAIT_ERROR)
+    if (w == SHIMMY_WAIT_ERROR) {
         return false;
+    }
     struct pollfd fds[2];
     fds[0].fd = s->be->wait_fd(s->win);
     fds[0].events = POLLIN;
@@ -309,26 +339,34 @@ static bool wait_and_dispatch(DialogSession *s)
     fds[1].events = POLLIN;
     fds[1].revents = 0;
     int rc = poll(fds, 2, (w == SHIMMY_WAIT_READY) ? 0 : -1);
-    if (rc < 0 && errno != EINTR)
+    if (rc < 0 && errno != EINTR) {
         return false;
-    if (rc > 0 && (fds[1].revents & POLLIN))
+    }
+    if (rc > 0 && ((unsigned)fds[1].revents & (unsigned)POLLIN)) {
         drain(s);
-    if (rc > 0 && (fds[0].revents & (POLLERR | POLLHUP)) && !(fds[0].revents & POLLIN))
+    }
+    if (rc > 0 && ((unsigned)fds[0].revents & ((unsigned)POLLERR | (unsigned)POLLHUP)) &&
+            !((unsigned)fds[0].revents & (unsigned)POLLIN)) {
         return false;
+    }
     return s->be->dispatch(s->win);
 }
 
 static void session_free(DialogSession *s)
 {
-    if (s->worker_active)
+    if (s->worker_active) {
         pthread_join(s->worker, NULL);
+    }
     pthread_mutex_destroy(&s->mu);
-    if (s->pipefd[0] >= 0)
+    if (s->pipefd[0] >= 0) {
         close(s->pipefd[0]);
-    if (s->pipefd[1] >= 0)
+    }
+    if (s->pipefd[1] >= 0) {
         close(s->pipefd[1]);
-    if (s->rctx)
+    }
+    if (s->rctx) {
         shimmy_render_destroy(s->rctx);
+    }
     free(s->rgba);
     free(s);
 }
@@ -341,12 +379,12 @@ int shimmy_linux_dialog_session_run(ShimmyDialogModel *m,
 {
     *opened = false;
     if (!m || !backend) {
-        snprintf(err, err_cap, "dialog: missing model or backend");
+        shimmy_format_clip(err, err_cap, "dialog: missing model or backend");
         return 1;
     }
     DialogSession *s = (DialogSession *)calloc(1, sizeof *s);
     if (!s) {
-        snprintf(err, err_cap, "dialog: out of memory");
+        shimmy_format_clip(err, err_cap, "dialog: out of memory");
         return 1;
     }
     s->m = m;
@@ -360,7 +398,7 @@ int shimmy_linux_dialog_session_run(ShimmyDialogModel *m,
     pthread_mutex_init(&s->mu, NULL);
     s->rgba = (uint8_t *)calloc((size_t)DIALOG_W * DIALOG_H * 4u, 1);
     if (!s->rgba || !shimmy_linux_notify_pipe(s->pipefd)) {
-        snprintf(err, err_cap, "dialog: cannot allocate frame or pipe");
+        shimmy_format_clip(err, err_cap, "dialog: cannot allocate frame or pipe");
         session_free(s);
         return 1;
     }
@@ -370,7 +408,7 @@ int shimmy_linux_dialog_session_run(ShimmyDialogModel *m,
         return 1;
     }
     char app_id[160];
-    snprintf(app_id, sizeof app_id, "%s-dialog", (m->desc && m->desc->id && m->desc->id[0]) ? m->desc->id : "game");
+    shimmy_format_clip(app_id, sizeof app_id, "%s-dialog", (m->desc && m->desc->id && m->desc->id[0]) ? m->desc->id : "game");
     s->running = true;
     s->dirty = true;
     ShimmyLinuxWindowConfig cfg = {m->window_title[0] ? m->window_title : shimmy_display_title(m->desc), app_id, DIALOG_W, DIALOG_H,
@@ -387,13 +425,13 @@ int shimmy_linux_dialog_session_run(ShimmyDialogModel *m,
             s->dirty = false;
             if (!shimmy_render_dialog(s->rctx, m, &s->hovered, s->scroll, s->rgba, DIALOG_W, DIALOG_H, &s->layout) ||
                 !backend->present(s->win, s->rgba, DIALOG_W, DIALOG_H)) {
-                snprintf(err, err_cap, "cannot present a frame");
+                shimmy_format_clip(err, err_cap, "cannot present a frame");
                 rc = 1;
                 break;
             }
         }
         if (!wait_and_dispatch(s)) {
-            snprintf(err, err_cap, "display connection lost");
+            shimmy_format_clip(err, err_cap, "display connection lost");
             rc = 1;
             break;
         }
@@ -402,8 +440,9 @@ int shimmy_linux_dialog_session_run(ShimmyDialogModel *m,
         pthread_join(s->worker, NULL);
         s->worker_active = false;
         m->busy = false;
-        if (m->work_done)
+        if (m->work_done) {
             m->work_done(m);
+        }
     }
     backend->close(s->win);
     s->win = NULL;
@@ -435,7 +474,8 @@ int shimmy_dialog_run(ShimmyDialogModel *m)
     char err[2304];
     err[0] = '\0';
     int rc = shimmy_linux_dialog_run_with(m, cands, n, NULL, 0, err, sizeof err);
-    if (rc != 0 && err[0])
-        fprintf(stderr, "%s\n", err);
+    if (rc != 0 && err[0]) {
+        (void)fprintf(stderr, "%s\n", err);
+    }
     return rc;
 }
