@@ -309,6 +309,13 @@ include(cmake/ShimmyPortableArchive.cmake)
 
 include(CTest)
 if(BUILD_TESTING)
+    # The MoTech guard reads the source tree and fails on any finding above tools/guard_clean.baseline.
+    # It runs on the build machine, so a cross build and a build inside a game leave it out.
+    if(PROJECT_IS_TOP_LEVEL AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
+        add_custom_target(shimmy_guard ALL DEPENDS motech_guard)
+        motech_enable_guardrails(CONFIG ${PROJECT_SOURCE_DIR}/tools/motech_guard.cfg)
+    endif()
+
     # A unit test touches no disk, process or display, so a tenth of a second is plenty. A sanitizer
     # makes a program many times slower, so there the limit of the test preset applies.
     function(shimmy_unit_test test_name)

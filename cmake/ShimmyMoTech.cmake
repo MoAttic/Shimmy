@@ -15,7 +15,7 @@ if(NOT TARGET motech_prompt)
     endif()
     FetchContent_Declare(motech
         GIT_REPOSITORY https://github.com/MoAttic/MoTech.git
-        GIT_TAG 23d00007a6aa800201013a0ccdac89b71402ee18
+        GIT_TAG f88b26039217dd9a221a99e058a0ce70940b0a7d
         ${shimmy_motech_project}
         EXCLUDE_FROM_ALL)
     FetchContent_MakeAvailable(motech)
