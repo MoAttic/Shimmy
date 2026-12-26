@@ -168,8 +168,6 @@ int main(void) {
         CHECK(shimmy_audio_open(&audio, (SDL_AudioSpec){SDL_AUDIO_F32, 2, 48000}));
         shimmy_input_open(&input);
     }
-    ShimmyClock clock = {10, 0};
-    CHECK(shimmy_clock_advance(&clock, 25) == 2);
     shimmy_clock_run(frame, NULL);
     return 0;
 }

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* The parts of the runtime that need no device: clock steps, input events and settings in a memory
+/* The parts of the runtime that need no device: input events and settings in a memory
  * stream. integration/test_runtime.c runs video, audio, gamepads and files on SDL. */
 #include "shimmy/runtime.h"
 #include "must_format.h"
@@ -16,14 +16,6 @@
             exit(1);                                                                               \
         }                                                                                          \
     } while (0)
-
-static void timing(void) {
-    ShimmyClock c = {10, 0};
-    CHECK(shimmy_clock_advance(&c, 26) == 2 && c.remainder == 6);
-    CHECK(shimmy_clock_advance(&c, 4) == 1 && !c.remainder);
-    ShimmyClock stopped = {0, 0};
-    CHECK(shimmy_clock_advance(&stopped, 26) == 0);
-}
 
 static void input(void) {
     ShimmyInput in = {0};
@@ -137,7 +129,6 @@ static void config(void) {
 #endif
 
 int main(void) {
-    timing();
     input();
     motion();
     touches();

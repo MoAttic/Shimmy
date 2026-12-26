@@ -55,7 +55,7 @@ if(SHIMMY_BUILD_RUNTIME)
     add_library(shimmy_runtime STATIC
         runtime/src/video.c runtime/src/audio.c runtime/src/input.c
         runtime/src/clock.c runtime/src/files.c runtime/src/config.c
-        runtime/src/cpu_budget.c runtime/src/ui_layout.c)
+        runtime/src/cpu_budget.c)
     if(UNIX)
         target_link_libraries(shimmy_runtime PUBLIC m)
     endif()
@@ -480,15 +480,6 @@ if(BUILD_TESTING)
     endforeach()
     shimmy_unit_test(test_shimmy_runtime_cpu)
     set_tests_properties(integration_cpu_probe PROPERTIES LABELS integration)
-    # The layout math is pure C11, so its test compiles the source directly with no SDL.
-    add_executable(test_shimmy_ui_layout tests/test_shimmy_ui_layout.c runtime/src/ui_layout.c)
-    target_include_directories(test_shimmy_ui_layout PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-    if(UNIX)
-        target_link_libraries(test_shimmy_ui_layout PRIVATE m)
-    endif()
-    shimmy_warnings(test_shimmy_ui_layout)
-    add_test(NAME test_shimmy_ui_layout COMMAND test_shimmy_ui_layout)
-    shimmy_unit_test(test_shimmy_ui_layout)
     shimmy_add_c_test(test_shimmy_paths tests/test_shimmy_paths.c)
     if(UNIX)
         # The manifest test writes its paths with '/', and the archive test drives a shell.

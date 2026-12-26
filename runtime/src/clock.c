@@ -6,22 +6,6 @@
 
 uint64_t shimmy_clock_now(void) { return SDL_GetTicksNS(); }
 
-uint64_t shimmy_clock_advance(ShimmyClock *clock, uint64_t elapsed) {
-    if (!clock->step) {
-        return 0;
-    }
-    uint64_t count = elapsed / clock->step;
-    uint64_t tail = elapsed % clock->step;
-    uint64_t left = clock->step - clock->remainder;
-    if (tail >= left) {
-        count++;
-        clock->remainder = tail - left;
-    } else {
-        clock->remainder += tail;
-    }
-    return count;
-}
-
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 

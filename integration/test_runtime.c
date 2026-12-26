@@ -143,9 +143,6 @@ static void identities(void) {
 }
 
 static void timing(void) {
-    ShimmyClock c = {10, 0};
-    CHECK(shimmy_clock_advance(&c, 26) == 2 && c.remainder == 6);
-    CHECK(shimmy_clock_advance(&c, 4) == 1 && !c.remainder);
     uint64_t end = shimmy_clock_now() + 1000000;
     shimmy_clock_sleep(end);
     CHECK(shimmy_clock_now() >= end);
