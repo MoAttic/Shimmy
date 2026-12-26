@@ -11,7 +11,7 @@ The shared installer, crash reporter and runtime for our game ports.
 
 ## Features
 
-- **Platforms**: **Linux**, **Windows**, **Android**, and **WebAssembly**.
+- **Platforms**: **Linux**, **Windows**, **Android**, and **Web**.
 - One setup wizard, [installed or portable](docs/InstallersAndPortable.md).
 - Crash reports on every platform.
 - Video, audio, input, clock, files and settings on SDL3.
