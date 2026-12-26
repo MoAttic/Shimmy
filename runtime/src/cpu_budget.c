@@ -17,21 +17,42 @@
 #include <windows.h>
 #else
 #include <unistd.h>
-#if (defined(__linux__) || defined(__ANDROID__)) && !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__)
+#if defined(__linux__) || defined(__ANDROID__)
+#define SHIMMY_HAS_AFFINITY 1
 #include <sched.h>
+#endif
 #endif
 #endif
 
 /* ---- Pure parsing and calculation helpers ---- */
 
+/** Numeric bounds of the parsers and the worker computation. */
+enum { DECIMAL_BASE = 10, WIN32_CPU_RATE_FULL = 10000, WORKER_TEXT_BYTES = 16 };
+
+/* Larger budgets are cut here so the conversion to int stays defined. */
+static const double WORKER_CLAMP_CPUS = 1000000.0;
+
+/* cpu.max writes this word for an uncapped group, and cgroup v1 names its controller cpu. */
+static const char CPU_MAX_UNCAPPED[] = "max";
+static const char CPU_CONTROLLER[] = "cpu";
+
+/** Tells whether a character separates or ends a token. */
+static bool is_blank(char c)
+{
+    return c != '\0' && strchr(" \t\r\n", c) != NULL;
+}
+
+/** Steps over the blanks before a token. */
 static const char *skip_ws(const char *p)
 {
-    while (p && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) {
+    while (p && is_blank(*p)) {
         ++p;
     }
     return p;
 }
 
+/** Reads one signed decimal token that ends at a blank or the end. */
 static bool parse_i64_token(const char *s, int64_t *out, const char **end_out)
 {
     if (!s) {
@@ -46,11 +67,11 @@ static bool parse_i64_token(const char *s, int64_t *out, const char **end_out)
     }
     errno = 0;
     char *end = NULL;
-    long long v = strtoll(s, &end, 10);
+    long long v = strtoll(s, &end, DECIMAL_BASE);
     if (errno != 0 || end == s) {
         return false;
     }
-    if (*end != '\0' && *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n') {
+    if (*end != '\0' && !is_blank(*end)) {
         return false;
     }
     *out = (int64_t)v;
@@ -60,14 +81,23 @@ static bool parse_i64_token(const char *s, int64_t *out, const char **end_out)
     return true;
 }
 
+/** Tells whether cpu.max text starts with the word for no cap. */
+static bool is_uncapped(const char *p)
+{
+    size_t len = sizeof CPU_MAX_UNCAPPED - 1;
+    if (strncmp(p, CPU_MAX_UNCAPPED, len) != 0) {
+        return false;
+    }
+    return p[len] == '\0' || is_blank(p[len]);
+}
+
 bool shimmy_runtime_parse_cgroup_v2_cpu_max(const char *text, double *out_cpus)
 {
     if (!text || !out_cpus) {
         return false;
     }
     const char *p = skip_ws(text);
-    if (strncmp(p, "max", 3) == 0 &&
-        (p[3] == '\0' || p[3] == ' ' || p[3] == '\t' || p[3] == '\r' || p[3] == '\n')) {
+    if (is_uncapped(p)) {
         return false;
     }
     int64_t quota = 0;
@@ -108,6 +138,7 @@ bool shimmy_runtime_parse_cgroup_v1_quota(const char *quota_text,
     return *out_cpus > 0.0;
 }
 
+/** Looks for the cpu controller in a comma separated list. */
 static bool controllers_include_cpu(const char *list, size_t len)
 {
     size_t pos = 0;
@@ -117,7 +148,8 @@ static bool controllers_include_cpu(const char *list, size_t len)
             ++pos;
         }
         size_t tok_len = pos - start;
-        if (tok_len == 3 && memcmp(list + start, "cpu", 3) == 0) {
+        size_t want = sizeof CPU_CONTROLLER - 1;
+        if (tok_len == want && memcmp(list + start, CPU_CONTROLLER, want) == 0) {
             return true;
         }
         if (pos < len && list[pos] == ',') {
@@ -127,10 +159,10 @@ static bool controllers_include_cpu(const char *list, size_t len)
     return false;
 }
 
-/* A path that does not fit reads as empty, since a cut path names another cgroup. */
+/** A path that does not fit reads as empty, since a cut path names another cgroup. */
 static void copy_rel_path(char *dst, size_t cap, const char *src, size_t len)
 {
-    while (len > 0 && (src[len - 1] == '\r' || src[len - 1] == '\n' || src[len - 1] == ' ' || src[len - 1] == '\t')) {
+    while (len > 0 && is_blank(src[len - 1])) {
         --len;
     }
     if (len >= cap) {
@@ -140,57 +172,102 @@ static void copy_rel_path(char *dst, size_t cap, const char *src, size_t len)
     dst[len] = '\0';
 }
 
+/** The controller list and path fields of one /proc/self/cgroup line. */
+typedef struct {
+    size_t id_len;
+    const char *ctrl;
+    size_t ctrl_len;
+    const char *path;
+    size_t path_len;
+} CgroupLine;
+
+/** The output buffers of the two cgroup paths and which of them a line filled. */
+typedef struct {
+    char *v2_rel;
+    size_t v2_cap;
+    char *v1_rel;
+    size_t v1_cap;
+    bool found_v2;
+    bool found_v1;
+} CgroupPaths;
+
+/** Splits an id:controllers:path line, or returns false without both colons. */
+static bool split_cgroup_line(const char *p, size_t len, CgroupLine *out)
+{
+    const char *c1 = memchr(p, ':', len);
+    if (!c1) {
+        return false;
+    }
+    size_t rem1 = len - (size_t)(c1 - p) - 1;
+    const char *c2 = memchr(c1 + 1, ':', rem1);
+    if (!c2) {
+        return false;
+    }
+    out->id_len = (size_t)(c1 - p);
+    out->ctrl = c1 + 1;
+    out->ctrl_len = (size_t)(c2 - out->ctrl);
+    out->path = c2 + 1;
+    out->path_len = len - (size_t)(out->path - p);
+    return true;
+}
+
+/** Empties an output path buffer that the caller supplied. */
+static void clear_rel_path(char *out, size_t cap)
+{
+    if (out && cap > 0) {
+        out[0] = '\0';
+    }
+}
+
+/** Copies the path of a line into an output buffer that the caller supplied. */
+static void take_rel_path(char *out, size_t cap, const CgroupLine *line)
+{
+    if (out && cap > 0) {
+        copy_rel_path(out, cap, line->path, line->path_len);
+    }
+}
+
+/** Keeps the first cgroup v2 path and the first cgroup v1 cpu path. */
+static void take_cgroup_line(CgroupPaths *paths, const char *p, size_t len)
+{
+    CgroupLine line;
+    if (!split_cgroup_line(p, len, &line)) {
+        return;
+    }
+    bool unified = line.id_len == 1 && p[0] == '0' && line.ctrl_len == 0;
+    if (!paths->found_v2 && unified) {
+        take_rel_path(paths->v2_rel, paths->v2_cap, &line);
+        paths->found_v2 = true;
+    } else if (!paths->found_v1 && line.ctrl_len > 0 && controllers_include_cpu(line.ctrl, line.ctrl_len)) {
+        take_rel_path(paths->v1_rel, paths->v1_cap, &line);
+        paths->found_v1 = true;
+    }
+}
+
 bool shimmy_runtime_parse_proc_cgroup_path(const char *proc_self_cgroup,
                                            char *out_v2_rel,
                                            size_t v2_cap,
                                            char *out_v1_cpu_rel,
                                            size_t v1_cap)
 {
-    if (out_v2_rel && v2_cap > 0) {
-        out_v2_rel[0] = '\0';
-    }
-    if (out_v1_cpu_rel && v1_cap > 0) {
-        out_v1_cpu_rel[0] = '\0';
-    }
+    clear_rel_path(out_v2_rel, v2_cap);
+    clear_rel_path(out_v1_cpu_rel, v1_cap);
     if (!proc_self_cgroup) {
         return false;
     }
 
-    bool found_v2 = false;
-    bool found_v1 = false;
+    CgroupPaths paths = {out_v2_rel, v2_cap, out_v1_cpu_rel, v1_cap, false, false};
     const char *p = proc_self_cgroup;
     while (*p) {
         const char *eol = strchr(p, '\n');
         size_t len = eol ? (size_t)(eol - p) : strlen(p);
-        const char *c1 = memchr(p, ':', len);
-        if (c1) {
-            size_t rem1 = len - (size_t)(c1 - p) - 1;
-            const char *c2 = memchr(c1 + 1, ':', rem1);
-            if (c2) {
-                size_t id_len = (size_t)(c1 - p);
-                const char *ctrl = c1 + 1;
-                size_t ctrl_len = (size_t)(c2 - ctrl);
-                const char *path = c2 + 1;
-                size_t path_len = len - (size_t)(path - p);
-                if (!found_v2 && id_len == 1 && p[0] == '0' && ctrl_len == 0) {
-                    if (out_v2_rel && v2_cap > 0) {
-                        copy_rel_path(out_v2_rel, v2_cap, path, path_len);
-                    }
-                    found_v2 = true;
-                } else if (!found_v1 && ctrl_len > 0 && controllers_include_cpu(ctrl, ctrl_len)) {
-                    if (out_v1_cpu_rel && v1_cap > 0) {
-                        copy_rel_path(out_v1_cpu_rel, v1_cap, path, path_len);
-                    }
-                    found_v1 = true;
-                }
-            }
-        }
+        take_cgroup_line(&paths, p, len);
         if (!eol) {
             break;
         }
         p = eol + 1;
     }
-    return found_v2 || found_v1;
+    return paths.found_v2 || paths.found_v1;
 }
 
 int shimmy_runtime_count_affinity_bits(uint64_t mask)
@@ -227,10 +304,10 @@ bool shimmy_runtime_parse_win32_cpu_rate_control(uint32_t control_flags,
     } else {
         return false;
     }
-    if (rate == 0 || rate > 10000u) {
+    if (rate == 0 || rate > (uint32_t)WIN32_CPU_RATE_FULL) {
         return false;
     }
-    *out_cpus = online_cpus * ((double)rate / 10000.0);
+    *out_cpus = online_cpus * ((double)rate / (double)WIN32_CPU_RATE_FULL);
     return *out_cpus > 0.0;
 }
 
@@ -241,7 +318,7 @@ int shimmy_runtime_compute_worker_threads(double effective_cpus, int reserved_th
     }
     int workers = 1;
     if (effective_cpus > 0.0) {
-        double clamped = effective_cpus > 1000000.0 ? 1000000.0 : effective_cpus;
+        double clamped = effective_cpus > WORKER_CLAMP_CPUS ? WORKER_CLAMP_CPUS : effective_cpus;
         int whole = (int)clamped;
         if (whole - reserved_threads > 1) {
             workers = whole - reserved_threads;
@@ -289,6 +366,7 @@ void shimmy_runtime_compute_cpu_budget(double online_cpus,
 
 #if defined(__linux__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
 
+/** Reads a small text file whole and terminates it. */
 static bool read_small_file(const char *path, char *buf, size_t cap)
 {
     if (!path || !buf || cap < 2) {
@@ -304,16 +382,25 @@ static bool read_small_file(const char *path, char *buf, size_t cap)
     return closed && n > 0;
 }
 
-/* A cgroup path below its mount, that path on disk, and one file in that folder. */
-enum { CGROUP_REL_MAX = 512, CGROUP_FOLDER_MAX = 576, CGROUP_FILE_MAX = 640 };
+/** A cgroup path below its mount, that path on disk, one file in that folder and its text. */
+enum {
+    CGROUP_REL_MAX = 512,
+    CGROUP_FOLDER_MAX = 576,
+    CGROUP_FILE_MAX = 640,
+    CGROUP_CPU_MAX_BYTES = 128,
+    CGROUP_VALUE_BYTES = 64,
+    PROC_CGROUP_BYTES = 2048
+};
 
+/** Drops the last folder of a cgroup path until the root is reached. */
 static bool trim_last_component(char *rel)
 {
     size_t len = strlen(rel);
     while (len > 1 && rel[len - 1] == '/') {
         rel[--len] = '\0';
     }
-    if (len == 0 || (len == 1 && rel[0] == '/')) {
+    bool is_root = len == 1 && rel[0] == '/';
+    if (len == 0 || is_root) {
         return false;
     }
     char *slash = strrchr(rel, '/');
@@ -329,6 +416,7 @@ static bool trim_last_component(char *rel)
     return true;
 }
 
+/** Picks the smaller of the caps that are set. */
 static double min_positive(double a, double b)
 {
     if (!(a > 0.0)) {
@@ -340,21 +428,23 @@ static double min_positive(double a, double b)
     return a < b ? a : b;
 }
 
-/* Reads the cap of one cgroup folder. False when the folder sets none. */
+/** Reads the cap of one cgroup folder. False when the folder sets none. */
 typedef bool (*CgroupCapFn)(const char *folder, double *cap);
 
+/** Reads the cap from the cpu.max file of a folder. */
 static bool cgroup_v2_cap(const char *folder, double *cap)
 {
     char path[CGROUP_FILE_MAX];
-    char text[128];
+    char text[CGROUP_CPU_MAX_BYTES];
     return shimmy_format(path, sizeof path, "%s/cpu.max", folder) && read_small_file(path, text, sizeof text) && shimmy_runtime_parse_cgroup_v2_cpu_max(text, cap);
 }
 
+/** Reads the cap from the quota and period files of a folder. */
 static bool cgroup_v1_cap(const char *folder, double *cap)
 {
     char path[CGROUP_FILE_MAX];
-    char quota[64];
-    char period[64];
+    char quota[CGROUP_VALUE_BYTES];
+    char period[CGROUP_VALUE_BYTES];
     if (!shimmy_format(path, sizeof path, "%s/cpu.cfs_quota_us", folder) ||
         !read_small_file(path, quota, sizeof quota)) {
         return false;
@@ -364,7 +454,7 @@ static bool cgroup_v1_cap(const char *folder, double *cap)
            shimmy_runtime_parse_cgroup_v1_quota(quota, period, cap);
 }
 
-/* The tightest cap from the cgroup rel names up to the root of its tree. 0.0 when no level sets one. */
+/** The tightest cap from the cgroup rel names up to the root of its tree. 0.0 when no level sets one. */
 static double probe_cgroup_tree(const char *root, const char *rel, CgroupCapFn read_cap)
 {
     char at[CGROUP_REL_MAX];
@@ -385,9 +475,10 @@ static double probe_cgroup_tree(const char *root, const char *rel, CgroupCapFn r
     return best;
 }
 
+/** Probes the cgroup v2 and v1 trees of this process. */
 static double probe_linux_cgroup_quota(void)
 {
-    char cg[2048];
+    char cg[PROC_CGROUP_BYTES];
     char v2_rel[CGROUP_REL_MAX] = "";
     char v1_rel[CGROUP_REL_MAX] = "";
     if (read_small_file("/proc/self/cgroup", cg, sizeof cg)) {
@@ -401,6 +492,11 @@ static double probe_linux_cgroup_quota(void)
 }
 
 #endif /* __linux__ && !__ANDROID__ && !__EMSCRIPTEN__ */
+
+#if defined(_WIN32)
+/** Field layout of the job CPU rate and the size of an environment value. */
+enum { WIN32_RATE_HALF_BITS = 16, WIN32_RATE_HALF_MASK = 0xFFFF, WIN32_ENV_VALUE_BYTES = 256 };
+#endif
 
 void shimmy_runtime_probe_cpu_budget(ShimmyCpuBudget *out)
 {
@@ -430,7 +526,7 @@ void shimmy_runtime_probe_cpu_budget(ShimmyCpuBudget *out)
     memset(&info, 0, sizeof info);
     if (QueryInformationJobObject(NULL, JobObjectCpuRateControlInformation, &info, (DWORD)sizeof info, NULL)) {
         uint32_t raw_rate = (uint32_t)info.CpuRate;
-        uint32_t max_rate = (raw_rate >> 16) & 0xFFFFu;
+        uint32_t max_rate = (raw_rate >> WIN32_RATE_HALF_BITS) & (uint32_t)WIN32_RATE_HALF_MASK;
         double job_cpus = 0.0;
         if (shimmy_runtime_parse_win32_cpu_rate_control((uint32_t)info.ControlFlags, raw_rate, max_rate, online,
                                                         &job_cpus)) {
@@ -438,12 +534,12 @@ void shimmy_runtime_probe_cpu_budget(ShimmyCpuBudget *out)
         }
     }
 #else
-    long nproc = sysconf(_SC_NPROCESSORS_ONLN);
+    int64_t nproc = sysconf(_SC_NPROCESSORS_ONLN);
     if (nproc > 0) {
         online = (double)nproc;
     }
 
-#if (defined(__linux__) || defined(__ANDROID__)) && !defined(__EMSCRIPTEN__)
+#if defined(SHIMMY_HAS_AFFINITY)
     cpu_set_t set;
     CPU_ZERO(&set);
     if (sched_getaffinity(0, sizeof set, &set) == 0) {
@@ -483,6 +579,7 @@ bool shimmy_runtime_is_low_end_hardware(void)
 
 /* ---- Low-end hardware environment hints ---- */
 
+/** Sets a hint only when the player has not set that variable. */
 static int maybe_set_hint(const char *name,
                           const char *value,
                           ShimmyRuntimeEnvGetFn get_fn,
@@ -514,7 +611,7 @@ int shimmy_runtime_apply_low_end_env_hints_with(const ShimmyCpuBudget *budget,
     }
 
     int workers = budget->recommended_workers > 0 ? budget->recommended_workers : 1;
-    char wbuf[16];
+    char wbuf[WORKER_TEXT_BYTES];
     shimmy_format_clip(wbuf, sizeof wbuf, "%d", workers);
 
     int applied = 0;
@@ -526,19 +623,24 @@ int shimmy_runtime_apply_low_end_env_hints_with(const ShimmyCpuBudget *budget,
     return applied;
 }
 
+/** Reads one variable from the process environment. */
 static const char *os_env_get(const char *name, void *userdata)
 {
     (void)userdata;
 #if defined(_WIN32)
     /* Only whether the player set a value matters, so one that is longer than the buffer counts too. */
-    static char val[256];
+    static char val[WIN32_ENV_VALUE_BYTES];
     DWORD n = GetEnvironmentVariableA(name, val, (DWORD)sizeof val);
-    return n == 0 ? NULL : (n < sizeof val ? val : "set");
+    if (n == 0) {
+        return NULL;
+    }
+    return n < sizeof val ? val : "set";
 #else
     return getenv(name);
 #endif
 }
 
+/** Writes one variable to the process environment. */
 static bool os_env_set(const char *name, const char *value, void *userdata)
 {
     (void)userdata;

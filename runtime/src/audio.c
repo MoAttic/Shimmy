@@ -2,6 +2,7 @@
 
 #include "shimmy/runtime/audio.h"
 
+/** Destroys the output stream and forgets its device. */
 static void drop_stream(ShimmyAudio *audio) {
     if (audio->stream) {
         SDL_DestroyAudioStream(audio->stream);
@@ -10,6 +11,7 @@ static void drop_stream(ShimmyAudio *audio) {
     audio->device = 0;
 }
 
+/** Opens, gains and resumes a stream on the default output. */
 static bool connect_output(ShimmyAudio *audio) {
     audio->stream =
         SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &audio->spec, NULL, NULL);
@@ -30,7 +32,7 @@ static bool connect_output(ShimmyAudio *audio) {
 #include <emscripten.h>
 #include <emscripten/html5.h>
 
-/* Resumes the context SDL plays through. The browser allows that once the player used the page. Some
+/** Resumes the context SDL plays through. The browser allows that once the player used the page. Some
  * keys, such as Escape, do not count. */
 EM_JS(int, shimmy_js_resume_audio, (void), {
     var context = Module["SDL3"].audioContext;
@@ -44,6 +46,7 @@ EM_JS(int, shimmy_js_resume_audio, (void), {
 
 static ShimmyAudio *gesture_target;
 
+/** Removes the page listeners that wait for a user gesture. */
 static void disarm_gesture(void) {
     emscripten_set_click_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, NULL, false, NULL);
     emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, NULL, false, NULL);
@@ -51,6 +54,7 @@ static void disarm_gesture(void) {
     gesture_target = NULL;
 }
 
+/** Unlocks audio when a user gesture can resume the context. */
 static bool on_gesture(void *user) {
     ShimmyAudio *audio = user;
     /* A stream that lost its device has no context to resume. */
@@ -63,24 +67,28 @@ static bool on_gesture(void *user) {
     return false;
 }
 
+/** Treats a mouse click as a user gesture. */
 static bool on_click(int type, const EmscriptenMouseEvent *event, void *user) {
     (void)type;
     (void)event;
     return on_gesture(user);
 }
 
+/** Treats a key press as a user gesture. */
 static bool on_key(int type, const EmscriptenKeyboardEvent *event, void *user) {
     (void)type;
     (void)event;
     return on_gesture(user);
 }
 
+/** Treats a lifted finger as a user gesture. */
 static bool on_touch(int type, const EmscriptenTouchEvent *event, void *user) {
     (void)type;
     (void)event;
     return on_gesture(user);
 }
 
+/** Listens for the first gesture that may unlock audio. */
 static void arm_gesture(ShimmyAudio *audio) {
     audio->unlocked = false;
     gesture_target = audio;
@@ -124,13 +132,28 @@ bool shimmy_audio_volume(ShimmyAudio *audio, float gain) {
     return true;
 }
 
+/** Tells whether the event removed the playback device the stream plays on. */
+static bool lost_output(const ShimmyAudio *audio, const SDL_Event *event) {
+    if (event->type != SDL_EVENT_AUDIO_DEVICE_REMOVED || event->adevice.recording) {
+        return false;
+    }
+    return audio->stream && event->adevice.which == audio->device;
+}
+
+/** Tells whether a playback device arrived while no stream is open. */
+static bool gained_output(const ShimmyAudio *audio, const SDL_Event *event) {
+    if (event->type != SDL_EVENT_AUDIO_DEVICE_ADDED || event->adevice.recording) {
+        return false;
+    }
+    return !audio->stream;
+}
+
 bool shimmy_audio_event(ShimmyAudio *audio, const SDL_Event *event) {
-    if (event->type == SDL_EVENT_AUDIO_DEVICE_REMOVED && !event->adevice.recording &&
-        audio->stream && event->adevice.which == audio->device) {
+    if (lost_output(audio, event)) {
         drop_stream(audio);
         return connect_output(audio);
     }
-    if (event->type == SDL_EVENT_AUDIO_DEVICE_ADDED && !event->adevice.recording && !audio->stream) {
+    if (gained_output(audio, event)) {
         return connect_output(audio);
     }
     return audio->stream != NULL;

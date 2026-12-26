@@ -13,35 +13,102 @@
 #include <windows.h>
 #endif
 
-static bool parse(ShimmySetting *s, const char *text) {
+/** Fixed sizes and bounds of the settings file format. */
+enum {
+    DECIMAL_BASE = 10,
+    CONFIG_LINE_BYTES = 512,
+    SETTING_NAME_MAX_CHARS = 200,
+    SETTING_NUMBER_TEXT_BYTES = 64,
+    CONFIG_PATH_MAX_CHARS = 500,
+    CONFIG_TEMP_PATH_BYTES = 512
+};
+
+/** Reads true or false into a boolean setting. */
+static bool parse_bool(ShimmySetting *s, const char *text) {
+    s->value.boolean = strcmp(text, "true") == 0;
+    return s->value.boolean || strcmp(text, "false") == 0;
+}
+
+/** Reads a whole decimal number that fits an int. */
+static bool parse_int(ShimmySetting *s, const char *text) {
     char *end;
     errno = 0;
+    int64_t v = strtoll(text, &end, DECIMAL_BASE);
+    if (errno || end == text || *end) {
+        return false;
+    }
+    if (v < INT_MIN || v > INT_MAX) {
+        return false;
+    }
+    s->value.integer = (int)v;
+    return true;
+}
+
+/** Reads a whole finite number that did not underflow to zero. */
+static bool parse_float(ShimmySetting *s, const char *text) {
+    char *end;
+    errno = 0;
+    s->value.number = strtof(text, &end);
+    bool whole = end != text && !*end;
+    bool underflowed = errno && s->value.number == 0;
+    return whole && isfinite(s->value.number) && !underflowed;
+}
+
+/** Copies text that fits into a string setting. */
+static bool parse_string(ShimmySetting *s, const char *text) {
+    size_t len = strlen(text);
+    if (len >= sizeof s->value.string) {
+        return false;
+    }
+    memcpy(s->value.string, text, len + 1);
+    return true;
+}
+
+/** Reads text into a setting according to its kind. */
+static bool parse(ShimmySetting *s, const char *text) {
     switch (s->type) {
     case SHIMMY_BOOL:
-        s->value.boolean = strcmp(text, "true") == 0;
-        return s->value.boolean || strcmp(text, "false") == 0;
-    case SHIMMY_INT: {
-        long v = strtol(text, &end, 10);
-        if (errno || end == text || *end || v < INT_MIN || v > INT_MAX) {
-            return false;
-        }
-        s->value.integer = (int)v;
-        return true;
-    }
+        return parse_bool(s, text);
+    case SHIMMY_INT:
+        return parse_int(s, text);
     case SHIMMY_FLOAT:
-        s->value.number = strtof(text, &end);
-        return end != text && !*end && isfinite(s->value.number) &&
-               !(errno && s->value.number == 0);
-    case SHIMMY_STRING: {
-        size_t len = strlen(text);
-        if (len >= sizeof s->value.string) {
-            return false;
-        }
-        memcpy(s->value.string, text, len + 1);
-        return true;
-    }
+        return parse_float(s, text);
+    case SHIMMY_STRING:
+        return parse_string(s, text);
     }
     return false;
+}
+
+/** Applies one key=value line to every setting of that name. */
+static bool apply_line(char *line, ShimmySetting *settings, size_t count) {
+    char *value = strchr(line, '=');
+    if (!value || value == line) {
+        return false;
+    }
+    *value++ = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (!strcmp(settings[i].name, line) && !parse(settings + i, value)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Applies every line of a stream and fails on a cut line or a read error. */
+static bool read_settings(FILE *file, ShimmySetting *settings, size_t count) {
+    char line[CONFIG_LINE_BYTES];
+    while (fgets(line, sizeof line, file)) {
+        size_t n = strcspn(line, "\r\n");
+        bool cut = !line[n] && !feof(file);
+        if (n >= sizeof line || cut) {
+            return false;
+        }
+        line[n] = 0;
+        if (n && !apply_line(line, settings, count)) {
+            return false;
+        }
+    }
+    return !ferror(file);
 }
 
 bool shimmy_config_load(FILE *file, ShimmySetting *settings, size_t count) {
@@ -50,69 +117,56 @@ bool shimmy_config_load(FILE *file, ShimmySetting *settings, size_t count) {
         return false;
     }
     memcpy(copy, settings, count * sizeof *copy);
-    char line[512];
-    bool ok = false;
-    while (fgets(line, sizeof line, file)) {
-        size_t n = strcspn(line, "\r\n");
-        if (n >= sizeof line || (!line[n] && !feof(file))) {
-            goto done;
-        }
-        line[n] = 0;
-        if (!n) {
-            continue;
-        }
-        char *value = strchr(line, '=');
-        if (!value || value == line) {
-            goto done;
-        }
-        *value++ = 0;
-        for (size_t i = 0; i < count; i++) {
-            if (!strcmp(copy[i].name, line) && !parse(copy + i, value)) {
-                goto done;
-            }
-        }
-    }
-    ok = !ferror(file);
+    bool ok = read_settings(file, copy, count);
     if (ok) {
         memcpy(settings, copy, count * sizeof *copy);
     }
-done:
     free(copy);
     return ok;
+}
+
+/** Tells whether a name can be written as the key of a line. */
+static bool setting_name_ok(const char *name) {
+    if (!*name || strlen(name) > SETTING_NAME_MAX_CHARS) {
+        return false;
+    }
+    return !strpbrk(name, "=\r\n");
+}
+
+/** Returns the value text of a setting, or null when it cannot be written. */
+static const char *setting_text(const ShimmySetting *s, char *buf, size_t cap) {
+    switch (s->type) {
+    case SHIMMY_BOOL:
+        return s->value.boolean ? "true" : "false";
+    case SHIMMY_INT:
+        shimmy_format_clip(buf, cap, "%d", s->value.integer);
+        return buf;
+    case SHIMMY_FLOAT:
+        if (!isfinite(s->value.number)) {
+            return NULL;
+        }
+        shimmy_format_clip(buf, cap, "%.*g", FLT_DECIMAL_DIG, (double)s->value.number);
+        return buf;
+    case SHIMMY_STRING:
+        if (!memchr(s->value.string, 0, sizeof s->value.string) ||
+            strpbrk(s->value.string, "\r\n")) {
+            return NULL;
+        }
+        return s->value.string;
+    default:
+        return NULL;
+    }
 }
 
 bool shimmy_config_save(FILE *file, const ShimmySetting *settings, size_t count) {
     for (size_t i = 0; i < count; i++) {
         const ShimmySetting *s = settings + i;
-        if (!*s->name || strlen(s->name) > 200 || strpbrk(s->name, "=\r\n")) {
+        if (!setting_name_ok(s->name)) {
             return false;
         }
-        const char *text = s->value.string;
-        char buf[64];
-        switch (s->type) {
-        case SHIMMY_BOOL:
-            text = s->value.boolean ? "true" : "false";
-            break;
-        case SHIMMY_INT:
-            shimmy_format_clip(buf, sizeof buf, "%d", s->value.integer);
-            text = buf;
-            break;
-        case SHIMMY_FLOAT:
-            if (!isfinite(s->value.number)) {
-                return false;
-            }
-            shimmy_format_clip(buf, sizeof buf, "%.*g", FLT_DECIMAL_DIG, (double)s->value.number);
-            text = buf;
-            break;
-        case SHIMMY_STRING:
-            if (!memchr(text, 0, sizeof s->value.string) || strpbrk(text, "\r\n")) {
-                return false;
-            }
-            break;
-        default:
-            return false;
-        }
-        if (fprintf(file, "%s=%s\n", s->name, text) < 0) {
+        char buf[SETTING_NUMBER_TEXT_BYTES];
+        const char *text = setting_text(s, buf, sizeof buf);
+        if (!text || fprintf(file, "%s=%s\n", s->name, text) < 0) {
             return false;
         }
     }
@@ -130,10 +184,10 @@ bool shimmy_config_load_path(const char *path, ShimmySetting *settings, size_t c
 }
 
 bool shimmy_config_save_path(const char *path, const ShimmySetting *settings, size_t count) {
-    if (!path || strlen(path) > 500) {
+    if (!path || strlen(path) > CONFIG_PATH_MAX_CHARS) {
         return false;
     }
-    char temp[512];
+    char temp[CONFIG_TEMP_PATH_BYTES];
     if (!shimmy_format(temp, sizeof temp, "%s.tmp", path)) {
         return false;
     }

@@ -2,10 +2,13 @@
 
 #include "shimmy/runtime/video.h"
 
+/** OpenGL ES major version that a WebGL2 context asks for. */
+enum { WEBGL2_GLES_MAJOR = 3 };
+
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 
-/* The page host opened the device before the program started. navigator.gpu alone proves no adapter. */
+/** The page host opened the device before the program started. navigator.gpu alone proves no adapter. */
 EM_JS(int, shimmy_js_host_webgpu, (void), { return Module["shimmyGraphics"] === "webgpu" ? 1 : 0; })
 
 bool shimmy_video_webgpu_available(void) { return shimmy_js_host_webgpu() != 0; }
@@ -36,15 +39,15 @@ SDL_Window *shimmy_video_open_api(const char *title, int w, int h, ShimmyVideoAp
     if (!props) {
         return NULL;
     }
-    bool ok = SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title) &&
-              SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w) &&
-              SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, h) &&
-              SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+    bool ok = SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title);
+    ok = ok && SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w);
+    ok = ok && SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, h);
+    ok = ok && SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
     if (api == SHIMMY_VIDEO_WEBGL2) {
-        ok = ok && SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES) &&
-             SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3) &&
-             SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0) &&
-             SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true);
+        ok = ok && SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+        ok = ok && SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, WEBGL2_GLES_MAJOR);
+        ok = ok && SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+        ok = ok && SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true);
     }
 #ifdef __EMSCRIPTEN__
     /* The page host sizes the canvas with CSS. SDL then gives it one pixel for each device pixel. */
@@ -64,8 +67,8 @@ SDL_DisplayMode **shimmy_video_modes(SDL_Window *window, int *count) {
 }
 
 bool shimmy_video_fullscreen(SDL_Window *window, bool enable, const SDL_DisplayMode *mode) {
-    return (!enable || SDL_SetWindowFullscreenMode(window, mode)) &&
-           SDL_SetWindowFullscreen(window, enable);
+    bool mode_set = !enable || SDL_SetWindowFullscreenMode(window, mode);
+    return mode_set && SDL_SetWindowFullscreen(window, enable);
 }
 
 bool shimmy_video_resize(SDL_Window *window, int w, int h) {
@@ -74,8 +77,10 @@ bool shimmy_video_resize(SDL_Window *window, int w, int h) {
 
 bool shimmy_video_viewport(SDL_Window *window, int logical_w, int logical_h, ShimmyViewport *out) {
     int pw = 0, ph = 0;
-    if (!out || logical_w <= 0 || logical_h <= 0 || !SDL_GetWindowSizeInPixels(window, &pw, &ph) ||
-        pw <= 0 || ph <= 0) {
+    if (!out || logical_w <= 0 || logical_h <= 0) {
+        return false;
+    }
+    if (!SDL_GetWindowSizeInPixels(window, &pw, &ph) || pw <= 0 || ph <= 0) {
         return false;
     }
     /* Compare pw/ph with logical_w/logical_h by cross multiplication in 64 bits. */
@@ -93,7 +98,9 @@ bool shimmy_video_viewport(SDL_Window *window, int logical_w, int logical_h, Shi
 
 bool shimmy_video_present(SDL_Window *window, SDL_Surface *frame) {
     SDL_Surface *surface = SDL_GetWindowSurface(window);
-    return surface && frame &&
-           SDL_BlitSurfaceScaled(frame, NULL, surface, NULL, SDL_SCALEMODE_NEAREST) &&
+    if (!surface || !frame) {
+        return false;
+    }
+    return SDL_BlitSurfaceScaled(frame, NULL, surface, NULL, SDL_SCALEMODE_NEAREST) &&
            SDL_UpdateWindowSurface(window);
 }

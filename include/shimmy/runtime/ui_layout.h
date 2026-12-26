@@ -51,9 +51,12 @@ typedef struct {
     bool portrait;             /* True when the surface is taller than wide. */
 } ShimmyUiStageLayout;
 
+/** Region count of a 9 slice panel. */
+enum { SHIMMY_UI_NINE_PATCH_REGIONS = 9 };
+
 /** The nine regions of a 9 slice panel, row major from the top left. */
 typedef struct {
-    ShimmyUiRect region[9]; /* 0 TL, 1 T rail, 2 TR, 3 L rail, 4 center, 5 R rail, 6 BL, 7 B rail, 8 BR. */
+    ShimmyUiRect region[SHIMMY_UI_NINE_PATCH_REGIONS]; /* 0 TL, 1 T rail, 2 TR, 3 L rail, 4 center, 5 R rail, 6 BL, 7 B rail, 8 BR. */
 } ShimmyUiNinePatch;
 
 /**

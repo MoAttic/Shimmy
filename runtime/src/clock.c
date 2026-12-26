@@ -25,6 +25,7 @@ uint64_t shimmy_clock_advance(ShimmyClock *clock, uint64_t elapsed) {
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 
+/** Frame callback and argument the browser loop runs. */
 typedef struct {
     ShimmyFrame frame;
     void *arg;
@@ -32,6 +33,7 @@ typedef struct {
 
 static WebLoop web_loop;
 
+/** Runs one browser frame and cancels the loop on false. */
 static void web_tick(void *loop) {
     WebLoop *l = loop;
     if (!l->frame(l->arg, shimmy_clock_now()))

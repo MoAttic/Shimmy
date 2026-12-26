@@ -10,15 +10,26 @@
 #define PORTRAIT_BAY_FRACTION 0.30
 #define LANDSCAPE_BAY_FRACTION 0.35
 
+/** The widest aspect that still anchors the HUD to the corners, and the slices per axis. */
+enum { HUD_WIDE_ASPECT_W = 16, HUD_WIDE_ASPECT_H = 9, NINE_PATCH_SIDE = 3 };
+
+/** Builds a rect from its corner and size. */
 static ShimmyUiRect rect_make(double x, double y, double w, double h)
 {
     ShimmyUiRect r = {x, y, w, h};
     return r;
 }
 
+/** Accepts a finite size that is not negative. */
 static bool size_ok(double v)
 {
     return isfinite(v) && v >= 0.0;
+}
+
+/** Accepts a finite value above zero. */
+static bool positive_finite(double v)
+{
+    return isfinite(v) && v > 0.0;
 }
 
 ShimmyUiHudAnchor shimmy_ui_hud_first_boot_anchor(int width_px, int height_px)
@@ -27,7 +38,7 @@ ShimmyUiHudAnchor shimmy_ui_hud_first_boot_anchor(int width_px, int height_px)
         return SHIMMY_UI_HUD_ANCHOR_CORNERS;
     }
     /* width / height > 16 / 9 without a division. */
-    if ((long long)width_px * 9 > (long long)height_px * 16) {
+    if ((long long)width_px * HUD_WIDE_ASPECT_H > (long long)height_px * HUD_WIDE_ASPECT_W) {
         return SHIMMY_UI_HUD_ANCHOR_CENTERED;
     }
     return SHIMMY_UI_HUD_ANCHOR_CORNERS;
@@ -95,7 +106,7 @@ ShimmyUiRect shimmy_ui_centered_anchor(ShimmyUiRect area, double width, double h
     return rect_make(area.x + (area.w - w) * 0.5, area.y + (area.h - h) * 0.5, w, h);
 }
 
-/* Shared guard for both transitions. Returns true when the caller must return *result. */
+/** Shared guard for both transitions. Returns true when the caller must return *result. */
 static bool transition_guard(double current, double target, double rate, double dt, double *result)
 {
     if (!isfinite(target)) {
@@ -106,7 +117,7 @@ static bool transition_guard(double current, double target, double rate, double 
         *result = target;
         return true;
     }
-    if (!isfinite(dt) || dt <= 0.0 || !isfinite(rate) || rate <= 0.0) {
+    if (!positive_finite(dt) || !positive_finite(rate)) {
         *result = current;
         return true;
     }
@@ -180,14 +191,16 @@ bool shimmy_ui_menu_stage_layout(int width_px, int height_px, double safe_inset,
 bool shimmy_ui_nine_patch(ShimmyUiRect dest, double corner_w, double corner_h, ShimmyUiNinePatch *out)
 {
     double cw, ch, rail_w, rail_h;
-    double xs[3], ws[3], ys[3], hs[3];
+    double xs[NINE_PATCH_SIDE], ws[NINE_PATCH_SIDE], ys[NINE_PATCH_SIDE], hs[NINE_PATCH_SIDE];
     int row, col;
     if (out == NULL) {
         return false;
     }
     *out = (ShimmyUiNinePatch){0};
-    if (!size_ok(corner_w) || !size_ok(corner_h) || !isfinite(dest.x) || !isfinite(dest.y) ||
-        !(dest.w > 0.0) || !(dest.h > 0.0) || !isfinite(dest.w) || !isfinite(dest.h)) {
+    bool corners_ok = size_ok(corner_w) && size_ok(corner_h);
+    bool origin_ok = isfinite(dest.x) && isfinite(dest.y);
+    bool extent_ok = positive_finite(dest.w) && positive_finite(dest.h);
+    if (!corners_ok || !origin_ok || !extent_ok) {
         return false;
     }
 
@@ -216,9 +229,9 @@ bool shimmy_ui_nine_patch(ShimmyUiRect dest, double corner_w, double corner_h, S
     hs[1] = rail_h;
     ys[2] = dest.y + ch + rail_h;
     hs[2] = ch;
-    for (row = 0; row < 3; row++) {
-        for (col = 0; col < 3; col++) {
-            out->region[row * 3 + col] = rect_make(xs[col], ys[row], ws[col], hs[row]);
+    for (row = 0; row < NINE_PATCH_SIDE; row++) {
+        for (col = 0; col < NINE_PATCH_SIDE; col++) {
+            out->region[row * NINE_PATCH_SIDE + col] = rect_make(xs[col], ys[row], ws[col], hs[row]);
         }
     }
     return true;

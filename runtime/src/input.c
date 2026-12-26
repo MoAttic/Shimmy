@@ -22,7 +22,14 @@ SAME(SDL_GAMEPAD_BUTTON_EAST, MOTECH_SEAT_FACE_EAST);
 SAME(SDL_GAMEPAD_BUTTON_WEST, MOTECH_SEAT_FACE_WEST);
 SAME(SDL_GAMEPAD_BUTTON_NORTH, MOTECH_SEAT_FACE_NORTH);
 
-/* Opens one pad and reads its profile from the controller table. A pad of a type the table does
+/** Pointer button count of the mouse mask and stick travel that counts as use. */
+enum { MOUSE_BUTTON_MAX = 32, AXIS_PROMPT_DEADZONE = 8000 };
+
+/* A stick reaches one step further below zero than above it. */
+static const float AXIS_FULL_NEGATIVE = 32768.f;
+static const float AXIS_FULL_POSITIVE = 32767.f;
+
+/** Opens one pad and reads its profile from the controller table. A pad of a type the table does
  * not know stays closed. */
 static void open_pad(ShimmyInput *input, SDL_JoystickID id) {
     SDL_Gamepad *pad = SDL_OpenGamepad(id);
@@ -43,6 +50,7 @@ static void open_pad(ShimmyInput *input, SDL_JoystickID id) {
     input->pad = pad;
 }
 
+/** Opens the first listed pad that the controller table knows. */
 static void find_pad(ShimmyInput *input) {
     int count = 0;
     SDL_JoystickID *ids = SDL_GetGamepads(&count);
@@ -64,6 +72,7 @@ void shimmy_input_close(ShimmyInput *input) {
     *input = (ShimmyInput){0};
 }
 
+/** Adds, moves or removes one finger in order of arrival. */
 static void touch(ShimmyInput *input, const SDL_TouchFingerEvent *finger, bool down) {
     int i = 0;
     while (i < input->touch_count && input->touches[i].id != finger->fingerID) {
@@ -97,7 +106,36 @@ void shimmy_input_take_motion(ShimmyInput *input, float *dx, float *dy) {
     input->dx = input->dy = 0;
 }
 
-void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
+/** Forgets the removed pad and opens another one. */
+static void pad_removed(ShimmyInput *input) {
+    SDL_CloseGamepad(input->pad);
+    input->pad = NULL;
+    input->controller = (MoTechControllerProfile){0};
+    memset(input->buttons, 0, sizeof input->buttons);
+    memset(input->axes, 0, sizeof input->axes);
+    input->prompt = MOTECH_PROMPT_KEYBOARD;
+    find_pad(input);
+}
+
+/** Records a stick or trigger position and marks the pad as used past the dead zone. */
+static void pad_axis(ShimmyInput *input, const SDL_GamepadAxisEvent *axis) {
+    float full = axis->value < 0 ? AXIS_FULL_NEGATIVE : AXIS_FULL_POSITIVE;
+    input->axes[axis->axis] = (float)axis->value / full;
+    if (SDL_abs(axis->value) > AXIS_PROMPT_DEADZONE) {
+        input->prompt = input->controller.family;
+    }
+}
+
+/** Records a button of the open pad and marks the pad as used. */
+static void pad_button(ShimmyInput *input, SDL_JoystickID id, const SDL_Event *e) {
+    if (id && id == e->gbutton.which && e->gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
+        input->buttons[e->gbutton.button] = e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        input->prompt = input->controller.family;
+    }
+}
+
+/** Handles the events of the open pad. */
+static void gamepad_event(ShimmyInput *input, const SDL_Event *e) {
     SDL_JoystickID id = input->pad ? SDL_GetGamepadID(input->pad) : 0;
     switch (e->type) {
     case SDL_EVENT_GAMEPAD_ADDED:
@@ -107,30 +145,39 @@ void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
         break;
     case SDL_EVENT_GAMEPAD_REMOVED:
         if (id && id == e->gdevice.which) {
-            SDL_CloseGamepad(input->pad);
-            input->pad = NULL;
-            input->controller = (MoTechControllerProfile){0};
-            memset(input->buttons, 0, sizeof input->buttons);
-            memset(input->axes, 0, sizeof input->axes);
-            input->prompt = MOTECH_PROMPT_KEYBOARD;
-            find_pad(input);
+            pad_removed(input);
         }
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
-        if (id && id == e->gbutton.which && e->gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
-            input->buttons[e->gbutton.button] = e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-            input->prompt = input->controller.family;
-        }
+        pad_button(input, id, e);
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
         if (id && id == e->gaxis.which && e->gaxis.axis < SDL_GAMEPAD_AXIS_COUNT) {
-            input->axes[e->gaxis.axis] = (float)e->gaxis.value / (e->gaxis.value < 0 ? 32768.f : 32767.f);
-            if (SDL_abs(e->gaxis.value) > 8000) {
-                input->prompt = input->controller.family;
-            }
+            pad_axis(input, &e->gaxis);
         }
         break;
+    default:
+        break;
+    }
+}
+
+/** Records a mouse button in the held mask. */
+static void mouse_button(ShimmyInput *input, const SDL_Event *e) {
+    if (e->button.button && e->button.button <= MOUSE_BUTTON_MAX) {
+        Uint32 mask = 1u << (e->button.button - 1u);
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            input->mouse |= mask;
+        } else {
+            input->mouse &= ~mask;
+        }
+    }
+    input->prompt = MOTECH_PROMPT_KEYBOARD;
+}
+
+/** Handles keyboard, mouse and window focus events. */
+static void desktop_event(ShimmyInput *input, const SDL_Event *e) {
+    switch (e->type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
         if ((unsigned)e->key.scancode < SDL_SCANCODE_COUNT) {
@@ -140,15 +187,7 @@ void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (e->button.button && e->button.button <= 32) {
-            Uint32 mask = 1u << (e->button.button - 1u);
-            if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-                input->mouse |= mask;
-            } else {
-                input->mouse &= ~mask;
-            }
-        }
-        input->prompt = MOTECH_PROMPT_KEYBOARD;
+        mouse_button(input, e);
         break;
     case SDL_EVENT_MOUSE_MOTION:
         input->x = e->motion.x;
@@ -156,14 +195,6 @@ void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
         input->dx += e->motion.xrel;
         input->dy += e->motion.yrel;
         input->prompt = MOTECH_PROMPT_KEYBOARD;
-        break;
-    case SDL_EVENT_FINGER_DOWN:
-    case SDL_EVENT_FINGER_MOTION:
-        touch(input, &e->tfinger, true);
-        break;
-    case SDL_EVENT_FINGER_UP:
-    case SDL_EVENT_FINGER_CANCELED:
-        touch(input, &e->tfinger, false);
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         memset(input->keys, 0, sizeof input->keys);
@@ -173,6 +204,28 @@ void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
     default:
         break;
     }
+}
+
+/** Handles the events of the touch screen. */
+static void touch_event(ShimmyInput *input, const SDL_Event *e) {
+    switch (e->type) {
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_MOTION:
+        touch(input, &e->tfinger, true);
+        break;
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_CANCELED:
+        touch(input, &e->tfinger, false);
+        break;
+    default:
+        break;
+    }
+}
+
+void shimmy_input_event(ShimmyInput *input, const SDL_Event *e) {
+    gamepad_event(input, e);
+    desktop_event(input, e);
+    touch_event(input, e);
 }
 
 bool shimmy_input_meaning(const ShimmyInput *input, SDL_GamepadButton button,
@@ -189,7 +242,9 @@ bool shimmy_input_meaning(const ShimmyInput *input, SDL_GamepadButton button,
 }
 
 bool shimmy_input_down(const ShimmyInput *input, ShimmyBinding b) {
-    return (b.key > 0 && b.key < SDL_SCANCODE_COUNT && input->keys[b.key]) ||
-           (b.mouse && b.mouse <= 32 && (input->mouse & (1u << (b.mouse - 1u)))) ||
-           ((unsigned)b.button < SDL_GAMEPAD_BUTTON_COUNT && input->buttons[b.button]);
+    bool key = b.key > 0 && b.key < SDL_SCANCODE_COUNT && input->keys[b.key];
+    bool mouse =
+        b.mouse && b.mouse <= MOUSE_BUTTON_MAX && (input->mouse & (1u << (b.mouse - 1u)));
+    bool button = (unsigned)b.button < SDL_GAMEPAD_BUTTON_COUNT && input->buttons[b.button];
+    return key || mouse || button;
 }
