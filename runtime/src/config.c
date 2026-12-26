@@ -99,8 +99,11 @@ static bool read_settings(FILE *file, ShimmySetting *settings, size_t count) {
     char line[CONFIG_LINE_BYTES];
     while (fgets(line, sizeof line, file)) {
         size_t n = strcspn(line, "\r\n");
+        if (n >= sizeof line) {
+            return false;
+        }
         bool cut = !line[n] && !feof(file);
-        if (n >= sizeof line || cut) {
+        if (cut) {
             return false;
         }
         line[n] = 0;
