@@ -179,10 +179,10 @@ static void skipped_folders(void)
 }
 
 /** Writes a file of count lines. */
-static void put_lines(const char *rel, int count)
+static void put_lines(const char *rel, size_t count)
 {
     char text[1024] = "";
-    for (int i = 0; i < count; ++i) {
+    for (size_t i = 0; i < count; ++i) {
         text[2 * i] = 'x';
         text[2 * i + 1] = '\n';
     }

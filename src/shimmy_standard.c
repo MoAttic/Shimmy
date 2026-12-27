@@ -117,7 +117,7 @@ bool shimmy_standard_push(StandardRun *run, StandardList *list, const char *item
 {
     if (list->count == list->cap) {
         size_t cap = list->cap ? list->cap * 2 : LIST_FIRST_ITEMS;
-        char **items = realloc(list->items, cap * sizeof *items);
+        char **items = (char **)realloc((void *)list->items, cap * sizeof *items);
         if (!items) {
             run->failed = true;
             return false;
@@ -145,7 +145,7 @@ static int by_bytes(const void *left, const void *right)
 void shimmy_standard_sort(StandardList *list)
 {
     if (list->count > 1) {
-        qsort(list->items, list->count, sizeof *list->items, by_bytes);
+        qsort((void *)list->items, list->count, sizeof *list->items, by_bytes);
     }
 }
 
@@ -154,7 +154,7 @@ void shimmy_standard_list_free(StandardList *list)
     for (size_t i = 0; i < list->count; ++i) {
         free(list->items[i]);
     }
-    free(list->items);
+    free((void *)list->items);
     *list = (StandardList){0};
 }
 
@@ -430,7 +430,7 @@ bool shimmy_standard_check(const char *root, ShimmyStandardFn report, void *user
     StandardText flows = {0};
     shimmy_standard_append(&run, &flows, "", 0);
     read_workflows(&run, &flows);
-    if (!run.failed) {
+    if (!run.failed && flows.data) {
         workflow_rules(&run, flows.data);
         marker_rule(&run);
         markdown_rules(&run);

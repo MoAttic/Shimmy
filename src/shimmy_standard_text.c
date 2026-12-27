@@ -164,6 +164,9 @@ static const char *remover_end(const char *p, const char *end)
 
 bool shimmy_standard_destroys_user(const char *line, size_t len)
 {
+    if (!line) {
+        return false;
+    }
     const char *end = line + len;
     for (const char *p = line; p < end; ++p) {
         const char *after = remover_end(p, end);
