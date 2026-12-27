@@ -382,6 +382,23 @@ if(BUILD_TESTING)
     shimmy_add_c_test(test_shimmy_version tests/test_shimmy_version.c)
     shimmy_add_c_test(test_shimmy_pick_file tests/test_shimmy_pick_file.c)
     target_link_libraries(test_shimmy_pick_file PRIVATE shimmy_pick_file)
+    # A C++ game calls the picker through the public header. The Android declarations link against a C
+    # fake, so a name without C linkage fails the build. A cross build and a build inside a game leave it
+    # out, so neither needs a C++ compiler.
+    if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_CROSSCOMPILING)
+        enable_language(CXX)
+        add_executable(test_shimmy_pick_file_cpp
+            tests/pick_file_cpp/test_pick_file.cpp tests/pick_file_cpp/fake_pick_file.c)
+        target_include_directories(test_shimmy_pick_file_cpp PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/pick_file_cpp")
+        target_compile_definitions(test_shimmy_pick_file_cpp PRIVATE __ANDROID__=1)
+        target_link_libraries(test_shimmy_pick_file_cpp PRIVATE shimmy_pick_file)
+        # The test uses no C++ library. The C driver links it with the flags of the sanitize preset.
+        set_target_properties(test_shimmy_pick_file_cpp PROPERTIES LINKER_LANGUAGE C)
+        shimmy_warnings(test_shimmy_pick_file_cpp)
+        add_test(NAME test_shimmy_pick_file_cpp COMMAND test_shimmy_pick_file_cpp)
+        shimmy_unit_test(test_shimmy_pick_file_cpp)
+    endif()
     shimmy_add_c_test(test_shimmy_release tests/test_shimmy_release.c)
     shimmy_add_c_test(test_shimmy_standard tests/test_shimmy_standard.c)
     target_link_libraries(test_shimmy_standard PRIVATE shimmy_standard)

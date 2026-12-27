@@ -19,6 +19,14 @@
  * looks for its file before it asks for one.
  */
 
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /** What the call that opens the picker did. */
 typedef enum {
     SHIMMY_PICK_FILE_OPENED,
@@ -41,13 +49,15 @@ typedef enum {
 } ShimmyPickFileState;
 
 #ifdef __ANDROID__
-#include <jni.h>
-
 /** Opens the picker. The destination is relative to filesDir, such as "media/original.bin". */
 ShimmyPickFileOpen shimmy_android_pick_file_open(JavaVM *vm, jobject activity, const char *destination);
 
 /** Answers where the last pick stands. */
 ShimmyPickFileState shimmy_android_pick_file_state(JavaVM *vm, jobject activity);
+#endif
+
+#ifdef __cplusplus
+}
 #endif
 
 #endif

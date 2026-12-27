@@ -12,6 +12,7 @@ base apt git
 linux apt cmake
 linux apt make
 linux apt gcc
+linux apt g++
 linux apt libc6-dev
 linux apt pkgconf
 linux apt libwayland-dev
@@ -36,6 +37,7 @@ android toolchain android-build-tools=35.0.0
 android apt cmake
 android apt make
 android apt gcc
+android apt g++
 android apt libc6-dev
 android apt curl
 android apt unzip
