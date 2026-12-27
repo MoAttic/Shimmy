@@ -47,19 +47,21 @@ typedef enum {
     SHIMMY_MANIFEST_INVALID = 2  /* Unreadable, corrupt or of another format. err holds the cause. */
 } ShimmyManifestLoad;
 
+/** Makes an empty manifest of the current format. */
 void shimmy_manifest_init(ShimmyManifest *m);
+/** Frees the file list and empties the manifest. */
 void shimmy_manifest_free(ShimmyManifest *m);
 
-/* Reads root/install-manifest.json into m, replacing its content. */
+/** Reads root/install-manifest.json into m, replacing its content. */
 ShimmyManifestLoad shimmy_manifest_load(const char *root, ShimmyManifest *m, char *err, size_t err_cap);
 
-/* Writes the manifest through root/install-manifest.json.tmp and a rename. Same input, same bytes. */
+/** Writes the manifest through root/install-manifest.json.tmp and a rename. Same input, same bytes. */
 bool shimmy_manifest_save(const char *root, const ShimmyManifest *m, char *err, size_t err_cap);
 
-/* Serializes m. The caller frees the answer with free(). NULL when out of memory. */
+/** Serializes m. The caller frees the answer with free(). NULL when out of memory. */
 char *shimmy_manifest_to_json(const ShimmyManifest *m, size_t *out_len);
 
-/* Replaces the program file list. Entries are copied, sorted and de-duplicated. */
+/** Replaces the program file list. Entries are copied, sorted and de-duplicated. */
 bool shimmy_manifest_set_binary_files(ShimmyManifest *m, const char *const *files, size_t count);
 
 #ifdef __cplusplus

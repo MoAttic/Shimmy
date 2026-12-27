@@ -7,6 +7,30 @@
 #include <stdlib.h>
 #include <string.h>
 
+/** Sizes of the gzip frame, RFC 1952, and of the CRC table. */
+enum {
+    GZIP_MAGIC_BYTES = 2,
+    GZIP_ID_FIRST = 0x1F,
+    GZIP_ID_SECOND = 0x8B,
+    GZIP_METHOD_DEFLATE = 8,
+    GZIP_HEADER_BYTES = 10,
+    GZIP_FLAGS_AT = 3,
+    GZIP_TRAILER_BYTES = 8,
+    GZIP_FIELD_BYTES = 2,
+    WORD_BYTES = 4,
+    CRC_TABLE_SIZE = 256,
+    DEFLATE_MAX_RATIO = 1032
+};
+
+static const uint32_t BYTE_BITS = 8u;
+static const uint32_t BYTE_MASK = 0xFFu;
+static const uint32_t CRC_POLYNOMIAL = 0xEDB88320u;
+static const unsigned FLAG_HEADER_CRC = 2u;
+static const unsigned FLAG_EXTRA = 4u;
+static const unsigned FLAG_NAME = 8u;
+static const unsigned FLAG_COMMENT = 16u;
+static const unsigned FLAG_RESERVED = 0xE0u;
+
 const char *shimmy_payload_status_string(ShimmyPayloadStatus status)
 {
     switch (status) {
@@ -34,13 +58,13 @@ const char *shimmy_payload_status_string(ShimmyPayloadStatus status)
 
 uint32_t shimmy_crc32(uint32_t crc, const uint8_t *data, size_t len)
 {
-    static uint32_t table[256];
+    static uint32_t table[CRC_TABLE_SIZE];
     static int ready;
     if (!ready) {
-        for (uint32_t i = 0; i < 256u; ++i) {
+        for (uint32_t i = 0; i < CRC_TABLE_SIZE; ++i) {
             uint32_t c = i;
-            for (int k = 0; k < 8; ++k) {
-                c = (c & 1u) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            for (uint32_t k = 0; k < BYTE_BITS; ++k) {
+                c = (c & 1u) ? CRC_POLYNOMIAL ^ (c >> 1) : c >> 1;
             }
             table[i] = c;
         }
@@ -48,61 +72,82 @@ uint32_t shimmy_crc32(uint32_t crc, const uint8_t *data, size_t len)
     }
     crc = ~crc;
     for (size_t i = 0; i < len; ++i) {
-        crc = table[(crc ^ data[i]) & 0xFFu] ^ (crc >> 8);
+        crc = table[(crc ^ data[i]) & BYTE_MASK] ^ (crc >> BYTE_BITS);
     }
     return ~crc;
 }
 
+/** Reads the four bytes of a little endian number. */
 static uint32_t le32(const uint8_t *p)
 {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    uint32_t value = 0;
+    for (uint32_t i = 0; i < WORD_BYTES; ++i) {
+        value |= (uint32_t)p[i] << (BYTE_BITS * i);
+    }
+    return value;
 }
 
-/* Parses the gzip header and answers the offset of the deflate data. */
-static ShimmyPayloadStatus gzip_header(const uint8_t *p, size_t n, size_t *start)
+/** Steps over the optional extra field. */
+static bool skip_extra(const uint8_t *p, size_t n, size_t *pos)
 {
-    if (n < 2) {
-        return SHIMMY_PAYLOAD_ERR_TRUNCATED;
+    if (n - *pos < GZIP_FIELD_BYTES) {
+        return false;
     }
-    if (p[0] != 0x1F || p[1] != 0x8B) {
-        return SHIMMY_PAYLOAD_ERR_HEADER;
+    size_t xlen = (size_t)p[*pos] | ((size_t)p[*pos + 1] << BYTE_BITS);
+    *pos += GZIP_FIELD_BYTES;
+    if (n - *pos < xlen) {
+        return false;
     }
-    if (n < 10) {
-        return SHIMMY_PAYLOAD_ERR_TRUNCATED;
-    }
-    uint8_t flags = p[3];
-    if (p[2] != 8 || (flags & 0xE0u)) {
-        return SHIMMY_PAYLOAD_ERR_HEADER;
-    }
-    size_t pos = 10;
-    if (flags & 4u) {
-        if (n - pos < 2) {
-            return SHIMMY_PAYLOAD_ERR_TRUNCATED;
-        }
-        size_t xlen = (size_t)p[pos] | ((size_t)p[pos + 1] << 8);
-        pos += 2;
-        if (n - pos < xlen) {
-            return SHIMMY_PAYLOAD_ERR_TRUNCATED;
-        }
-        pos += xlen;
-    }
-    for (unsigned bit = 8; bit <= 16; bit <<= 1) {
+    *pos += xlen;
+    return true;
+}
+
+/** Steps over the optional file name and comment, each ended by a zero byte. */
+static bool skip_strings(const uint8_t *p, size_t n, unsigned flags, size_t *pos)
+{
+    for (unsigned bit = FLAG_NAME; bit <= FLAG_COMMENT; bit <<= 1) {
         if (!(flags & bit)) {
             continue;
         }
-        while (pos < n && p[pos] != 0) {
-            pos++;
+        while (*pos < n && p[*pos] != 0) {
+            (*pos)++;
         }
-        if (pos >= n) {
-            return SHIMMY_PAYLOAD_ERR_TRUNCATED;
+        if (*pos >= n) {
+            return false;
         }
-        pos++;
+        (*pos)++;
     }
-    if (flags & 2u) {
-        if (n - pos < 2) {
+    return true;
+}
+
+/** Parses the gzip header and answers the offset of the deflate data. */
+static ShimmyPayloadStatus gzip_header(const uint8_t *p, size_t n, size_t *start)
+{
+    if (n < GZIP_MAGIC_BYTES) {
+        return SHIMMY_PAYLOAD_ERR_TRUNCATED;
+    }
+    if (p[0] != GZIP_ID_FIRST || p[1] != GZIP_ID_SECOND) {
+        return SHIMMY_PAYLOAD_ERR_HEADER;
+    }
+    if (n < GZIP_HEADER_BYTES) {
+        return SHIMMY_PAYLOAD_ERR_TRUNCATED;
+    }
+    uint8_t flags = p[GZIP_FLAGS_AT];
+    if (p[2] != GZIP_METHOD_DEFLATE || (flags & FLAG_RESERVED)) {
+        return SHIMMY_PAYLOAD_ERR_HEADER;
+    }
+    size_t pos = GZIP_HEADER_BYTES;
+    if ((flags & FLAG_EXTRA) && !skip_extra(p, n, &pos)) {
+        return SHIMMY_PAYLOAD_ERR_TRUNCATED;
+    }
+    if (!skip_strings(p, n, flags, &pos)) {
+        return SHIMMY_PAYLOAD_ERR_TRUNCATED;
+    }
+    if (flags & FLAG_HEADER_CRC) {
+        if (n - pos < GZIP_FIELD_BYTES) {
             return SHIMMY_PAYLOAD_ERR_TRUNCATED;
         }
-        pos += 2;
+        pos += GZIP_FIELD_BYTES;
     }
     *start = pos;
     return SHIMMY_PAYLOAD_OK;
@@ -118,10 +163,10 @@ ShimmyPayloadStatus shimmy_payload_raw_size(const uint8_t *packed, size_t packed
     if (st != SHIMMY_PAYLOAD_OK) {
         return st;
     }
-    if (packed_len - start < 8) {
+    if (packed_len - start < GZIP_TRAILER_BYTES) {
         return SHIMMY_PAYLOAD_ERR_TRUNCATED;
     }
-    *raw_len = (size_t)le32(packed + packed_len - 4);
+    *raw_len = (size_t)le32(packed + packed_len - WORD_BYTES);
     return SHIMMY_PAYLOAD_OK;
 }
 
@@ -138,17 +183,17 @@ ShimmyPayloadStatus shimmy_payload_decompress(const uint8_t *packed, size_t pack
     if (st != SHIMMY_PAYLOAD_OK) {
         return st;
     }
-    if (packed_len - start < 8) {
+    if (packed_len - start < GZIP_TRAILER_BYTES) {
         return SHIMMY_PAYLOAD_ERR_TRUNCATED;
     }
-    size_t body_end = packed_len - 8;
+    size_t body_end = packed_len - GZIP_TRAILER_BYTES;
     uint32_t want_crc = le32(packed + body_end);
-    size_t want_len = (size_t)le32(packed + body_end + 4);
+    size_t want_len = (size_t)le32(packed + body_end + WORD_BYTES);
     if (want_len > max_out) {
         return SHIMMY_PAYLOAD_ERR_TOO_BIG;
     }
     /* Deflate cannot expand more than 1032 to 1, so a larger claim is a lie and costs no allocation. */
-    if (want_len / 1032u > body_end - start) {
+    if (want_len / DEFLATE_MAX_RATIO > body_end - start) {
         return SHIMMY_PAYLOAD_ERR_CORRUPT;
     }
     uint8_t *buf = (uint8_t *)malloc(want_len ? want_len : 1);
