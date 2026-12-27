@@ -13,7 +13,9 @@
 #include <string.h>
 
 /** The first read buffer as a shift, the numeric base and the places of the arguments. */
-enum { READ_FIRST_BITS = 20, DECIMAL_BASE = 10, BASE_ARGC = 4, ARGC_WITH_MAX = 5, OUTPUT_ARG = 3 };
+enum { DECIMAL_BASE = 10, BASE_ARGC = 4, ARGC_WITH_MAX = 5, OUTPUT_ARG = 3 };
+
+static const unsigned READ_FIRST_BITS = 20u;
 
 /* The largest size unpack writes when the caller names none. */
 static const size_t DEFAULT_MAX_BYTES = 0x7FFFFFFFu;

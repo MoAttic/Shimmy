@@ -47,14 +47,20 @@ enum {
     MANIFEST_BYTES = 1024,
     PAYLOAD_MAX_ENTRIES = 64,
     MODE_PROGRAM = 0755,
-    MODE_DATA = 0644,
-    PERMISSION_BITS = 0777,
-    MODE_FIELD_BITS = 07777
+    MODE_DATA = 0644
 };
 
-/** The table size, shifts and mask of the CRC. */
-enum { CRC_TABLE_SIZE = 256, BYTE_BITS = 8, CRC_TOP_SHIFT = 24, BYTE_MASK = 0xFF };
+static const unsigned PERMISSION_BITS = 0777u;
+static const unsigned MODE_FIELD_BITS = 07777u;
 
+/** The table size of the CRC. */
+enum { CRC_TABLE_SIZE = 256 };
+
+static const uint32_t BYTE_BITS = 8u;
+static const uint32_t CRC_TOP_SHIFT = 24u;
+static const uint32_t BYTE_MASK = 0xFFu;
+
+static const char TAR_MAGIC[] = "ustar";
 static const uint32_t CRC_TOP_BIT = 0x80000000u;
 static const uint32_t CRC_POLYNOMIAL = 0x04C11DB7u;
 
@@ -134,7 +140,7 @@ static uint32_t posix_cksum(const uint8_t *data, size_t len)
     uint32_t table[CRC_TABLE_SIZE];
     for (uint32_t i = 0; i < CRC_TABLE_SIZE; ++i) {
         uint32_t c = i << CRC_TOP_SHIFT;
-        for (int bit = 0; bit < BYTE_BITS; ++bit) {
+        for (uint32_t bit = 0; bit < BYTE_BITS; ++bit) {
             if (c & CRC_TOP_BIT) {
                 c = (c << 1) ^ CRC_POLYNOMIAL;
             } else {
@@ -210,7 +216,7 @@ static bool tar_add_bytes(ByteBuf *tar, const char *tar_name, const uint8_t *dat
     shimmy_format_clip((char *)(hdr + TAR_MTIME_AT), TAR_NUMBER_BYTES, "%011o", 0u); /* Deterministic mtime = 0 */
     memset(hdr + TAR_CHECKSUM_AT, ' ', TAR_ID_BYTES);
     hdr[TAR_TYPE_AT] = '0'; /* Regular file */
-    memcpy(hdr + TAR_MAGIC_AT, "ustar", sizeof "ustar");
+    memcpy(hdr + TAR_MAGIC_AT, TAR_MAGIC, sizeof TAR_MAGIC);
     hdr[TAR_VERSION_AT] = '0';
     hdr[TAR_VERSION_AT + 1] = '0';
 
