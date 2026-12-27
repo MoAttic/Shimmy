@@ -186,6 +186,20 @@ static const Entry *entry(const char *name)
     return NULL;
 }
 
+/* The mode of an entry, 0 when the bundle holds none of that name. */
+static unsigned mode_of(const char *name)
+{
+    const Entry *e = entry(name);
+    return e ? e->mode : 0;
+}
+
+/* The size of an entry, 0 when the bundle holds none of that name. */
+static size_t size_of(const char *name)
+{
+    const Entry *e = entry(name);
+    return e ? e->size : 0;
+}
+
 static void unpack(const Bundle *b)
 {
     shimmy_payload_free(g_tar);
@@ -237,12 +251,12 @@ static void test_contents(void)
     check(g_run.script > 0 && memcmp(g_run.data + g_run.script, header, sizeof header) == 0,
           "the gzip header holds mtime 0 and OS 3");
     unpack(&g_run);
-    check(holds("installer/demo_installer", "installer bytes\n") && entry("installer/demo_installer")->mode == 0755,
+    check(holds("installer/demo_installer", "installer bytes\n") && mode_of("installer/demo_installer") == 0755,
           "the installer is packed as a program");
-    check(holds("game/demo_game", "game bytes\n") && entry("game/demo_game")->mode == 0755,
+    check(holds("game/demo_game", "game bytes\n") && mode_of("game/demo_game") == 0755,
           "the game is packed as a program");
     check(holds("payload/assets/readme.txt", "SHIMMY_PAYLOAD_CONTENT_42\n"), "the payload file matches");
-    check(entry("payload/assets/filler.txt") && entry("payload/assets/filler.txt")->size == strlen(filler),
+    check(size_of("payload/assets/filler.txt") == strlen(filler),
           "the large payload file is whole");
     check(g_entry_count == 5, "the installer, the game, two payload files and the manifest, nothing else");
     const Entry *m = entry("SHIMMY_MANIFEST");

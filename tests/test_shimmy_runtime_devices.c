@@ -449,7 +449,8 @@ static bool three_frames(void *arg, uint64_t now_ns)
 {
     (void)arg;
     (void)now_ns;
-    return ++g_frames < 3;
+    g_frames++;
+    return g_frames != 3;
 }
 
 static void timing(void)
