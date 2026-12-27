@@ -531,7 +531,7 @@ static bool write_run(const Options *o, const uint8_t *packed, size_t packed_siz
                   "SHIMMY_INSTALLER_BIN='%s'\n"
                   "SHIMMY_GAME_BIN_NAME='%s'\n"
                   "SHIMMY_PAYLOAD_BYTES=%zu\n"
-                  "SHIMMY_PAYLOAD_CKSUM=%u\n"
+                  "SHIMMY_PAYLOAD_CKSUM=%u\n",
                   o->game_id, o->version, path_basename(o->installer_path), path_basename(o->game_bin_path),
                   packed_size, posix_cksum(packed, packed_size));
     (void)fputs(RUN_SCRIPT_BODY, out);
