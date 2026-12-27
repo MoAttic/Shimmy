@@ -88,33 +88,36 @@ typedef struct {
     ShimmyReleaseExt ext;
 } ShimmyReleaseName;
 
-/* A product holds letters, digits, dot and underscore, and a hyphen only when no digit follows it, so the version
+/** A product holds letters, digits, dot and underscore, and a hyphen only when no digit follows it, so the version
  * can be found from the left. A version starts with a digit and holds letters, digits, dot, plus, underscore and
  * hyphen. */
 bool shimmy_release_product_ok(const char *product);
+/** Tells whether a version can stand in a file name. */
 bool shimmy_release_version_ok(const char *version);
 
-/* The canonical file name. product and version are NUL terminated. The result is the length, or 0 and *error set
+/** The canonical file name. product and version are NUL terminated. The result is the length, or 0 and *error set
  * (error may be NULL). */
 size_t shimmy_release_name(const ShimmyReleaseName *spec, char *out, size_t cap, ShimmyReleaseError *error);
-/* The same name from NUL terminated product and version strings, for callers that build the spec by hand. */
+/** The same name from NUL terminated product and version strings, for callers that build the spec by hand. */
 size_t shimmy_release_make(const char *product, const char *version, ShimmyReleasePlatform platform,
                            ShimmyReleaseArch arch, ShimmyReleaseKind kind, ShimmyReleaseExt ext, char *out,
                            size_t cap, ShimmyReleaseError *error);
 
-/* Reads a file name, with no directory part. */
+/** Reads a file name, with no directory part. */
 ShimmyReleaseError shimmy_release_parse(const char *file_name, ShimmyReleaseName *out);
+/** Says why a release name was refused. */
 const char *shimmy_release_error_text(ShimmyReleaseError error);
 
-/* The file name of the checksum list, and whether a name is it. */
+/** The file name of the checksum list, and whether a name is it. */
 const char *shimmy_release_checksums_name(void);
+/** Tells whether a name is the checksum list. */
 bool shimmy_release_is_checksums(const char *file_name);
 
-/* The glob a launcher uses to find one kind of release file, such as *-Linux-x86_64-Portable.tar.gz. Every glob
+/** The glob a launcher uses to find one kind of release file, such as *-Linux-x86_64-Portable.tar.gz. Every glob
  * ends in the kind moniker and the extension, so a portable glob never matches an installer. */
 size_t shimmy_release_glob(ShimmyReleasePlatform platform, ShimmyReleaseArch arch, ShimmyReleaseKind kind,
                            ShimmyReleaseExt ext, char *out, size_t cap, ShimmyReleaseError *error);
-/* Matches a glob with * and ? against a name. The match is exact and case sensitive. */
+/** Matches a glob with * and ? against a name. The match is exact and case sensitive. */
 bool shimmy_release_glob_match(const char *glob, const char *name);
 
 #define SHIMMY_SHA256_STATE_WORDS 8
@@ -128,12 +131,15 @@ typedef struct {
     uint8_t block[SHIMMY_SHA256_BLOCK_BYTES];
 } ShimmySha256;
 
+/** Starts a hash of a new stream. */
 void shimmy_sha256_init(ShimmySha256 *ctx);
+/** Adds the next bytes of the stream. */
 void shimmy_sha256_update(ShimmySha256 *ctx, const void *data, size_t size);
-/* Writes 64 lowercase hex digits and a NUL. */
+/** Writes 64 lowercase hex digits and a NUL. */
 void shimmy_sha256_hex(ShimmySha256 *ctx, char hex[SHIMMY_SHA256_HEX_SIZE]);
+/** Tells whether a text is 64 lower case hex digits. */
 bool shimmy_sha256_hex_ok(const char *hex);
-/* One line of a checksum list: the hash, two spaces, the name, a newline. */
+/** One line of a checksum list: the hash, two spaces, the name, a newline. */
 size_t shimmy_release_checksum_line(const char *hex, const char *file_name, char *out, size_t cap);
 
 /** A file of a release with the hash of its bytes. */
@@ -161,7 +167,7 @@ typedef enum {
 /* The scanner header a YARA-X receipt opens with. */
 #define SHIMMY_YARAX_SCANNER "Scanner: YARA-X"
 
-/* Checks a plain text YARA-X scan receipt against the files of a release. The receipt reads:
+/** Checks a plain text YARA-X scan receipt against the files of a release. The receipt reads:
  *
  *   Scanner: YARA-X
  *   <64 lowercase hex digits>  <file name>  clean         one line for each release file
@@ -173,6 +179,7 @@ typedef enum {
  * Ruleset: line, are ignored. bad_index may be NULL. */
 ShimmyYaraxError shimmy_yarax_verify(const char *receipt, const ShimmyScanFile *files, size_t count,
                                      size_t *bad_index);
+/** Says why a scan receipt was refused. */
 const char *shimmy_yarax_error_text(ShimmyYaraxError error);
 
 /** The outcome of verifying an attestation receipt. */
@@ -192,7 +199,7 @@ typedef enum {
 /* The provider header a receipt opens with. */
 #define SHIMMY_ATTEST_PROVIDER "Provider: GitHub Artifact Attestations"
 
-/* Checks a plain text attestation receipt against the files of a release. The receipt reads:
+/** Checks a plain text attestation receipt against the files of a release. The receipt reads:
  *
  *   Provider: GitHub Artifact Attestations
  *   <64 lowercase hex digits>  <file name>  verified      one line for each release file
@@ -202,6 +209,7 @@ typedef enum {
  * bundle or id must not be empty. Other lines are ignored. bad_index may be NULL. */
 ShimmyAttestError shimmy_attestation_verify(const char *receipt, const ShimmyScanFile *files, size_t count,
                                             size_t *bad_index);
+/** Says why an attestation receipt was refused. */
 const char *shimmy_attestation_error_text(ShimmyAttestError error);
 
 /** The outcome of writing the virus scan table. */
@@ -211,9 +219,10 @@ typedef enum {
     SHIMMY_SCAN_ERR_HASH         /* a name or a hash that is refused, the index is set */
 } ShimmyScanError;
 
+/** Says why a scan table was refused. */
 const char *shimmy_scan_error_text(ShimmyScanError error);
 
-/* The Markdown virus scan table. Each row holds the file name in backticks, a Clean badge image, and the SHA-256 in
+/** The Markdown virus scan table. Each row holds the file name in backticks, a Clean badge image, and the SHA-256 in
  * backticks. Nothing in the table is a link: the badge is a plain image with no link wrapper and the names are
  * plain code spans. badge_url must be https with no space or closing parenthesis. A file name holds no backtick,
  * pipe or control character. Returns 0 when any input is refused, and sets error when it is not NULL. */

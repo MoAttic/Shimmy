@@ -7,12 +7,14 @@
 
 /* ---- output ---------------------------------------------------------------------------------------------- */
 
+/** A bounded text that keeps counting past its end, as snprintf does. */
 typedef struct {
     char *buf;
     size_t cap;
     size_t len;
 } Out;
 
+/** Appends the bytes that fit and counts all of them. */
 static void out_put(Out *o, const char *text, size_t n)
 {
     if (o->buf && o->cap > 0 && o->len + 1 < o->cap) {
@@ -22,11 +24,13 @@ static void out_put(Out *o, const char *text, size_t n)
     o->len += n;
 }
 
+/** Appends a string. */
 static void out_str(Out *o, const char *text)
 {
     out_put(o, text, strlen(text));
 }
 
+/** Terminates the text and returns the length it needs. */
 static size_t out_done(Out *o)
 {
     if (o->buf && o->cap > 0) {
@@ -42,6 +46,11 @@ static const char *const k_arch[] = {"x86_64", "Universal", "x86", "arm64", "arm
 static const char *const k_kind[] = {"Installer", "Portable"};
 static const char *const k_ext[] = {"exe", "zip", "run", "tar.gz", "AppImage", "apk"};
 
+static const char MISSING_INPUT[] = "missing input";
+static const char UNKNOWN_ERROR[] = "unknown error";
+static const char BAD_FILE[] = "a file has a bad name or SHA-256";
+
+/** Compares a span to a word without regard to ASCII case. */
 static bool ci_equal(const char *a, size_t alen, const char *b)
 {
     size_t blen = strlen(b);
@@ -56,6 +65,7 @@ static bool ci_equal(const char *a, size_t alen, const char *b)
     return true;
 }
 
+/** Tells whether a platform ships that kind of file with that extension. */
 static bool combo_ok(ShimmyReleasePlatform platform, ShimmyReleaseKind kind, ShimmyReleaseExt ext)
 {
     switch (platform) {
@@ -72,7 +82,7 @@ static bool combo_ok(ShimmyReleasePlatform platform, ShimmyReleaseKind kind, Shi
     return false;
 }
 
-/* The arch a name carries: Android is always universal and desktop never is. */
+/** The arch a name carries: Android is always universal and desktop never is. */
 static bool arch_for(ShimmyReleasePlatform platform, ShimmyReleaseArch arch, ShimmyReleaseArch *out)
 {
     if (platform == SHIMMY_REL_ANDROID) {
@@ -80,9 +90,13 @@ static bool arch_for(ShimmyReleasePlatform platform, ShimmyReleaseArch arch, Shi
         return true;
     }
     *out = arch;
-    return arch == SHIMMY_REL_X86_64 || arch == SHIMMY_REL_X86 || arch == SHIMMY_REL_ARM64 || arch == SHIMMY_REL_ARMV7;
+    if (arch == SHIMMY_REL_X86_64 || arch == SHIMMY_REL_X86) {
+        return true;
+    }
+    return arch == SHIMMY_REL_ARM64 || arch == SHIMMY_REL_ARMV7;
 }
 
+/** Checks that the platform, kind and extension of a spec are known and belong together. */
 static bool enums_ok(const ShimmyReleaseName *s, ShimmyReleaseError *error)
 {
     if ((int)s->platform < 0 || (int)s->platform > SHIMMY_REL_ANDROID) {
@@ -102,6 +116,16 @@ static bool enums_ok(const ShimmyReleaseName *s, ShimmyReleaseError *error)
 
 /* ---- product and version --------------------------------------------------------------------------------- */
 
+/** Tells whether the hyphen at i joins two words of a product, so no version can start there. */
+static bool joins_words(const char *p, size_t n, size_t i)
+{
+    if (i + 1 >= n) {
+        return false;
+    }
+    return !isdigit((unsigned char)p[i + 1]) && p[i + 1] != '-';
+}
+
+/** Tells whether a span is a product name a file name can carry. */
 static bool product_span_ok(const char *p, size_t n)
 {
     if (!p || n == 0 || !isalnum((unsigned char)p[0])) {
@@ -112,7 +136,7 @@ static bool product_span_ok(const char *p, size_t n)
         if (isalnum(c) || c == '.' || c == '_') {
             continue;
         }
-        if (c == '-' && i + 1 < n && !isdigit((unsigned char)p[i + 1]) && p[i + 1] != '-') {
+        if (c == '-' && joins_words(p, n, i)) {
             continue;
         }
         return false;
@@ -120,6 +144,7 @@ static bool product_span_ok(const char *p, size_t n)
     return true;
 }
 
+/** Tells whether a span is a version that starts with a digit. */
 static bool version_span_ok(const char *v, size_t n)
 {
     if (!v || n == 0 || !isdigit((unsigned char)v[0])) {
@@ -127,7 +152,8 @@ static bool version_span_ok(const char *v, size_t n)
     }
     for (size_t i = 0; i < n; ++i) {
         unsigned char c = (unsigned char)v[i];
-        if (!(isalnum(c) || c == '.' || c == '+' || c == '_' || c == '-')) {
+        bool mark = c != '\0' && strchr(".+_-", c);
+        if (!isalnum(c) && !mark) {
             return false;
         }
     }
@@ -205,8 +231,14 @@ size_t shimmy_release_make(const char *product, const char *version, ShimmyRelea
     return shimmy_release_name(&spec, out, cap, error);
 }
 
-/* The last hyphen separated token before *end. Moves *end to the hyphen. */
-static bool peel(const char *s, size_t *end, const char **token, size_t *token_len)
+/** A part of a file name. */
+typedef struct {
+    const char *at;
+    size_t len;
+} Span;
+
+/** The last hyphen separated token before *end. Moves *end to the hyphen. */
+static bool peel(const char *s, size_t *end, Span *token)
 {
     size_t i = *end;
     while (i > 0 && s[i - 1] != '-') {
@@ -215,41 +247,42 @@ static bool peel(const char *s, size_t *end, const char **token, size_t *token_l
     if (i == 0) {
         return false;
     }
-    *token = s + i;
-    *token_len = *end - i;
+    token->at = s + i;
+    token->len = *end - i;
     *end = i - 1;
     return true;
 }
 
-static bool arch_token(const char *t, size_t n, ShimmyReleaseArch *arch)
+/** One spelling of an architecture in a file name. */
+typedef struct {
+    const char *word;
+    ShimmyReleaseArch arch;
+} ArchWord;
+
+/** Reads an architecture token in any of its spellings. */
+static bool arch_token(Span t, ShimmyReleaseArch *arch)
 {
-    if (ci_equal(t, n, "x86_64") || ci_equal(t, n, "x64") || ci_equal(t, n, "amd64")) {
-        *arch = SHIMMY_REL_X86_64;
-        return true;
-    }
-    if (ci_equal(t, n, "x86") || ci_equal(t, n, "i386") || ci_equal(t, n, "i686") || ci_equal(t, n, "win32")) {
-        *arch = SHIMMY_REL_X86;
-        return true;
-    }
-    if (ci_equal(t, n, "arm64") || ci_equal(t, n, "aarch64")) {
-        *arch = SHIMMY_REL_ARM64;
-        return true;
-    }
-    if (ci_equal(t, n, "armv7") || ci_equal(t, n, "armhf") || ci_equal(t, n, "arm")) {
-        *arch = SHIMMY_REL_ARMV7;
-        return true;
-    }
-    if (ci_equal(t, n, "universal")) {
-        *arch = SHIMMY_REL_UNIVERSAL;
-        return true;
+    static const ArchWord words[] = {
+        {"x86_64", SHIMMY_REL_X86_64}, {"x64", SHIMMY_REL_X86_64},  {"amd64", SHIMMY_REL_X86_64},
+        {"x86", SHIMMY_REL_X86},       {"i386", SHIMMY_REL_X86},    {"i686", SHIMMY_REL_X86},
+        {"win32", SHIMMY_REL_X86},     {"arm64", SHIMMY_REL_ARM64}, {"aarch64", SHIMMY_REL_ARM64},
+        {"armv7", SHIMMY_REL_ARMV7},   {"armhf", SHIMMY_REL_ARMV7}, {"arm", SHIMMY_REL_ARMV7},
+        {"universal", SHIMMY_REL_UNIVERSAL},
+    };
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; ++i) {
+        if (ci_equal(t.at, t.len, words[i].word)) {
+            *arch = words[i].arch;
+            return true;
+        }
     }
     return false;
 }
 
-static bool platform_token(const char *t, size_t n, ShimmyReleasePlatform *platform)
+/** Reads a platform token. */
+static bool platform_token(Span t, ShimmyReleasePlatform *platform)
 {
     for (int i = 0; i <= SHIMMY_REL_ANDROID; ++i) {
-        if (ci_equal(t, n, k_platform[i])) {
+        if (ci_equal(t.at, t.len, k_platform[i])) {
             *platform = (ShimmyReleasePlatform)i;
             return true;
         }
@@ -257,10 +290,11 @@ static bool platform_token(const char *t, size_t n, ShimmyReleasePlatform *platf
     return false;
 }
 
-static bool ext_token(const char *t, size_t n, ShimmyReleaseExt *ext)
+/** Reads an extension token. */
+static bool ext_token(Span t, ShimmyReleaseExt *ext)
 {
     for (int i = 0; i <= SHIMMY_REL_APK; ++i) {
-        if (ci_equal(t, n, k_ext[i])) {
+        if (ci_equal(t.at, t.len, k_ext[i])) {
             *ext = (ShimmyReleaseExt)i;
             return true;
         }
@@ -268,80 +302,69 @@ static bool ext_token(const char *t, size_t n, ShimmyReleaseExt *ext)
     return false;
 }
 
-ShimmyReleaseError shimmy_release_parse(const char *file_name, ShimmyReleaseName *out)
+/** Reads the architecture and platform that stand before a kind moniker. */
+static ShimmyReleaseError parse_with_kind(const char *file_name, size_t *end, ShimmyReleaseName *out)
 {
-    if (!file_name || !*file_name || !out) {
-        return SHIMMY_REL_ERR_ARGUMENT;
+    Span token;
+    if (!peel(file_name, end, &token) || !arch_token(token, &out->arch)) {
+        return SHIMMY_REL_ERR_ARCH;
     }
-    memset(out, 0, sizeof *out);
-    size_t len = strlen(file_name);
-    if (strchr(file_name, '/') || strchr(file_name, '\\')) {
-        return SHIMMY_REL_ERR_FORMAT;
+    if (!peel(file_name, end, &token) || !platform_token(token, &out->platform)) {
+        return SHIMMY_REL_ERR_PLATFORM;
     }
+    return SHIMMY_REL_OK;
+}
 
+/** A name with no kind. Only the short Android form Product-1.2.3-Android-universal.apk is taken. */
+static ShimmyReleaseError parse_bare(const char *file_name, size_t *end, Span head, ShimmyReleaseName *out)
+{
+    ShimmyReleaseArch spare;
+    Span token;
+    if (!arch_token(head, &spare)) {
+        return SHIMMY_REL_ERR_KIND;
+    }
+    if (!peel(file_name, end, &token) || !platform_token(token, &out->platform)) {
+        return SHIMMY_REL_ERR_PLATFORM;
+    }
+    if (out->platform != SHIMMY_REL_ANDROID || spare != SHIMMY_REL_UNIVERSAL || out->ext != SHIMMY_REL_APK) {
+        return SHIMMY_REL_ERR_MISSING_KIND;
+    }
+    out->kind = SHIMMY_REL_INSTALLER;
+    out->arch = SHIMMY_REL_UNIVERSAL;
+    return SHIMMY_REL_OK;
+}
+
+/** Reads everything after the version and moves *end to where the version ends. */
+static ShimmyReleaseError parse_traits(const char *file_name, size_t *end, ShimmyReleaseName *out)
+{
     /* Kind and extension: the text after the last hyphen, split at its first dot. */
-    size_t end = len;
-    const char *tail;
-    size_t tail_len;
-    if (!peel(file_name, &end, &tail, &tail_len)) {
+    Span tail;
+    if (!peel(file_name, end, &tail)) {
         return SHIMMY_REL_ERR_FORMAT;
     }
-    const char *dot = memchr(tail, '.', tail_len);
+    const char *dot = memchr(tail.at, '.', tail.len);
     if (!dot) {
         return SHIMMY_REL_ERR_FORMAT;
     }
-    const char *head = tail;
-    size_t head_len = (size_t)(dot - tail);
-    ShimmyReleaseExt ext;
-    if (!ext_token(dot + 1, tail_len - head_len - 1, &ext)) {
+    Span head = {tail.at, (size_t)(dot - tail.at)};
+    Span extension = {dot + 1, tail.len - head.len - 1};
+    if (!ext_token(extension, &out->ext)) {
         return SHIMMY_REL_ERR_EXT;
     }
-
-    ShimmyReleaseKind kind = SHIMMY_REL_INSTALLER;
-    ShimmyReleaseArch arch = SHIMMY_REL_X86_64;
-    ShimmyReleasePlatform platform = SHIMMY_REL_WINDOWS;
-    const char *token;
-    size_t token_len;
-    bool has_kind = true;
-    if (ci_equal(head, head_len, k_kind[SHIMMY_REL_INSTALLER])) {
-        kind = SHIMMY_REL_INSTALLER;
-    } else if (ci_equal(head, head_len, k_kind[SHIMMY_REL_PORTABLE])) {
-        kind = SHIMMY_REL_PORTABLE;
-    } else {
-        has_kind = false;
+    if (ci_equal(head.at, head.len, k_kind[SHIMMY_REL_INSTALLER])) {
+        out->kind = SHIMMY_REL_INSTALLER;
+        return parse_with_kind(file_name, end, out);
     }
-
-    if (has_kind) {
-        if (!peel(file_name, &end, &token, &token_len) || !arch_token(token, token_len, &arch)) {
-            return SHIMMY_REL_ERR_ARCH;
-        }
-        if (!peel(file_name, &end, &token, &token_len) || !platform_token(token, token_len, &platform)) {
-            return SHIMMY_REL_ERR_PLATFORM;
-        }
-    } else {
-        /* A name with no kind. Only the short Android form Product-1.2.3-Android-universal.apk is taken. */
-        ShimmyReleaseArch spare;
-        if (!arch_token(head, head_len, &spare)) {
-            return SHIMMY_REL_ERR_KIND;
-        }
-        if (!peel(file_name, &end, &token, &token_len) || !platform_token(token, token_len, &platform)) {
-            return SHIMMY_REL_ERR_PLATFORM;
-        }
-        if (platform != SHIMMY_REL_ANDROID || spare != SHIMMY_REL_UNIVERSAL || ext != SHIMMY_REL_APK) {
-            return SHIMMY_REL_ERR_MISSING_KIND;
-        }
-        arch = SHIMMY_REL_UNIVERSAL;
+    if (ci_equal(head.at, head.len, k_kind[SHIMMY_REL_PORTABLE])) {
+        out->kind = SHIMMY_REL_PORTABLE;
+        return parse_with_kind(file_name, end, out);
     }
+    return parse_bare(file_name, end, head, out);
+}
 
-    ShimmyReleaseArch want;
-    if (!arch_for(platform, arch, &want) || want != arch) {
-        return SHIMMY_REL_ERR_ARCH;
-    }
-    if (!combo_ok(platform, kind, ext)) {
-        return SHIMMY_REL_ERR_EXT;
-    }
-
-    /* Product and version: the version starts at the first hyphen that a digit follows. */
+/** Splits product and version: the version starts at the first hyphen that a digit follows. */
+static ShimmyReleaseError parse_product(const char *file_name, size_t end, ShimmyReleaseName *out)
+{
     size_t split = 0;
     bool found = false;
     for (size_t i = 0; i + 1 < end; ++i) {
@@ -360,23 +383,49 @@ ShimmyReleaseError shimmy_release_parse(const char *file_name, ShimmyReleaseName
     if (!version_span_ok(file_name + split + 1, end - split - 1)) {
         return SHIMMY_REL_ERR_VERSION;
     }
-
     out->product = file_name;
     out->product_len = split;
     out->version = file_name + split + 1;
     out->version_len = end - split - 1;
-    out->platform = platform;
-    out->arch = arch;
-    out->kind = kind;
-    out->ext = ext;
     return SHIMMY_REL_OK;
+}
+
+ShimmyReleaseError shimmy_release_parse(const char *file_name, ShimmyReleaseName *out)
+{
+    if (!file_name || !*file_name || !out) {
+        return SHIMMY_REL_ERR_ARGUMENT;
+    }
+    memset(out, 0, sizeof *out);
+    size_t end = strlen(file_name);
+    if (strchr(file_name, '/') || strchr(file_name, '\\')) {
+        return SHIMMY_REL_ERR_FORMAT;
+    }
+
+    ShimmyReleaseName found;
+    memset(&found, 0, sizeof found);
+    ShimmyReleaseError error = parse_traits(file_name, &end, &found);
+    if (error != SHIMMY_REL_OK) {
+        return error;
+    }
+    ShimmyReleaseArch want;
+    if (!arch_for(found.platform, found.arch, &want) || want != found.arch) {
+        return SHIMMY_REL_ERR_ARCH;
+    }
+    if (!combo_ok(found.platform, found.kind, found.ext)) {
+        return SHIMMY_REL_ERR_EXT;
+    }
+    error = parse_product(file_name, end, &found);
+    if (error == SHIMMY_REL_OK) {
+        *out = found;
+    }
+    return error;
 }
 
 const char *shimmy_release_error_text(ShimmyReleaseError error)
 {
     switch (error) {
     case SHIMMY_REL_OK: return "ok";
-    case SHIMMY_REL_ERR_ARGUMENT: return "missing input";
+    case SHIMMY_REL_ERR_ARGUMENT: return MISSING_INPUT;
     case SHIMMY_REL_ERR_PRODUCT: return "bad product name";
     case SHIMMY_REL_ERR_VERSION: return "bad version";
     case SHIMMY_REL_ERR_PLATFORM: return "unknown platform";
@@ -386,7 +435,7 @@ const char *shimmy_release_error_text(ShimmyReleaseError error)
     case SHIMMY_REL_ERR_EXT: return "extension does not fit the platform and kind";
     case SHIMMY_REL_ERR_FORMAT: return "not Product-Version-Platform-Arch-Kind.Ext";
     }
-    return "unknown error";
+    return UNKNOWN_ERROR;
 }
 
 const char *shimmy_release_checksums_name(void)
@@ -463,7 +512,32 @@ bool shimmy_release_glob_match(const char *glob, const char *name)
 
 /* ---- SHA-256 --------------------------------------------------------------------------------------------- */
 
-static const uint32_t k_sha[64] = {
+/** The sizes of the SHA-256 schedule, state and padding, after FIPS 180-4. */
+enum {
+    SHA_ROUNDS = 64,
+    SHA_INPUT_WORDS = 16,
+    SHA_WORD_BYTES = 4,
+    SHA_LAG_FAR = 16,
+    SHA_LAG_NEAR = 15,
+    SHA_LAG_MIDDLE = 7,
+    SHA_LENGTH_AT = 56,
+    SHA_LENGTH_BYTES = 8
+};
+
+/** The places of the eight working variables. */
+enum { SHA_A, SHA_B, SHA_C, SHA_D, SHA_E, SHA_F, SHA_G, SHA_H };
+
+static const unsigned WORD_BITS = 32u;
+static const unsigned BYTE_BITS = 8u;
+static const unsigned NIBBLE_BITS = 4u;
+static const unsigned NIBBLE_MASK = 15u;
+static const uint8_t SHA_PAD_FIRST = 0x80;
+static const unsigned SCHEDULE_NEAR[] = {7u, 18u, 3u};
+static const unsigned SCHEDULE_FAR[] = {17u, 19u, 10u};
+static const unsigned SUM_E[] = {6u, 11u, 25u};
+static const unsigned SUM_A[] = {2u, 13u, 22u};
+
+static const uint32_t k_sha[SHA_ROUNDS] = {
     0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
     0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
     0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
@@ -473,62 +547,82 @@ static const uint32_t k_sha[64] = {
     0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
     0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
 
+/** Rotates a word right. */
 static uint32_t rotr(uint32_t x, unsigned n)
 {
-    return (x >> n) | (x << (32u - n));
+    return (x >> n) | (x << (WORD_BITS - n));
 }
 
+/** The message schedule mix: two rotations and a shift. */
+static uint32_t small_sigma(uint32_t x, const unsigned *by)
+{
+    return rotr(x, by[0]) ^ rotr(x, by[1]) ^ (x >> by[2]);
+}
+
+/** The round mix: three rotations. */
+static uint32_t big_sigma(uint32_t x, const unsigned *by)
+{
+    return rotr(x, by[0]) ^ rotr(x, by[1]) ^ rotr(x, by[2]);
+}
+
+/** Runs one compression round over the working variables. */
+static void sha_round(uint32_t *v, uint32_t input)
+{
+    uint32_t choose = (v[SHA_E] & v[SHA_F]) ^ (~v[SHA_E] & v[SHA_G]);
+    uint32_t majority = (v[SHA_A] & v[SHA_B]) ^ (v[SHA_A] & v[SHA_C]) ^ (v[SHA_B] & v[SHA_C]);
+    uint32_t t1 = v[SHA_H] + big_sigma(v[SHA_E], SUM_E) + choose + input;
+    uint32_t t2 = big_sigma(v[SHA_A], SUM_A) + majority;
+    memmove(v + 1, v, (SHIMMY_SHA256_STATE_WORDS - 1) * sizeof *v);
+    v[SHA_E] += t1;
+    v[SHA_A] = t1 + t2;
+}
+
+/** Compresses one 64 byte block into the state. */
 static void sha_block(ShimmySha256 *ctx, const uint8_t *p)
 {
-    uint32_t w[64];
-    for (size_t i = 0; i < 16; ++i) {
-        w[i] = ((uint32_t)p[4 * i] << 24) | ((uint32_t)p[4 * i + 1] << 16) | ((uint32_t)p[4 * i + 2] << 8) |
-               (uint32_t)p[4 * i + 3];
+    uint32_t w[SHA_ROUNDS];
+    for (size_t i = 0; i < SHA_INPUT_WORDS; ++i) {
+        w[i] = 0;
+        for (size_t j = 0; j < SHA_WORD_BYTES; ++j) {
+            w[i] = (w[i] << BYTE_BITS) | p[SHA_WORD_BYTES * i + j];
+        }
     }
-    for (int i = 16; i < 64; ++i) {
-        uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-        uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    for (int i = SHA_INPUT_WORDS; i < SHA_ROUNDS; ++i) {
+        uint32_t s0 = small_sigma(w[i - SHA_LAG_NEAR], SCHEDULE_NEAR);
+        uint32_t s1 = small_sigma(w[i - 2], SCHEDULE_FAR);
+        w[i] = w[i - SHA_LAG_FAR] + s0 + w[i - SHA_LAG_MIDDLE] + s1;
     }
-    uint32_t a = ctx->state[0], b = ctx->state[1], c = ctx->state[2], d = ctx->state[3];
-    uint32_t e = ctx->state[4], f = ctx->state[5], g = ctx->state[6], h = ctx->state[7];
-    for (int i = 0; i < 64; ++i) {
-        uint32_t t1 = h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + k_sha[i] + w[i];
-        uint32_t t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
-        h = g;
-        g = f;
-        f = e;
-        e = d + t1;
-        d = c;
-        c = b;
-        b = a;
-        a = t1 + t2;
+    uint32_t v[SHIMMY_SHA256_STATE_WORDS];
+    memcpy(v, ctx->state, sizeof v);
+    for (int i = 0; i < SHA_ROUNDS; ++i) {
+        sha_round(v, k_sha[i] + w[i]);
     }
-    ctx->state[0] += a;
-    ctx->state[1] += b;
-    ctx->state[2] += c;
-    ctx->state[3] += d;
-    ctx->state[4] += e;
-    ctx->state[5] += f;
-    ctx->state[6] += g;
-    ctx->state[7] += h;
+    for (int i = 0; i < SHIMMY_SHA256_STATE_WORDS; ++i) {
+        ctx->state[i] += v[i];
+    }
 }
 
 void shimmy_sha256_init(ShimmySha256 *ctx)
 {
-    static const uint32_t init[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
-                                     0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
+    static const uint32_t init[SHIMMY_SHA256_STATE_WORDS] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+                                                             0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
     memcpy(ctx->state, init, sizeof init);
     ctx->bytes = 0;
     memset(ctx->block, 0, sizeof ctx->block);
+}
+
+/** Returns how many bytes of the current block are filled. */
+static size_t sha_used(const ShimmySha256 *ctx)
+{
+    return (size_t)(ctx->bytes % sizeof ctx->block);
 }
 
 void shimmy_sha256_update(ShimmySha256 *ctx, const void *data, size_t size)
 {
     const uint8_t *p = (const uint8_t *)data;
     while (size > 0) {
-        size_t used = (size_t)(ctx->bytes % 64u);
-        size_t take = 64u - used;
+        size_t used = sha_used(ctx);
+        size_t take = sizeof ctx->block - used;
         if (take > size) {
             take = size;
         }
@@ -536,35 +630,44 @@ void shimmy_sha256_update(ShimmySha256 *ctx, const void *data, size_t size)
         ctx->bytes += take;
         p += take;
         size -= take;
-        if ((ctx->bytes % 64u) == 0) {
+        if (sha_used(ctx) == 0) {
             sha_block(ctx, ctx->block);
         }
     }
 }
 
-void shimmy_sha256_hex(ShimmySha256 *ctx, char hex[65])
+void shimmy_sha256_hex(ShimmySha256 *ctx, char hex[SHIMMY_SHA256_HEX_SIZE])
 {
     static const char digits[] = "0123456789abcdef";
-    uint64_t bits = ctx->bytes * 8u;
-    uint8_t pad = 0x80;
+    uint64_t bits = ctx->bytes * BYTE_BITS;
+    uint8_t pad = SHA_PAD_FIRST;
     shimmy_sha256_update(ctx, &pad, 1);
     pad = 0;
-    while ((ctx->bytes % 64u) != 56u) {
+    while (sha_used(ctx) != SHA_LENGTH_AT) {
         shimmy_sha256_update(ctx, &pad, 1);
     }
-    uint8_t length[8];
-    for (int i = 0; i < 8; ++i) {
-        length[i] = (uint8_t)(bits >> (56u - 8u * (unsigned)i));
+    uint8_t length[SHA_LENGTH_BYTES];
+    for (unsigned i = 0; i < SHA_LENGTH_BYTES; ++i) {
+        length[i] = (uint8_t)(bits >> (BYTE_BITS * (SHA_LENGTH_BYTES - 1u - i)));
     }
-    shimmy_sha256_update(ctx, length, 8);
-    for (int i = 0; i < 8; ++i) {
-        for (int j = 0; j < 4; ++j) {
-            uint8_t byte = (uint8_t)(ctx->state[i] >> (24u - 8u * (unsigned)j));
-            hex[8 * i + 2 * j] = digits[byte >> 4];
-            hex[8 * i + 2 * j + 1] = digits[byte & 15u];
+    shimmy_sha256_update(ctx, length, SHA_LENGTH_BYTES);
+    for (int i = 0; i < SHIMMY_SHA256_STATE_WORDS; ++i) {
+        for (unsigned j = 0; j < SHA_WORD_BYTES; ++j) {
+            uint8_t byte = (uint8_t)(ctx->state[i] >> (BYTE_BITS * (SHA_WORD_BYTES - 1u - j)));
+            char *pair = hex + (size_t)(SHA_WORD_BYTES * i + (int)j) * 2;
+            pair[0] = digits[byte >> NIBBLE_BITS];
+            pair[1] = digits[byte & NIBBLE_MASK];
         }
     }
-    hex[64] = '\0';
+    hex[SHIMMY_SHA256_HEX_SIZE - 1] = '\0';
+}
+
+/** Tells whether a character is a lower case hex digit. */
+static bool is_lower_hex(char c)
+{
+    bool digit = c >= '0' && c <= '9';
+    bool letter = c >= 'a' && c <= 'f';
+    return digit || letter;
 }
 
 bool shimmy_sha256_hex_ok(const char *hex)
@@ -574,20 +677,41 @@ bool shimmy_sha256_hex_ok(const char *hex)
     }
     size_t i = 0;
     for (; hex[i]; ++i) {
-        if (!((hex[i] >= '0' && hex[i] <= '9') || (hex[i] >= 'a' && hex[i] <= 'f'))) {
+        if (!is_lower_hex(hex[i])) {
             return false;
         }
     }
-    return i == 64;
+    return i == SHIMMY_SHA256_HEX_SIZE - 1;
 }
 
+/** The control characters a name may not hold. */
+enum { NAME_CONTROL_END = 0x20, NAME_DELETE = 0x7f };
+
+/** Tells whether a file name can stand in a checksum list and a table. */
 static bool name_ok(const char *name)
 {
     if (!name || !*name) {
         return false;
     }
     for (const unsigned char *p = (const unsigned char *)name; *p; ++p) {
-        if (*p < 0x20 || *p == 0x7f || *p == '`' || *p == '|') {
+        if (*p < NAME_CONTROL_END || *p == NAME_DELETE) {
+            return false;
+        }
+        if (*p == '`' || *p == '|') {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Tells whether every file has a usable name and digest, and which one does not. */
+static bool rows_ok(const ShimmyScanFile *files, size_t count, size_t *bad_index)
+{
+    for (size_t i = 0; i < count; ++i) {
+        if (!name_ok(files[i].name) || !shimmy_sha256_hex_ok(files[i].sha256)) {
+            if (bad_index) {
+                *bad_index = i;
+            }
             return false;
         }
     }
@@ -609,6 +733,7 @@ size_t shimmy_release_checksum_line(const char *hex, const char *file_name, char
 
 /* ---- attestation receipt --------------------------------------------------------------------------------- */
 
+/** Compares the start of a line to a prefix without regard to ASCII case. */
 static bool has_prefix_ci(const char *line, size_t len, const char *prefix)
 {
     size_t n = strlen(prefix);
@@ -623,47 +748,48 @@ static bool has_prefix_ci(const char *line, size_t len, const char *prefix)
     return true;
 }
 
-/* A line of text with no trailing white space. */
-static bool next_line(const char **cursor, const char **line, size_t *len)
+/** A line of text with no trailing white space. */
+static bool next_line(const char **cursor, Span *line)
 {
     if (!**cursor) {
         return false;
     }
     const char *nl = strchr(*cursor, '\n');
     size_t n = nl ? (size_t)(nl - *cursor) : strlen(*cursor);
-    *line = *cursor;
+    line->at = *cursor;
     *cursor = nl ? nl + 1 : *cursor + n;
-    while (n > 0 && isspace((unsigned char)(*line)[n - 1])) {
+    while (n > 0 && isspace((unsigned char)line->at[n - 1])) {
         --n;
     }
-    *len = n;
+    line->len = n;
     return true;
 }
 
-/* Whether a line holds a non empty value after a label such as Attestation: */
-static bool has_value(const char *line, size_t len, const char *label)
+/** Whether a line holds a non empty value after a label such as Attestation: */
+static bool has_value(Span line, const char *label)
 {
-    if (!has_prefix_ci(line, len, label)) {
+    if (!has_prefix_ci(line.at, line.len, label)) {
         return false;
     }
-    for (size_t i = strlen(label); i < len; ++i) {
-        if (!isspace((unsigned char)line[i])) {
+    for (size_t i = strlen(label); i < line.len; ++i) {
+        if (!isspace((unsigned char)line.at[i])) {
             return true;
         }
     }
     return false;
 }
 
-/* Whether a line holds exactly the value 0 after a label such as Matches: */
-static bool value_is_zero(const char *line, size_t len, const char *label)
+/** Whether a line holds exactly the value 0 after a label such as Matches: */
+static bool value_is_zero(Span line, const char *label)
 {
     size_t i = strlen(label);
-    while (i < len && isspace((unsigned char)line[i])) {
+    while (i < line.len && isspace((unsigned char)line.at[i])) {
         ++i;
     }
-    return len - i == 1 && line[i] == '0';
+    return line.len - i == 1 && line.at[i] == '0';
 }
 
+/** What a receipt check found, shared by both receipt kinds. */
 typedef enum {
     RC_OK = 0,
     RC_ARGUMENT,
@@ -679,142 +805,240 @@ typedef enum {
     RC_TRAILER
 } ReceiptResult;
 
-/* One checker for both receipts. A YARA-X receipt (yarax true) must also close with Matches: 0 and Errors: 0 and
+/** Where a file line keeps its digest and its name. */
+enum { LINE_HEX_CHARS = SHIMMY_SHA256_HEX_SIZE - 1, LINE_NAME_AT = LINE_HEX_CHARS + 2 };
+
+/* What the receipt said about one file. */
+static const unsigned char SEEN_GOOD = 1;
+static const unsigned char SEEN_OTHER_DIGEST = 2;
+static const unsigned char SEEN_OTHER_STATUS = 4;
+static const unsigned char SEEN_TWICE = 8;
+
+/** One pass over a receipt. */
+typedef struct {
+    const ShimmyScanFile *files;
+    size_t count;
+    unsigned char *state; /* The SEEN bits of each file. */
+    bool yarax;
+    bool first; /* No line with text has been read yet. */
+    bool error_line;
+    bool match_line;
+    bool malformed;
+    bool extra;
+    bool bundle;
+    bool matches_zero;
+    bool errors_zero;
+} Receipt;
+
+/** Takes a YARA-X line that reports errors or matches. */
+static bool take_scan_line(Receipt *r, Span line)
+{
+    if (has_prefix_ci(line.at, line.len, "errors:")) {
+        if (value_is_zero(line, "errors:")) {
+            r->errors_zero = true;
+        } else {
+            r->error_line = true;
+        }
+        return true;
+    }
+    if (has_prefix_ci(line.at, line.len, "match:")) {
+        r->match_line = true;
+        return true;
+    }
+    if (has_prefix_ci(line.at, line.len, "matches:")) {
+        if (value_is_zero(line, "matches:")) {
+            r->matches_zero = true;
+        } else {
+            r->match_line = true;
+        }
+        return true;
+    }
+    return false;
+}
+
+/** Takes a line that is about the whole receipt and no single file. */
+static bool take_summary(Receipt *r, Span line)
+{
+    if (has_prefix_ci(line.at, line.len, "error:")) {
+        r->error_line = true;
+        return true;
+    }
+    if (r->yarax) {
+        return take_scan_line(r, line);
+    }
+    if (has_value(line, "Attestation:") || has_value(line, "Bundle:")) {
+        r->bundle = true;
+        return true;
+    }
+    return false;
+}
+
+/** The digest, name and status of one file line. */
+typedef struct {
+    const char *hex;
+    Span name;
+    Span status;
+} FileLine;
+
+/** Records what a file line says about each file of that name. */
+static void mark_files(Receipt *r, const FileLine *said)
+{
+    const char *ok_status = r->yarax ? "clean" : "verified";
+    size_t status_want = strlen(ok_status);
+    bool listed = false;
+    for (size_t i = 0; i < r->count; ++i) {
+        const ShimmyScanFile *file = &r->files[i];
+        if (strlen(file->name) != said->name.len || memcmp(file->name, said->name.at, said->name.len) != 0) {
+            continue;
+        }
+        listed = true;
+        if (r->state[i] & SEEN_GOOD) {
+            r->state[i] |= SEEN_TWICE;
+        }
+        if (strcmp(file->sha256, said->hex) != 0) {
+            r->state[i] |= SEEN_OTHER_DIGEST;
+        } else if (said->status.len != status_want || memcmp(said->status.at, ok_status, status_want) != 0) {
+            r->state[i] |= SEEN_OTHER_STATUS;
+        } else {
+            r->state[i] |= SEEN_GOOD;
+        }
+    }
+    if (!listed) {
+        r->extra = true;
+    }
+}
+
+/** Tells whether two spaces stand right before a place of a line. */
+static bool two_spaces_before(const char *line, size_t at)
+{
+    return line[at - 1] == ' ' && line[at - 2] == ' ';
+}
+
+/** Takes a line that lists one file. Any other line is left alone. */
+static void take_file_line(Receipt *r, Span line)
+{
+    if (!(line.len > LINE_NAME_AT && line.at[LINE_HEX_CHARS] == ' ' && line.at[LINE_HEX_CHARS + 1] == ' ')) {
+        return;
+    }
+    char hex[SHIMMY_SHA256_HEX_SIZE];
+    memcpy(hex, line.at, LINE_HEX_CHARS);
+    hex[LINE_HEX_CHARS] = '\0';
+    if (!shimmy_sha256_hex_ok(hex)) {
+        return; /* not a file line */
+    }
+    /* The name runs to the last two spaces, the status follows them. */
+    size_t split = line.len;
+    while (split > LINE_NAME_AT && !two_spaces_before(line.at, split)) {
+        --split;
+    }
+    if (split <= LINE_NAME_AT + 2) {
+        r->malformed = true;
+        return;
+    }
+    FileLine said = {hex, {line.at + LINE_NAME_AT, split - 2 - LINE_NAME_AT}, {line.at + split, line.len - split}};
+    mark_files(r, &said);
+}
+
+/** Reads every line. False when the first line with text is not the header. */
+static bool read_receipt(Receipt *r, const char *receipt)
+{
+    const char *header = r->yarax ? SHIMMY_YARAX_SCANNER : SHIMMY_ATTEST_PROVIDER;
+    size_t header_len = strlen(header);
+    const char *cursor = receipt;
+    Span line;
+    while (next_line(&cursor, &line)) {
+        if (line.len == 0) {
+            continue;
+        }
+        if (r->first) {
+            r->first = false;
+            if (line.len != header_len || memcmp(line.at, header, header_len) != 0) {
+                return false;
+            }
+            continue;
+        }
+        if (!take_summary(r, line)) {
+            take_file_line(r, line);
+        }
+    }
+    return true;
+}
+
+/** What the lines say about the receipt as a whole. */
+static ReceiptResult line_result(const Receipt *r)
+{
+    if (r->first) {
+        return RC_HEADER;
+    }
+    if (r->error_line) {
+        return RC_ERROR;
+    }
+    if (r->match_line) {
+        return RC_MATCH;
+    }
+    return r->malformed ? RC_FORMAT : RC_OK;
+}
+
+/** What the receipt says about one file. */
+static ReceiptResult file_result(unsigned char state, bool yarax)
+{
+    if (state & SEEN_OTHER_DIGEST) {
+        return RC_DIGEST;
+    }
+    if (state & SEEN_OTHER_STATUS) {
+        return RC_STATUS;
+    }
+    if (!(state & SEEN_GOOD)) {
+        return RC_MISSING;
+    }
+    if (yarax && (state & SEEN_TWICE)) {
+        return RC_FORMAT;
+    }
+    return RC_OK;
+}
+
+/** Judges a read receipt: its lines first, then each file, then what closes it. */
+static ReceiptResult judge_receipt(const Receipt *r, size_t *bad_index)
+{
+    ReceiptResult result = line_result(r);
+    for (size_t i = 0; result == RC_OK && i < r->count; ++i) {
+        result = file_result(r->state[i], r->yarax);
+        if (result != RC_OK && bad_index) {
+            *bad_index = i;
+        }
+    }
+    if (result != RC_OK) {
+        return result;
+    }
+    if (r->yarax && r->extra) {
+        return RC_EXTRA;
+    }
+    bool closed = r->bundle;
+    if (r->yarax) {
+        closed = r->matches_zero && r->errors_zero;
+    }
+    return closed ? RC_OK : RC_TRAILER;
+}
+
+/** One checker for both receipts. A YARA-X receipt (yarax true) must also close with Matches: 0 and Errors: 0 and
  * list no file outside the release. An attestation receipt must hold a non empty Attestation: or Bundle: line. */
 static ReceiptResult receipt_verify(const char *receipt, const ShimmyScanFile *files, size_t count,
                                     size_t *bad_index, bool yarax)
 {
-    const char *header = yarax ? SHIMMY_YARAX_SCANNER : SHIMMY_ATTEST_PROVIDER;
-    const char *ok_status = yarax ? "clean" : "verified";
     if (!receipt || !files || count == 0) {
         return RC_ARGUMENT;
     }
-    for (size_t i = 0; i < count; ++i) {
-        if (!name_ok(files[i].name) || !shimmy_sha256_hex_ok(files[i].sha256)) {
-            if (bad_index) {
-                *bad_index = i;
-            }
-            return RC_HASH;
-        }
+    if (!rows_ok(files, count, bad_index)) {
+        return RC_HASH;
     }
-    /* Per file: 1 listed clean, 2 listed with another digest, 4 listed with another status, 8 listed twice. */
     unsigned char *state = (unsigned char *)calloc(count, 1);
     if (!state) {
         return RC_ARGUMENT;
     }
-
-    const size_t header_len = strlen(header), status_want = strlen(ok_status);
-    ReceiptResult result = RC_OK;
-    bool first = true, error_line = false, match_line = false, malformed = false, extra = false;
-    bool bundle = false, matches_zero = false, errors_zero = false;
-    const char *cursor = receipt, *line;
-    size_t len;
-    while (next_line(&cursor, &line, &len)) {
-        if (len == 0) {
-            continue;
-        }
-        if (first) {
-            first = false;
-            if (len != header_len || memcmp(line, header, header_len) != 0) {
-                result = RC_HEADER;
-                break;
-            }
-            continue;
-        }
-        if (has_prefix_ci(line, len, "error:")) {
-            error_line = true;
-        } else if (yarax && has_prefix_ci(line, len, "errors:")) {
-            if (value_is_zero(line, len, "errors:")) {
-                errors_zero = true;
-            } else {
-                error_line = true;
-            }
-        } else if (yarax && has_prefix_ci(line, len, "match:")) {
-            match_line = true;
-        } else if (yarax && has_prefix_ci(line, len, "matches:")) {
-            if (value_is_zero(line, len, "matches:")) {
-                matches_zero = true;
-            } else {
-                match_line = true;
-            }
-        } else if (!yarax && (has_value(line, len, "Attestation:") || has_value(line, len, "Bundle:"))) {
-            bundle = true;
-        } else if (len > 66 && line[64] == ' ' && line[65] == ' ') {
-            char hex[65];
-            memcpy(hex, line, 64);
-            hex[64] = '\0';
-            if (!shimmy_sha256_hex_ok(hex)) {
-                continue; /* not a file line */
-            }
-            /* The name runs to the last two spaces, the status follows them. */
-            size_t split = len;
-            while (split > 66 && !(line[split - 1] == ' ' && line[split - 2] == ' ')) {
-                --split;
-            }
-            if (split <= 68) {
-                malformed = true;
-                continue;
-            }
-            const char *name = line + 66;
-            size_t name_len = split - 2 - 66;
-            const char *status = line + split;
-            size_t status_len = len - split;
-            bool listed = false;
-            for (size_t i = 0; i < count; ++i) {
-                if (strlen(files[i].name) != name_len || memcmp(files[i].name, name, name_len) != 0) {
-                    continue;
-                }
-                listed = true;
-                if (state[i] & 1) {
-                    state[i] |= 8;
-                }
-                if (strcmp(files[i].sha256, hex) != 0) {
-                    state[i] |= 2;
-                } else if (status_len != status_want || memcmp(status, ok_status, status_want) != 0) {
-                    state[i] |= 4;
-                } else {
-                    state[i] |= 1;
-                }
-            }
-            if (!listed) {
-                extra = true;
-            }
-        }
-    }
-    if (result == RC_OK) {
-        if (first) {
-            result = RC_HEADER;
-        } else if (error_line) {
-            result = RC_ERROR;
-        } else if (match_line) {
-            result = RC_MATCH;
-        } else if (malformed) {
-            result = RC_FORMAT;
-        }
-    }
-    for (size_t i = 0; result == RC_OK && i < count; ++i) {
-        ReceiptResult bad = RC_OK;
-        if (state[i] & 2) {
-            bad = RC_DIGEST;
-        } else if (state[i] & 4) {
-            bad = RC_STATUS;
-        } else if (!(state[i] & 1)) {
-            bad = RC_MISSING;
-        } else if (yarax && (state[i] & 8)) {
-            bad = RC_FORMAT;
-        }
-        if (bad != RC_OK) {
-            result = bad;
-            if (bad_index) {
-                *bad_index = i;
-            }
-        }
-    }
-    if (result == RC_OK && yarax && extra) {
-        result = RC_EXTRA;
-    }
-    if (result == RC_OK && (yarax ? !(matches_zero && errors_zero) : !bundle)) {
-        result = RC_TRAILER;
+    Receipt r = {.files = files, .count = count, .state = state, .yarax = yarax, .first = true};
+    ReceiptResult result = RC_HEADER;
+    if (read_receipt(&r, receipt)) {
+        result = judge_receipt(&r, bad_index);
     }
     free(state);
     return result;
@@ -864,8 +1088,8 @@ const char *shimmy_yarax_error_text(ShimmyYaraxError error)
 {
     switch (error) {
     case SHIMMY_YARAX_OK: return "ok";
-    case SHIMMY_YARAX_ERR_ARGUMENT: return "missing input";
-    case SHIMMY_YARAX_ERR_HASH: return "a file has a bad name or SHA-256";
+    case SHIMMY_YARAX_ERR_ARGUMENT: return MISSING_INPUT;
+    case SHIMMY_YARAX_ERR_HASH: return BAD_FILE;
     case SHIMMY_YARAX_ERR_SCANNER: return "the receipt does not open with the scanner header";
     case SHIMMY_YARAX_ERR_ERROR: return "the scan reported an error";
     case SHIMMY_YARAX_ERR_MATCH: return "a rule matched";
@@ -876,15 +1100,15 @@ const char *shimmy_yarax_error_text(ShimmyYaraxError error)
     case SHIMMY_YARAX_ERR_EXTRA: return "the receipt lists a file that is not in the release";
     case SHIMMY_YARAX_ERR_SUMMARY: return "the receipt lacks Matches: 0 or Errors: 0";
     }
-    return "unknown error";
+    return UNKNOWN_ERROR;
 }
 
 const char *shimmy_attestation_error_text(ShimmyAttestError error)
 {
     switch (error) {
     case SHIMMY_ATTEST_OK: return "ok";
-    case SHIMMY_ATTEST_ERR_ARGUMENT: return "missing input";
-    case SHIMMY_ATTEST_ERR_HASH: return "a file has a bad name or SHA-256";
+    case SHIMMY_ATTEST_ERR_ARGUMENT: return MISSING_INPUT;
+    case SHIMMY_ATTEST_ERR_HASH: return BAD_FILE;
     case SHIMMY_ATTEST_ERR_PROVIDER: return "the receipt does not open with the provider header";
     case SHIMMY_ATTEST_ERR_ERROR: return "the receipt holds an error line";
     case SHIMMY_ATTEST_ERR_FORMAT: return "a file line is not digest, name and status";
@@ -893,7 +1117,7 @@ const char *shimmy_attestation_error_text(ShimmyAttestError error)
     case SHIMMY_ATTEST_ERR_MISSING: return "a file is not in the receipt";
     case SHIMMY_ATTEST_ERR_BUNDLE: return "the receipt has no attestation bundle or id";
     }
-    return "unknown error";
+    return UNKNOWN_ERROR;
 }
 
 const char *shimmy_scan_error_text(ShimmyScanError error)
@@ -901,13 +1125,14 @@ const char *shimmy_scan_error_text(ShimmyScanError error)
     switch (error) {
     case SHIMMY_SCAN_OK: return "ok";
     case SHIMMY_SCAN_ERR_ARGUMENT: return "missing or refused input";
-    case SHIMMY_SCAN_ERR_HASH: return "a file has a bad name or SHA-256";
+    case SHIMMY_SCAN_ERR_HASH: return BAD_FILE;
     }
-    return "unknown error";
+    return UNKNOWN_ERROR;
 }
 
 /* ---- scan table ------------------------------------------------------------------------------------------ */
 
+/** Tells whether a badge image address can stand bare in Markdown. */
 static bool badge_ok(const char *url)
 {
     static const char scheme[] = "https://";
@@ -915,8 +1140,7 @@ static bool badge_ok(const char *url)
         return false;
     }
     for (const unsigned char *p = (const unsigned char *)url; *p; ++p) {
-        if (*p <= 0x20 || *p == 0x7f || *p == '(' || *p == ')' || *p == '[' || *p == ']' || *p == '<' ||
-            *p == '>' || *p == '"') {
+        if (*p <= NAME_CONTROL_END || *p == NAME_DELETE || strchr("()[]<>\"", *p)) {
             return false;
         }
     }
@@ -935,14 +1159,9 @@ size_t shimmy_scan_table(const ShimmyScanFile *files, size_t count, const char *
         *error = SHIMMY_SCAN_ERR_ARGUMENT;
         return 0;
     }
-    for (size_t i = 0; i < count; ++i) {
-        if (!name_ok(files[i].name) || !shimmy_sha256_hex_ok(files[i].sha256)) {
-            *error = SHIMMY_SCAN_ERR_HASH;
-            if (bad_index) {
-                *bad_index = i;
-            }
-            return 0;
-        }
+    if (!rows_ok(files, count, bad_index)) {
+        *error = SHIMMY_SCAN_ERR_HASH;
+        return 0;
     }
     Out o = {out, cap, 0};
     out_str(&o, "| File | Result | SHA-256 |\n| --- | --- | --- |\n");

@@ -121,7 +121,7 @@ typedef struct {
     int body_total_lines;
 } ShimmyDialogLayout;
 
-/* Draws the dialog into an RGBA8888 frame. hovered is a hit from shimmy_dialog_hit_test or NULL.
+/** Draws the dialog into an RGBA8888 frame. hovered is a hit from shimmy_dialog_hit_test or NULL.
  * body_scroll is the first visible body line. */
 bool shimmy_render_dialog(ShimmyRenderContext *ctx,
                           const ShimmyDialogModel *m,
@@ -132,13 +132,13 @@ bool shimmy_render_dialog(ShimmyRenderContext *ctx,
                           int height,
                           ShimmyDialogLayout *layout);
 
-/* Answers the brand sidebar width for a frame width, 0 for a plain dialog. */
+/** Answers the brand sidebar width for a frame width, 0 for a plain dialog. */
 int shimmy_dialog_sidebar_width(const ShimmyDialogModel *m, int width);
 
-/* Answers the hit under x and y, or a hit with kind 0. */
+/** Answers the hit under x and y, or a hit with kind 0. */
 ShimmyDialogHit shimmy_dialog_hit_test(const ShimmyDialogLayout *layout, int x, int y);
 
-/* Counts the lines of a body text. */
+/** Counts the lines of a body text. */
 int shimmy_dialog_count_lines(const char *text);
 
 #ifdef __cplusplus
