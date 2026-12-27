@@ -12,6 +12,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+/** The first read buffer as a shift, the numeric base and the places of the arguments. */
+enum { READ_FIRST_BITS = 20, DECIMAL_BASE = 10, BASE_ARGC = 4, ARGC_WITH_MAX = 5, OUTPUT_ARG = 3 };
+
+/* The largest size unpack writes when the caller names none. */
+static const size_t DEFAULT_MAX_BYTES = 0x7FFFFFFFu;
+
+/** Reads a file of any size into memory the caller frees. */
 static int read_all(const char *path, uint8_t **data, size_t *len)
 {
     FILE *f = fopen(path, "rb");
@@ -19,7 +26,7 @@ static int read_all(const char *path, uint8_t **data, size_t *len)
         (void)fprintf(stderr, "shimmy_payload: cannot open '%s'\n", path);
         return 0;
     }
-    size_t cap = 1u << 20;
+    size_t cap = 1u << READ_FIRST_BITS;
     size_t n = 0;
     uint8_t *buf = (uint8_t *)malloc(cap);
     while (buf) {
@@ -49,6 +56,7 @@ static int read_all(const char *path, uint8_t **data, size_t *len)
     return 1;
 }
 
+/** Writes a file and removes it when the write fails. */
 static int write_all(const char *path, const uint8_t *data, size_t len)
 {
     FILE *f = fopen(path, "wb");
@@ -69,30 +77,35 @@ static int write_all(const char *path, const uint8_t *data, size_t len)
     return ok;
 }
 
-/* Reads a whole decimal byte count above zero. */
+/** Reads a whole decimal byte count above zero. */
 static int read_max(const char *text, size_t *out)
 {
     char *end = NULL;
     errno = 0;
-    unsigned long long v = strtoull(text, &end, 10);
+    unsigned long long v = strtoull(text, &end, DECIMAL_BASE);
     *out = (size_t)v;
-    if (text[0] < '0' || text[0] > '9' || *end || errno || v == 0 || *out != v) {
+    bool digit_first = text[0] >= '0' && text[0] <= '9';
+    bool parsed = !*end && !errno;
+    bool fits = v != 0 && *out == v;
+    if (!digit_first || !parsed || !fits) {
         (void)fprintf(stderr, "shimmy_payload: max-bytes must be a whole number above zero, not '%s'\n", text);
         return 0;
     }
     return 1;
 }
 
+/** Packs or unpacks one payload file. */
 int main(int argc, char **argv)
 {
-    int pack = argc == 4 && strcmp(argv[1], "pack") == 0;
-    int unpack = (argc == 4 || argc == 5) && strcmp(argv[1], "unpack") == 0;
+    int pack = argc == BASE_ARGC && strcmp(argv[1], "pack") == 0;
+    bool unpack_argc = argc == BASE_ARGC || argc == ARGC_WITH_MAX;
+    int unpack = unpack_argc && strcmp(argv[1], "unpack") == 0;
     if (!pack && !unpack) {
         (void)fprintf(stderr, "Usage: shimmy_payload pack <in> <out.gz> | unpack <in.gz> <out> [max-bytes]\n");
         return 2;
     }
-    size_t max = (size_t)0x7FFFFFFFu;
-    if (argc == 5 && !read_max(argv[4], &max)) {
+    size_t max = DEFAULT_MAX_BYTES;
+    if (argc == ARGC_WITH_MAX && !read_max(argv[BASE_ARGC], &max)) {
         return 2;
     }
     uint8_t *in = NULL;
@@ -113,7 +126,7 @@ int main(int argc, char **argv)
         (void)fprintf(stderr, "shimmy_payload: %s: %s\n", argv[1], shimmy_payload_status_string(st));
         return 1;
     }
-    int ok = write_all(argv[3], out, out_len);
+    int ok = write_all(argv[OUTPUT_ARG], out, out_len);
     if (ok && pack) {
         printf("shimmy_payload: %zu bytes -> %zu bytes\n", in_len, out_len);
     }

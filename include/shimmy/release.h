@@ -30,13 +30,14 @@
 extern "C" {
 #endif
 
+/** The platform a release file is built for. */
 typedef enum {
     SHIMMY_REL_WINDOWS = 0,
     SHIMMY_REL_LINUX = 1,
     SHIMMY_REL_ANDROID = 2
 } ShimmyReleasePlatform;
 
-/* Desktop builds support 64-bit and 32-bit architectures (x86_64, x86, arm64, armv7). Android is always Universal. */
+/** Desktop builds support 64-bit and 32-bit architectures (x86_64, x86, arm64, armv7). Android is always Universal. */
 typedef enum {
     SHIMMY_REL_X86_64 = 0,
     SHIMMY_REL_UNIVERSAL = 1,
@@ -45,11 +46,13 @@ typedef enum {
     SHIMMY_REL_ARMV7 = 4
 } ShimmyReleaseArch;
 
+/** Whether a release file installs or runs in place. */
 typedef enum {
     SHIMMY_REL_INSTALLER = 0,
     SHIMMY_REL_PORTABLE = 1
 } ShimmyReleaseKind;
 
+/** The extension of a release file. */
 typedef enum {
     SHIMMY_REL_EXE = 0,
     SHIMMY_REL_ZIP = 1,
@@ -59,6 +62,7 @@ typedef enum {
     SHIMMY_REL_APK = 5
 } ShimmyReleaseExt;
 
+/** Why a release name is refused. */
 typedef enum {
     SHIMMY_REL_OK = 0,
     SHIMMY_REL_ERR_ARGUMENT,     /* NULL or empty input */
@@ -72,7 +76,7 @@ typedef enum {
     SHIMMY_REL_ERR_FORMAT        /* not shaped Product-Version-Platform-Arch-Kind.Ext */
 } ShimmyReleaseError;
 
-/* What a file name says. product and version point into the parsed name, which the caller keeps alive. */
+/** What a file name says. product and version point into the parsed name, which the caller keeps alive. */
 typedef struct {
     const char *product;
     size_t product_len;
@@ -113,27 +117,32 @@ size_t shimmy_release_glob(ShimmyReleasePlatform platform, ShimmyReleaseArch arc
 /* Matches a glob with * and ? against a name. The match is exact and case sensitive. */
 bool shimmy_release_glob_match(const char *glob, const char *name);
 
-/* SHA-256. The context holds the running state, so a file of any size streams through it. */
+#define SHIMMY_SHA256_STATE_WORDS 8
+#define SHIMMY_SHA256_BLOCK_BYTES 64
+#define SHIMMY_SHA256_HEX_SIZE 65 /* 64 hex digits and a NUL. */
+
+/** SHA-256 over a stream. The context holds the running state, so a file of any size streams through it. */
 typedef struct {
-    uint32_t state[8];
+    uint32_t state[SHIMMY_SHA256_STATE_WORDS];
     uint64_t bytes;
-    uint8_t block[64];
+    uint8_t block[SHIMMY_SHA256_BLOCK_BYTES];
 } ShimmySha256;
 
 void shimmy_sha256_init(ShimmySha256 *ctx);
 void shimmy_sha256_update(ShimmySha256 *ctx, const void *data, size_t size);
 /* Writes 64 lowercase hex digits and a NUL. */
-void shimmy_sha256_hex(ShimmySha256 *ctx, char hex[65]);
+void shimmy_sha256_hex(ShimmySha256 *ctx, char hex[SHIMMY_SHA256_HEX_SIZE]);
 bool shimmy_sha256_hex_ok(const char *hex);
 /* One line of a checksum list: the hash, two spaces, the name, a newline. */
 size_t shimmy_release_checksum_line(const char *hex, const char *file_name, char *out, size_t cap);
 
-/* A file of a release with the hash of its bytes. */
+/** A file of a release with the hash of its bytes. */
 typedef struct {
     const char *name;
     const char *sha256;
 } ShimmyScanFile;
 
+/** The outcome of verifying a YARA-X receipt. */
 typedef enum {
     SHIMMY_YARAX_OK = 0,
     SHIMMY_YARAX_ERR_ARGUMENT,
@@ -166,6 +175,7 @@ ShimmyYaraxError shimmy_yarax_verify(const char *receipt, const ShimmyScanFile *
                                      size_t *bad_index);
 const char *shimmy_yarax_error_text(ShimmyYaraxError error);
 
+/** The outcome of verifying an attestation receipt. */
 typedef enum {
     SHIMMY_ATTEST_OK = 0,
     SHIMMY_ATTEST_ERR_ARGUMENT,
@@ -194,6 +204,7 @@ ShimmyAttestError shimmy_attestation_verify(const char *receipt, const ShimmySca
                                             size_t *bad_index);
 const char *shimmy_attestation_error_text(ShimmyAttestError error);
 
+/** The outcome of writing the virus scan table. */
 typedef enum {
     SHIMMY_SCAN_OK = 0,
     SHIMMY_SCAN_ERR_ARGUMENT,

@@ -36,12 +36,16 @@ extern "C" {
 
 #define SHIMMY_UNINSTALL_MAX_ITEMS 48
 #define SHIMMY_UNINSTALL_MAX_PRESERVED 32
+#define SHIMMY_UNINSTALL_PRESERVED_PATH_MAX 256
+#define SHIMMY_UNINSTALL_ERROR_MAX 512
 
+/** What the player keeps when uninstalling. */
 typedef enum {
     SHIMMY_UNINSTALL_KEEP_USER_DATA = 0,
     SHIMMY_UNINSTALL_REMOVE_EVERYTHING = 1
 } ShimmyUninstallChoice;
 
+/** What an uninstall does with one path. */
 typedef enum {
     SHIMMY_UNINSTALL_REMOVE_TREE = 0,      /* Remove the folder and everything under it. */
     SHIMMY_UNINSTALL_REMOVE_TREE_KEEP = 1, /* Remove the folder except the plan's preserved paths. */
@@ -50,6 +54,7 @@ typedef enum {
     SHIMMY_UNINSTALL_KEEP = 4              /* Listed for the player, never touched. */
 } ShimmyUninstallAction;
 
+/** What one path of an uninstall plan holds. */
 typedef enum {
     SHIMMY_UNINSTALL_ITEM_INSTALL = 0,
     SHIMMY_UNINSTALL_ITEM_USER_DATA = 1,
@@ -59,12 +64,14 @@ typedef enum {
     SHIMMY_UNINSTALL_ITEM_PRESERVED = 5
 } ShimmyUninstallItemKind;
 
+/** One path of an uninstall plan and its fate. */
 typedef struct {
     ShimmyUninstallAction action;
     ShimmyUninstallItemKind kind;
     char path[SHIMMY_PATHS_MAX];
 } ShimmyUninstallItem;
 
+/** Every path an uninstall touches. */
 typedef struct {
     const ShimmyGameDescriptor *desc;
     ShimmyPaths paths;
@@ -72,18 +79,19 @@ typedef struct {
     ShimmyUninstallItem items[SHIMMY_UNINSTALL_MAX_ITEMS];
     size_t item_count;
     /* Relative paths under install_dir kept by REMOVE_TREE_KEEP. */
-    char preserved[SHIMMY_UNINSTALL_MAX_PRESERVED][256];
+    char preserved[SHIMMY_UNINSTALL_MAX_PRESERVED][SHIMMY_UNINSTALL_PRESERVED_PATH_MAX];
     size_t preserved_count;
 } ShimmyUninstallPlan;
 
+/** What an executed uninstall removed, kept and failed on. */
 typedef struct {
     size_t removed;
     size_t kept;
     size_t failed;
-    char first_error[512];
+    char first_error[SHIMMY_UNINSTALL_ERROR_MAX];
 } ShimmyUninstallResult;
 
-/* Shortcut and icon locations a plan reads. NULL fields are resolved from the OS at plan time. */
+/** Shortcut and icon locations a plan reads. NULL fields are resolved from the OS at plan time. */
 typedef struct {
     ShimmyPathEnv path_env;
     const char *windows_desktop_dir;  /* Folder holding Desktop .lnk files. */
@@ -108,7 +116,7 @@ size_t shimmy_uninstall_format_plan(const ShimmyUninstallPlan *plan, char *out, 
  * when nothing failed. */
 bool shimmy_uninstall_execute(const ShimmyUninstallPlan *plan, ShimmyUninstallResult *result);
 
-/* Parsed command line. */
+/** Parsed command line. */
 typedef struct {
     bool uninstall;
     bool silent;

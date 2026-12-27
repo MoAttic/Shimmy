@@ -32,12 +32,13 @@ extern "C" {
 #define SHIMMY_CRASH_DIR_NAME "crashes"
 #define SHIMMY_PATHS_MAX 1024
 
+/** How an install keeps its files. */
 typedef enum {
     SHIMMY_INSTALL_STANDARD = 0,
     SHIMMY_INSTALL_PORTABLE = 1
 } ShimmyInstallMode;
 
-/* The OS locations a resolver reads. Each field may be NULL or empty when the OS has no value.
+/** The OS locations a resolver reads. Each field may be NULL or empty when the OS has no value.
  * shimmy_paths_env_current fills it from the running process. Tests fill it by hand. */
 typedef struct {
     const char *home;            /* Linux HOME */
@@ -48,7 +49,7 @@ typedef struct {
     const char *launcher;        /* RECOMPLAUNCHER, "1" when an external launcher runs the game */
 } ShimmyPathEnv;
 
-/* Which rule chose user_dir. */
+/** Which rule chose user_dir. */
 typedef enum {
     SHIMMY_USER_ROOT_STANDARD = 0, /* Per-user OS data folder. */
     SHIMMY_USER_ROOT_PORTABLE = 1, /* user/ beside the binary, selected by portable.txt. */
@@ -56,6 +57,7 @@ typedef enum {
     SHIMMY_USER_ROOT_OVERRIDE = 3  /* Explicit command line user_dir. */
 } ShimmyUserRootSource;
 
+/** Every folder an install reads and writes. */
 typedef struct {
     ShimmyInstallMode mode;
     char install_dir[SHIMMY_PATHS_MAX]; /* Folder holding the game binary. */

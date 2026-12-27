@@ -64,6 +64,7 @@ bool shimmy_support_badge_rgba(bool hovered, uint8_t *out_rgba);
 
 /* ---- Linux software renderer (Linux GUI builds only) ---- */
 
+/** A rectangle in frame pixels. */
 typedef struct {
     int x;
     int y;
@@ -71,6 +72,7 @@ typedef struct {
     int h;
 } ShimmyRect;
 
+/** The clickable controls of the wizard. */
 typedef enum {
     SHIMMY_CTRL_NONE = 0,
     SHIMMY_CTRL_BACK = 1,
@@ -85,12 +87,14 @@ typedef enum {
     SHIMMY_CTRL_SUPPORT_LINK = 10
 } ShimmyControlId;
 
+/** One clickable region of a drawn frame. */
 typedef struct {
     ShimmyControlId id;
     ShimmyRect rect;
     bool enabled;
 } ShimmyHitRegion;
 
+/** The regions and geometry of a drawn frame. */
 typedef struct {
     ShimmyHitRegion regions[SHIMMY_MAX_HIT_REGIONS];
     size_t region_count;
@@ -100,6 +104,7 @@ typedef struct {
     ShimmyRect version_badge_rect;
 } ShimmyRenderLayout;
 
+/** The control that is hovered and the one with focus. */
 typedef struct {
     ShimmyControlId hovered;
     ShimmyControlId focused;

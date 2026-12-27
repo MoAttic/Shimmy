@@ -14,12 +14,14 @@ extern "C" {
  * screen when a descriptor names none. */
 #define SHIMMY_DEFAULT_SUPPORT_URL "https://ko-fi.com/moalawi"
 
+/** The operating system a build runs on. */
 typedef enum {
     SHIMMY_PLATFORM_LINUX = 0,
     SHIMMY_PLATFORM_WINDOWS = 1,
     SHIMMY_PLATFORM_ANDROID = 2
 } ShimmyPlatform;
 
+/** How an install compares with the version already there. */
 typedef enum {
     SHIMMY_VER_FRESH = 0,
     SHIMMY_VER_UPGRADE = 1,
@@ -28,6 +30,7 @@ typedef enum {
     SHIMMY_VER_UNKNOWN = 4
 } ShimmyVersionRelation;
 
+/** The color tone of a status message. */
 typedef enum {
     SHIMMY_TONE_NEUTRAL = 0,
     SHIMMY_TONE_POSITIVE = 1,
@@ -64,6 +67,7 @@ typedef bool (*ShimmyLaunchGameFn)(const ShimmyGameDescriptor *desc,
                                    size_t err_cap,
                                    void *userdata);
 
+/** Everything a game tells the kit about itself. */
 struct ShimmyGameDescriptor {
     const char *id;              /* Lowercase package slug, e.g. "examplegame" */
     const char *title;           /* Display name, e.g. "Example Game" */
@@ -98,6 +102,7 @@ struct ShimmyGameDescriptor {
     const char *support_url;
 };
 
+/** The version banner of the install options. */
 typedef struct {
     ShimmyVersionRelation relation;
     ShimmyTone tone;

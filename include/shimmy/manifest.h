@@ -27,16 +27,20 @@ extern "C" {
 
 #define SHIMMY_MANIFEST_FILE "install-manifest.json"
 #define SHIMMY_MANIFEST_FORMAT 2
+#define SHIMMY_MANIFEST_ID_MAX 128
+#define SHIMMY_MANIFEST_VERSION_MAX 128
 
+/** The parsed contents of one install manifest. */
 typedef struct {
     uint32_t format;
-    char game_id[128];
-    char version[128];
+    char game_id[SHIMMY_MANIFEST_ID_MAX];
+    char version[SHIMMY_MANIFEST_VERSION_MAX];
     bool portable;
     char **binary_files; /* Program files relative to the install root, sorted. */
     size_t binary_count;
 } ShimmyManifest;
 
+/** The outcome of reading an install manifest. */
 typedef enum {
     SHIMMY_MANIFEST_LOADED = 0,
     SHIMMY_MANIFEST_MISSING = 1, /* No manifest file. The manifest is left empty. */

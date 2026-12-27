@@ -19,6 +19,7 @@
 extern "C" {
 #endif
 
+/** The kind of one window event. */
 typedef enum {
     SHIMMY_LEV_CLOSE = 1,          /* The user asked to close the window. */
     SHIMMY_LEV_EXPOSE = 2,         /* The window needs a fresh frame. */
@@ -29,6 +30,7 @@ typedef enum {
     SHIMMY_LEV_TEXT = 7            /* text holds one typed UTF-8 character. */
 } ShimmyLinuxEventType;
 
+/** The named keys a window reports. */
 typedef enum {
     SHIMMY_KEY_NONE = 0,
     SHIMMY_KEY_ESCAPE = 1,
@@ -42,7 +44,9 @@ typedef enum {
 #define SHIMMY_BUTTON_PRIMARY 1
 #define SHIMMY_BUTTON_MIDDLE 2
 #define SHIMMY_BUTTON_SECONDARY 3
+#define SHIMMY_LINUX_TEXT_MAX 8 /* One UTF-8 character and its NUL. */
 
+/** One input or window event. */
 typedef struct {
     ShimmyLinuxEventType type;
     int x;
@@ -50,11 +54,12 @@ typedef struct {
     int button;
     int scroll;
     ShimmyLinuxKey key;
-    char text[8];
+    char text[SHIMMY_LINUX_TEXT_MAX];
 } ShimmyLinuxEvent;
 
 typedef void (*ShimmyLinuxEventFn)(void *userdata, const ShimmyLinuxEvent *ev);
 
+/** What a backend needs to open its window. */
 typedef struct {
     const char *title;  /* Window title. */
     const char *app_id; /* Desktop application id (Wayland app_id, X11 WM_CLASS). */
@@ -66,12 +71,14 @@ typedef struct {
 
 typedef struct ShimmyLinuxWindow ShimmyLinuxWindow;
 
+/** How the session waits for the next event. */
 typedef enum {
     SHIMMY_WAIT_ERROR = -1, /* The display connection is lost. */
     SHIMMY_WAIT_POLL = 0,   /* Block on wait_fd until it is readable. */
     SHIMMY_WAIT_READY = 1   /* Events are queued, call dispatch without blocking. */
 } ShimmyLinuxWait;
 
+/** The calls one display system answers. */
 typedef struct ShimmyLinuxBackend {
     const char *name; /* "wayland" or "x11" */
 
@@ -101,7 +108,7 @@ typedef struct ShimmyLinuxBackend {
 /* Native Wayland backend (xdg-shell, wl_shm, wl_seat, xkbcommon). */
 const ShimmyLinuxBackend *shimmy_linux_wayland_backend(void);
 
-/* One backend in the selection order. acquire answers NULL with a cause when the backend is
+/** One backend in the selection order. acquire answers NULL with a cause when the backend is
  * absent. release undoes acquire after the backend ran or failed to open. */
 typedef struct {
     const char *name;

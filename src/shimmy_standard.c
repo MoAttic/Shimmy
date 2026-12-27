@@ -349,8 +349,10 @@ static void marker_rule(StandardRun *run)
         }
     }
     free(one.data);
-    bool marked = !run->failed && packaging.data &&
-                  (strstr(packaging.data, "portable.txt") || strstr(packaging.data, "ShimmyPortableArchive"));
+    bool marked = false;
+    if (!run->failed && packaging.data) {
+        marked = strstr(packaging.data, "portable.txt") || strstr(packaging.data, "ShimmyPortableArchive");
+    }
     free(packaging.data);
     if (!run->failed && !marked) {
         shimmy_standard_report(run, "packaging", "release.marker",

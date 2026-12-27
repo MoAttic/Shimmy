@@ -15,6 +15,7 @@
 extern "C" {
 #endif
 
+/** The outcome of packing or unpacking a payload. */
 typedef enum {
     SHIMMY_PAYLOAD_OK = 0,
     SHIMMY_PAYLOAD_ERR_ARG,       /* a null pointer or a size the format cannot carry */

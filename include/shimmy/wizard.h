@@ -12,8 +12,12 @@ extern "C" {
 #endif
 
 #define SHIMMY_PATH_MAX 1024
+#define SHIMMY_WIZARD_VERSION_MAX 128
+#define SHIMMY_WIZARD_STAGE_MAX 256
+#define SHIMMY_WIZARD_ERROR_MAX 512
+#define SHIMMY_WIZARD_NOTICE_MAX 640
 
-/* The four steps: Welcome, Install Options, the install itself, then Complete with Launch. */
+/** The four steps: Welcome, Install Options, the install itself, then Complete with Launch. */
 typedef enum {
     SHIMMY_STEP_WELCOME = 0,
     SHIMMY_STEP_OPTIONS = 1,
@@ -22,6 +26,7 @@ typedef enum {
     SHIMMY_STEP_COUNT = 4
 } ShimmyWizardStep;
 
+/** The whole state of one setup wizard run. */
 typedef struct {
     const ShimmyGameDescriptor *desc;
     ShimmyWizardStep step;
@@ -32,17 +37,17 @@ typedef struct {
     bool create_menu_shortcut;
     bool launch_on_finish;
 
-    char installed_version[128];
+    char installed_version[SHIMMY_WIZARD_VERSION_MAX];
     ShimmyVersionSummary version_summary;
     /* The processor the program now in install_dir is built for (shimmy_program_arch), NULL without one. */
     const char *installed_arch;
 
     int progress_percent;
-    char progress_stage[256];
+    char progress_stage[SHIMMY_WIZARD_STAGE_MAX];
     bool install_running;
     bool install_succeeded;
-    char error_message[512];
-    char save_notice[640]; /* After an install: where saves live, and a Portable switch. */
+    char error_message[SHIMMY_WIZARD_ERROR_MAX];
+    char save_notice[SHIMMY_WIZARD_NOTICE_MAX]; /* After an install: where saves live, and a Portable switch. */
 
     char installed_binary_path[SHIMMY_PATH_MAX];
     char installed_icon_path[SHIMMY_PATH_MAX];

@@ -55,23 +55,29 @@ extern "C" {
 #define SHIMMY_CRASH_MAX_MODULES 64
 #define SHIMMY_CRASH_REG_NAME_MAX 16
 #define SHIMMY_CRASH_MODULE_NAME_MAX 128
+#define SHIMMY_CRASH_SHORT_MAX 32 /* Format, platform, architecture, version and signal names. */
+#define SHIMMY_CRASH_SEH_NAME_MAX 64
 
+/** When the report dialog shows for a crash. */
 typedef enum {
     SHIMMY_CRASH_PRESENT_NEXT_START = 0,
     SHIMMY_CRASH_PRESENT_HELPER = 1
 } ShimmyCrashPresent;
 
+/** One named CPU register and its value. */
 typedef struct {
     char name[SHIMMY_CRASH_REG_NAME_MAX];
     uint64_t value;
 } ShimmyCrashRegister;
 
+/** One loaded module and where it sits in memory. */
 typedef struct {
     char name[SHIMMY_CRASH_MODULE_NAME_MAX]; /* Basename of executable or shared library. */
     uint64_t base;
     uint64_t size;
 } ShimmyCrashModule;
 
+/** An address resolved against the loaded modules. */
 typedef struct {
     uint64_t address;
     char module_name[SHIMMY_CRASH_MODULE_NAME_MAX]; /* Empty when outside known modules. */
@@ -79,6 +85,7 @@ typedef struct {
     bool resolved;
 } ShimmyCrashResolvedAddr;
 
+/** How crash capture and presentation are set up. */
 typedef struct {
     const ShimmyGameDescriptor *desc; /* title, version, accent_rgb and issue_url brand the dialog. */
     const char *crash_dir;            /* Writable folder, usually ShimmyPaths.crash_dir. Created on install. */
@@ -88,26 +95,26 @@ typedef struct {
     const char *build_commit;         /* Optional build commit or version string recorded in crash reports. */
 } ShimmyCrashConfig;
 
-/* One crash, as written by the capture path and read back on the next start. */
+/** One crash, as written by the capture path and read back on the next start. */
 typedef struct {
-    char format[32];
+    char format[SHIMMY_CRASH_SHORT_MAX];
     char game_id[SHIMMY_CRASH_FIELD_MAX];
     char title[SHIMMY_CRASH_FIELD_MAX];
     char version[SHIMMY_CRASH_FIELD_MAX];
     char build_commit[SHIMMY_CRASH_FIELD_MAX];
-    char platform[32];
+    char platform[SHIMMY_CRASH_SHORT_MAX];
     char os[SHIMMY_CRASH_FIELD_MAX];
-    char arch[32];
+    char arch[SHIMMY_CRASH_SHORT_MAX];
     char executable[SHIMMY_CRASH_PATH_MAX];
-    char shimmy_version[32];
+    char shimmy_version[SHIMMY_CRASH_SHORT_MAX];
     uint64_t pid;
     uint64_t thread_id;
     int64_t time_unix;
     int signal;              /* POSIX signal number, 0 on a Windows exception. */
-    char signal_name[32];    /* "SIGSEGV", "SIGABRT" ... */
+    char signal_name[SHIMMY_CRASH_SHORT_MAX];    /* "SIGSEGV", "SIGABRT" ... */
     int signal_code;         /* siginfo si_code. */
     uint32_t seh_code; /* Windows structured exception code, 0 on POSIX. */
-    char seh_name[64];
+    char seh_name[SHIMMY_CRASH_SEH_NAME_MAX];
     uint64_t fault_address;
     uint64_t program_counter;
     uint64_t stack_pointer;
@@ -126,6 +133,7 @@ typedef struct {
     size_t module_count;
 } ShimmyCrashRecord;
 
+/** The folder of one crash and its parsed record. */
 typedef struct {
     char dir[SHIMMY_CRASH_PATH_MAX];         /* Bundle folder. */
     char report_path[SHIMMY_CRASH_PATH_MAX]; /* report.txt inside dir. */

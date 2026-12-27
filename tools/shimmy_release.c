@@ -21,6 +21,23 @@
 #include <stdlib.h>
 #include <string.h>
 
+/** Fixed sizes of the helper and the argument count of each command. */
+enum {
+    HASH_CHUNK_BYTES = 65536,
+    TEXT_FIRST_BYTES = 4096,
+    TRAITS_WITH_ARCH = 4,
+    STANDARD_ARGC = 3,
+    LIST_MIN_ARGC = 3,
+    GLOB_ARGC = 5,
+    NAME_ARGC = 7,
+    VERIFY_MIN_ARGC = 5,
+    VERIFY_LEAD_ARGC = 4,
+    TABLE_MIN_ARGC = 6,
+    TABLE_LEAD_ARGC = 5,
+    TABLE_FILES_AT = 3 /* The files of a table command follow the kind, the receipt and the badge. */
+};
+
+/** Prints how to call the helper and returns the exit code of a bad call. */
 static int usage(void)
 {
     (void)fputs("usage: shimmy_release name PRODUCT VERSION PLATFORM [ARCH] KIND EXT\n"
@@ -34,6 +51,7 @@ static int usage(void)
     return 2;
 }
 
+/** Finds a word in a list and answers its place. */
 static bool pick(const char *text, const char *const *names, int count, int *value)
 {
     for (int i = 0; i < count; ++i) {
@@ -45,72 +63,77 @@ static bool pick(const char *text, const char *const *names, int count, int *val
     return false;
 }
 
+/** Reads the platform word of the command line. */
 static bool read_platform(const char *text, ShimmyReleasePlatform *out)
 {
     static const char *const names[] = {"windows", "linux", "android"};
     int v;
-    if (!pick(text, names, 3, &v)) {
+    if (!pick(text, names, (int)(sizeof names / sizeof names[0]), &v)) {
         return false;
     }
     *out = (ShimmyReleasePlatform)v;
     return true;
 }
 
+/** One processor word of the command line. */
+typedef struct {
+    const char *word;
+    ShimmyReleaseArch arch;
+} ArchWord;
+
+/** Reads the processor word of the command line. */
 static bool read_arch(const char *text, ShimmyReleaseArch *out)
 {
-    if (strcmp(text, "x86_64") == 0 || strcmp(text, "x64") == 0 || strcmp(text, "amd64") == 0) {
-        *out = SHIMMY_REL_X86_64;
-        return true;
-    }
-    if (strcmp(text, "x86") == 0 || strcmp(text, "i386") == 0 || strcmp(text, "i686") == 0 ||
-        strcmp(text, "win32") == 0) {
-        *out = SHIMMY_REL_X86;
-        return true;
-    }
-    if (strcmp(text, "arm64") == 0 || strcmp(text, "aarch64") == 0) {
-        *out = SHIMMY_REL_ARM64;
-        return true;
-    }
-    if (strcmp(text, "armv7") == 0 || strcmp(text, "armhf") == 0 || strcmp(text, "arm") == 0) {
-        *out = SHIMMY_REL_ARMV7;
-        return true;
-    }
-    if (strcmp(text, "universal") == 0 || strcmp(text, "Universal") == 0) {
-        *out = SHIMMY_REL_UNIVERSAL;
-        return true;
+    static const ArchWord words[] = {
+        {"x86_64", SHIMMY_REL_X86_64},       {"x64", SHIMMY_REL_X86_64},
+        {"amd64", SHIMMY_REL_X86_64},        {"x86", SHIMMY_REL_X86},
+        {"i386", SHIMMY_REL_X86},            {"i686", SHIMMY_REL_X86},
+        {"win32", SHIMMY_REL_X86},           {"arm64", SHIMMY_REL_ARM64},
+        {"aarch64", SHIMMY_REL_ARM64},       {"armv7", SHIMMY_REL_ARMV7},
+        {"armhf", SHIMMY_REL_ARMV7},         {"arm", SHIMMY_REL_ARMV7},
+        {"universal", SHIMMY_REL_UNIVERSAL}, {"Universal", SHIMMY_REL_UNIVERSAL},
+    };
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; ++i) {
+        if (strcmp(text, words[i].word) == 0) {
+            *out = words[i].arch;
+            return true;
+        }
     }
     return false;
 }
 
+/** Reads the installer or portable word of the command line. */
 static bool read_kind(const char *text, ShimmyReleaseKind *out)
 {
     static const char *const names[] = {"installer", "portable"};
     int v;
-    if (!pick(text, names, 2, &v)) {
+    if (!pick(text, names, (int)(sizeof names / sizeof names[0]), &v)) {
         return false;
     }
     *out = (ShimmyReleaseKind)v;
     return true;
 }
 
+/** Reads the extension word of the command line. */
 static bool read_ext(const char *text, ShimmyReleaseExt *out)
 {
     static const char *const names[] = {"exe", "zip", "run", "tar.gz", "AppImage", "apk"};
     int v;
-    if (!pick(text, names, 6, &v)) {
+    if (!pick(text, names, (int)(sizeof names / sizeof names[0]), &v)) {
         return false;
     }
     *out = (ShimmyReleaseExt)v;
     return true;
 }
 
+/** Ends the helper when memory runs out. */
 static _Noreturn void out_of_memory(void)
 {
     (void)fputs("out of memory\n", stderr);
     exit(1);
 }
 
-/* Room for text from a writer that follows snprintf: measure, then write. NULL when the writer refused. */
+/** Room for text from a writer that follows snprintf: measure, then write. NULL when the writer refused. */
 static char *measured(size_t need)
 {
     if (!need) {
@@ -123,7 +146,7 @@ static char *measured(size_t need)
     return text;
 }
 
-/* PLATFORM [ARCH] KIND EXT, the words that name and glob share. */
+/** PLATFORM [ARCH] KIND EXT, the words that name and glob share. */
 typedef struct {
     ShimmyReleasePlatform platform;
     ShimmyReleaseArch arch;
@@ -131,15 +154,22 @@ typedef struct {
     ShimmyReleaseExt ext;
 } FileTraits;
 
+/** Reads the file traits from the words of name and glob. */
 static bool read_traits(int argc, char **argv, FileTraits *out)
 {
-    bool has_arch = argc == 4;
+    bool has_arch = argc == TRAITS_WITH_ARCH;
     char **tail = argv + (has_arch ? 2 : 1);
     out->arch = SHIMMY_REL_X86_64;
-    return read_platform(argv[0], &out->platform) && (!has_arch || read_arch(argv[1], &out->arch)) &&
-           read_kind(tail[0], &out->kind) && read_ext(tail[1], &out->ext);
+    if (!read_platform(argv[0], &out->platform)) {
+        return false;
+    }
+    if (has_arch && !read_arch(argv[1], &out->arch)) {
+        return false;
+    }
+    return read_kind(tail[0], &out->kind) && read_ext(tail[1], &out->ext);
 }
 
+/** Prints the canonical name of a release file. */
 static int cmd_name(int argc, char **argv)
 {
     FileTraits t;
@@ -159,6 +189,7 @@ static int cmd_name(int argc, char **argv)
     return 0;
 }
 
+/** Validates release file names and stops at the first refusal. */
 static int cmd_check(size_t count, char **names)
 {
     for (size_t i = 0; i < count; ++i) {
@@ -172,6 +203,7 @@ static int cmd_check(size_t count, char **names)
     return 0;
 }
 
+/** Prints the launcher glob of one kind of file. */
 static int cmd_glob(int argc, char **argv)
 {
     FileTraits t;
@@ -191,6 +223,7 @@ static int cmd_glob(int argc, char **argv)
     return 0;
 }
 
+/** Returns the part of a path after its last separator. */
 static const char *base_name(const char *path)
 {
     const char *name = path;
@@ -202,14 +235,15 @@ static const char *base_name(const char *path)
     return name;
 }
 
-static bool hash_file(const char *path, char hex[65])
+/** Writes the SHA-256 of a file as hex digits. */
+static bool hash_file(const char *path, char hex[SHIMMY_SHA256_HEX_SIZE])
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
         return false;
     }
     ShimmySha256 ctx;
-    unsigned char chunk[65536];
+    unsigned char chunk[HASH_CHUNK_BYTES];
     size_t got;
     shimmy_sha256_init(&ctx);
     do {
@@ -224,13 +258,14 @@ static bool hash_file(const char *path, char hex[65])
     return ok;
 }
 
+/** Reads a text file whole, refusing one that holds a zero byte. */
 static char *read_text(const char *path)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
         return NULL;
     }
-    size_t size = 0, cap = 4096;
+    size_t size = 0, cap = TEXT_FIRST_BYTES;
     char *text = (char *)malloc(cap);
     while (text) {
         size += fread(text + size, 1, cap - size - 1, f);
@@ -258,18 +293,18 @@ static char *read_text(const char *path)
     return text;
 }
 
-/* Hashes each file into one row. The caller frees both lists, also after a failure. */
+/** Hashes each file into one row. The caller frees both lists, also after a failure. */
 static bool hash_all(size_t count, char **paths, ShimmyScanFile **files_out, char **hashes_out)
 {
     ShimmyScanFile *files = (ShimmyScanFile *)calloc(count, sizeof *files);
-    char *hashes = (char *)calloc(count, 65u);
+    char *hashes = (char *)calloc(count, SHIMMY_SHA256_HEX_SIZE);
     if (!files || !hashes) {
         out_of_memory();
     }
     *files_out = files;
     *hashes_out = hashes;
     for (size_t i = 0; i < count; ++i) {
-        char *hex = hashes + i * 65u;
+        char *hex = hashes + i * SHIMMY_SHA256_HEX_SIZE;
         if (!hash_file(paths[i], hex)) {
             (void)fprintf(stderr, "cannot read %s\n", paths[i]);
             return false;
@@ -280,6 +315,7 @@ static bool hash_all(size_t count, char **paths, ShimmyScanFile **files_out, cha
     return true;
 }
 
+/** Prints a checksum line for each file. */
 static int cmd_sums(size_t count, char **paths)
 {
     ShimmyScanFile *files = NULL;
@@ -305,96 +341,124 @@ static int cmd_sums(size_t count, char **paths)
     return status;
 }
 
-/* Reads the receipt and the files, and checks the receipt. kind is yarax or attestation. On success the files and
- * hashes are returned for the caller to free, on a refusal they are freed and false is returned. */
-static bool verify_receipt(const char *kind, const char *receipt_path, size_t count, char **paths,
-                           ShimmyScanFile **files_out, char **hashes_out)
+/** The receipt and the files that a verify or table command names. */
+typedef struct {
+    const char *kind;
+    const char *receipt_path;
+    size_t count;
+    char **paths;
+} ReceiptRequest;
+
+/** The hashed files that a verified receipt covers, which the caller frees. */
+typedef struct {
+    ShimmyScanFile *files;
+    char *hashes;
+} ScanRows;
+
+/** Frees both lists of a set of rows. */
+static void free_rows(ScanRows *rows)
 {
-    bool yarax = strcmp(kind, "yarax") == 0;
-    if (!yarax && strcmp(kind, "attestation") != 0) {
+    free(rows->files);
+    free(rows->hashes);
+}
+
+/** Checks a YARA-X receipt over the files and prints why it is refused. */
+static bool yarax_covers(const char *receipt, const ShimmyScanFile *files, size_t count)
+{
+    size_t bad = 0;
+    ShimmyYaraxError error = shimmy_yarax_verify(receipt, files, count, &bad);
+    if (error == SHIMMY_YARAX_OK) {
+        return true;
+    }
+    (void)fprintf(stderr, "receipt refused: %s\n", shimmy_yarax_error_text(error));
+    bool content = error == SHIMMY_YARAX_ERR_HASH || error == SHIMMY_YARAX_ERR_DIGEST;
+    bool absent = error == SHIMMY_YARAX_ERR_STATUS || error == SHIMMY_YARAX_ERR_MISSING;
+    if (content || absent) {
+        (void)fprintf(stderr, "file: %s\n", files[bad].name);
+    }
+    return false;
+}
+
+/** Checks an attestation receipt over the files and prints why it is refused. */
+static bool attestation_covers(const char *receipt, const ShimmyScanFile *files, size_t count)
+{
+    size_t bad = 0;
+    ShimmyAttestError error = shimmy_attestation_verify(receipt, files, count, &bad);
+    if (error == SHIMMY_ATTEST_OK) {
+        return true;
+    }
+    (void)fprintf(stderr, "receipt refused: %s\n", shimmy_attestation_error_text(error));
+    bool content = error == SHIMMY_ATTEST_ERR_HASH || error == SHIMMY_ATTEST_ERR_DIGEST;
+    bool absent = error == SHIMMY_ATTEST_ERR_STATUS || error == SHIMMY_ATTEST_ERR_MISSING;
+    if (content || absent) {
+        (void)fprintf(stderr, "file: %s\n", files[bad].name);
+    }
+    return false;
+}
+
+/** Reads the receipt and the files and checks the receipt. On success rows holds the files for the
+ * caller to free, on a refusal it stays empty. */
+static bool verify_receipt(const ReceiptRequest *request, ScanRows *rows)
+{
+    bool yarax = strcmp(request->kind, "yarax") == 0;
+    if (!yarax && strcmp(request->kind, "attestation") != 0) {
         (void)fprintf(stderr, "receipt kind is yarax or attestation\n");
         return false;
     }
-    char *receipt = read_text(receipt_path);
-    ShimmyScanFile *files = NULL;
-    char *hashes = NULL;
+    char *receipt = read_text(request->receipt_path);
+    ScanRows found = {0};
     bool ok = false;
     if (!receipt) {
-        (void)fprintf(stderr, "cannot read %s as text\n", receipt_path);
-    } else if (hash_all(count, paths, &files, &hashes)) {
-        size_t bad = 0;
-        bool name_it;
-        if (yarax) {
-            ShimmyYaraxError error = shimmy_yarax_verify(receipt, files, count, &bad);
-            ok = error == SHIMMY_YARAX_OK;
-            name_it = error == SHIMMY_YARAX_ERR_HASH || error == SHIMMY_YARAX_ERR_DIGEST ||
-                      error == SHIMMY_YARAX_ERR_STATUS || error == SHIMMY_YARAX_ERR_MISSING;
-            if (!ok) {
-                (void)fprintf(stderr, "receipt refused: %s\n", shimmy_yarax_error_text(error));
-            }
-        } else {
-            ShimmyAttestError error = shimmy_attestation_verify(receipt, files, count, &bad);
-            ok = error == SHIMMY_ATTEST_OK;
-            name_it = error == SHIMMY_ATTEST_ERR_HASH || error == SHIMMY_ATTEST_ERR_DIGEST ||
-                      error == SHIMMY_ATTEST_ERR_STATUS || error == SHIMMY_ATTEST_ERR_MISSING;
-            if (!ok) {
-                (void)fprintf(stderr, "receipt refused: %s\n", shimmy_attestation_error_text(error));
-            }
-        }
-        if (!ok && name_it) {
-            (void)fprintf(stderr, "file: %s\n", files[bad].name);
-        }
+        (void)fprintf(stderr, "cannot read %s as text\n", request->receipt_path);
+    } else if (hash_all(request->count, request->paths, &found.files, &found.hashes)) {
+        ok = yarax ? yarax_covers(receipt, found.files, request->count)
+                   : attestation_covers(receipt, found.files, request->count);
     }
     free(receipt);
     if (!ok) {
-        free(files);
-        free(hashes);
+        free_rows(&found);
         return false;
     }
-    *files_out = files;
-    *hashes_out = hashes;
+    *rows = found;
     return true;
 }
 
+/** Verifies a receipt over the named files. */
 static int cmd_verify(char **argv, size_t count)
 {
-    ShimmyScanFile *files = NULL;
-    char *hashes = NULL;
-    if (!verify_receipt(argv[0], argv[1], count, argv + 2, &files, &hashes)) {
+    ReceiptRequest request = {argv[0], argv[1], count, argv + 2};
+    ScanRows rows = {0};
+    if (!verify_receipt(&request, &rows)) {
         return 1;
     }
-    free(files);
-    free(hashes);
+    free_rows(&rows);
     return 0;
 }
 
+/** Verifies a receipt and prints the virus scan table of the files. */
 static int cmd_table(char **argv, size_t count)
 {
-    ShimmyScanFile *files = NULL;
-    char *hashes = NULL;
-    if (!verify_receipt(argv[0], argv[1], count, argv + 3, &files, &hashes)) {
+    ReceiptRequest request = {argv[0], argv[1], count, argv + TABLE_FILES_AT};
+    ScanRows rows = {0};
+    if (!verify_receipt(&request, &rows)) {
         return 1;
     }
     int status = 1;
     ShimmyScanError error = SHIMMY_SCAN_OK;
     size_t bad = 0;
-    size_t need = shimmy_scan_table(files, count, argv[2], NULL, 0, &error, &bad);
+    size_t need = shimmy_scan_table(rows.files, count, argv[2], NULL, 0, &error, &bad);
     char *text = measured(need);
     if (!text) {
         (void)fprintf(stderr, "table refused: %s\n", shimmy_scan_error_text(error));
     } else {
-        shimmy_scan_table(files, count, argv[2], text, need + 1, &error, &bad);
+        shimmy_scan_table(rows.files, count, argv[2], text, need + 1, &error, &bad);
         (void)fputs(text, stdout);
         free(text);
         status = 0;
     }
-    free(files);
-    free(hashes);
+    free_rows(&rows);
     return status;
 }
-
-/** The argument count of the standard command. */
-enum { STANDARD_ARGC = 3 };
 
 /** Prints one broken rule of the release standard. */
 static void print_finding(const char *path, const char *rule, const char *message, void *userdata)
@@ -418,35 +482,39 @@ static int cmd_standard(const char *root)
 /** Runs the two commands that read a receipt, and prints the usage for anything else. */
 static int run_receipt_command(const char *command, int argc, char **argv)
 {
-    if (strcmp(command, "verify") == 0 && argc >= 5) {
-        return cmd_verify(argv + 2, (size_t)argc - 4u);
+    if (strcmp(command, "verify") == 0 && argc >= VERIFY_MIN_ARGC) {
+        return cmd_verify(argv + 2, (size_t)(argc - VERIFY_LEAD_ARGC));
     }
-    if (strcmp(command, "table") == 0 && argc >= 6) {
-        return cmd_table(argv + 2, (size_t)argc - 5u);
+    if (strcmp(command, "table") == 0 && argc >= TABLE_MIN_ARGC) {
+        return cmd_table(argv + 2, (size_t)(argc - TABLE_LEAD_ARGC));
     }
     return usage();
 }
 
+/** Picks the command from the first argument. */
 int main(int argc, char **argv)
 {
     if (argc < 2) {
         return usage();
     }
     const char *command = argv[1];
+    /* name and glob take one argument more when they spell the processor. */
+    bool name_argc = argc == NAME_ARGC || argc == NAME_ARGC + 1;
+    bool glob_argc = argc == GLOB_ARGC || argc == GLOB_ARGC + 1;
     if (strcmp(command, "standard") == 0 && argc == STANDARD_ARGC) {
         return cmd_standard(argv[2]);
     }
-    if (strcmp(command, "name") == 0 && (argc == 7 || argc == 8)) {
+    if (strcmp(command, "name") == 0 && name_argc) {
         return cmd_name(argc - 2, argv + 2);
     }
-    if (strcmp(command, "check") == 0 && argc >= 3) {
-        return cmd_check((size_t)argc - 2u, argv + 2);
+    if (strcmp(command, "check") == 0 && argc >= LIST_MIN_ARGC) {
+        return cmd_check((size_t)(argc - 2), argv + 2);
     }
-    if (strcmp(command, "glob") == 0 && (argc == 5 || argc == 6)) {
+    if (strcmp(command, "glob") == 0 && glob_argc) {
         return cmd_glob(argc - 2, argv + 2);
     }
-    if (strcmp(command, "sums") == 0 && argc >= 3) {
-        return cmd_sums((size_t)argc - 2u, argv + 2);
+    if (strcmp(command, "sums") == 0 && argc >= LIST_MIN_ARGC) {
+        return cmd_sums((size_t)(argc - 2), argv + 2);
     }
     return run_receipt_command(command, argc, argv);
 }

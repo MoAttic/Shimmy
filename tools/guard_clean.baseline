@@ -24,9 +24,6 @@ clean.boolean-chain src/shimmy_win32.c 1
 clean.boolean-chain src/shimmy_win32_badge.h 1
 clean.boolean-chain src/shimmy_win32_dialog.c 1
 clean.boolean-chain src/shimmy_wizard.c 3
-clean.boolean-chain tools/shimmy_pack_run.c 4
-clean.boolean-chain tools/shimmy_payload.c 2
-clean.boolean-chain tools/shimmy_release.c 6
 clean.cognitive-complexity src/shimmy_backend_wayland.c 4
 clean.cognitive-complexity src/shimmy_backend_x11.c 1
 clean.cognitive-complexity src/shimmy_crash.c 2
@@ -55,8 +52,6 @@ clean.cognitive-complexity src/shimmy_win32_badge.h 1
 clean.cognitive-complexity src/shimmy_win32_dialog.c 3
 clean.cognitive-complexity src/shimmy_wizard.c 1
 clean.cognitive-complexity src/shimmy_wizard_install.c 1
-clean.cognitive-complexity tools/shimmy_pack_run.c 1
-clean.cognitive-complexity tools/shimmy_release.c 1
 clean.commented-code src/shimmy_crash_record.c 1
 clean.env-forbidden runtime/src/cpu_budget.c 2
 clean.env-forbidden src/shimmy_backend_wayland.c 1
@@ -93,8 +88,6 @@ clean.function-complexity src/shimmy_win32_badge.h 1
 clean.function-complexity src/shimmy_win32_dialog.c 2
 clean.function-complexity src/shimmy_wizard.c 1
 clean.function-complexity src/shimmy_wizard_install.c 1
-clean.function-complexity tools/shimmy_pack_run.c 1
-clean.function-complexity tools/shimmy_release.c 1
 clean.function-size src/shimmy_backend_wayland.c 2
 clean.function-size src/shimmy_backend_x11.c 2
 clean.function-size src/shimmy_crash.c 1
@@ -118,14 +111,6 @@ clean.function-size src/shimmy_win32.c 4
 clean.function-size src/shimmy_win32_badge.h 1
 clean.function-size src/shimmy_win32_dialog.c 3
 clean.function-size src/shimmy_wizard_install.c 1
-clean.function-size tools/shimmy_pack_run.c 1
-clean.magic-number include/shimmy/crash.h 6
-clean.magic-number include/shimmy/dialog.h 5
-clean.magic-number include/shimmy/linux_backend.h 1
-clean.magic-number include/shimmy/manifest.h 2
-clean.magic-number include/shimmy/release.h 3
-clean.magic-number include/shimmy/uninstall.h 2
-clean.magic-number include/shimmy/wizard.h 4
 clean.magic-number src/shimmy_backend_wayland.c 30
 clean.magic-number src/shimmy_backend_x11.c 19
 clean.magic-number src/shimmy_crash.c 55
@@ -162,9 +147,6 @@ clean.magic-number src/shimmy_win32_icon.h 16
 clean.magic-number src/shimmy_win32_text.h 2
 clean.magic-number src/shimmy_wizard.c 1
 clean.magic-number src/shimmy_wizard_install.c 8
-clean.magic-number tools/shimmy_pack_run.c 61
-clean.magic-number tools/shimmy_payload.c 9
-clean.magic-number tools/shimmy_release.c 18
 clean.no-bare-long integration/test_run_bundle.c 2
 clean.no-bare-long src/shimmy_backend_wayland.c 2
 clean.no-bare-long src/shimmy_backend_x11.c 1
@@ -197,7 +179,6 @@ clean.parameters src/shimmy_release.c 3
 clean.parameters src/shimmy_render.c 8
 clean.parameters src/shimmy_uninstall.c 1
 clean.parameters src/shimmy_win32_icon.h 1
-clean.parameters tools/shimmy_release.c 1
 clean.repeated-literal src/shimmy_backend_x11.c 1
 clean.repeated-literal src/shimmy_crash.c 3
 clean.repeated-literal src/shimmy_linux_select.c 1
@@ -207,7 +188,6 @@ clean.repeated-literal src/shimmy_release.c 3
 clean.repeated-literal src/shimmy_uninstall.c 1
 clean.repeated-literal src/shimmy_win32.c 2
 clean.repeated-literal src/shimmy_wizard.c 1
-clean.repeated-literal tools/shimmy_pack_run.c 2
 clean.ternary src/shimmy_backend_wayland.c 1
 clean.ternary src/shimmy_backend_x11.c 1
 clean.ternary src/shimmy_crash_posix.c 2
@@ -223,17 +203,6 @@ clean.ternary src/shimmy_uninstall.c 2
 clean.ternary src/shimmy_version.c 1
 clean.ternary src/shimmy_win32.c 2
 clean.ternary src/shimmy_wizard_install.c 1
-clean.undocumented include/shimmy/crash.h 7
-clean.undocumented include/shimmy/dialog.h 6
-clean.undocumented include/shimmy/linux_backend.h 7
-clean.undocumented include/shimmy/manifest.h 2
-clean.undocumented include/shimmy/paths.h 4
-clean.undocumented include/shimmy/payload.h 1
-clean.undocumented include/shimmy/release.h 11
-clean.undocumented include/shimmy/render.h 5
-clean.undocumented include/shimmy/shimmy.h 5
-clean.undocumented include/shimmy/uninstall.h 8
-clean.undocumented include/shimmy/wizard.h 2
 clean.undocumented src/shimmy_backend_wayland.c 67
 clean.undocumented src/shimmy_backend_x11.c 16
 clean.undocumented src/shimmy_crash.c 12
@@ -274,9 +243,6 @@ clean.undocumented src/shimmy_win32_icon.h 1
 clean.undocumented src/shimmy_win32_text.h 1
 clean.undocumented src/shimmy_wizard.c 22
 clean.undocumented src/shimmy_wizard_install.c 7
-clean.undocumented tools/shimmy_pack_run.c 18
-clean.undocumented tools/shimmy_payload.c 4
-clean.undocumented tools/shimmy_release.c 22
 safety.unchecked-allocation integration/test_display.c 1
 safety.unchecked-allocation integration/test_linux_session.c 3
 safety.unchecked-allocation src/shimmy_crash_posix.c 1

@@ -24,13 +24,20 @@ extern "C" {
 #define SHIMMY_DIALOG_MAX_BUTTONS 4
 #define SHIMMY_DIALOG_MAX_CHOICES 3
 #define SHIMMY_DIALOG_BODY_LINE_H 16
+#define SHIMMY_DIALOG_TITLE_MAX 160
+#define SHIMMY_DIALOG_CAPTION_MAX 64
+#define SHIMMY_DIALOG_HEADING_MAX 160
+#define SHIMMY_DIALOG_SUMMARY_MAX 512
+#define SHIMMY_DIALOG_STATUS_MAX 256
 
+/** What the dialog does after a button handler returns. */
 typedef enum {
     SHIMMY_DIALOG_KEEP_OPEN = 0, /* Stay open, redraw. */
     SHIMMY_DIALOG_CLOSE = 1,     /* Close the dialog. */
     SHIMMY_DIALOG_RUN_WORK = 2   /* Run model->work on a worker thread, then model->work_done. */
 } ShimmyDialogAfter;
 
+/** One button of the dialog. */
 typedef struct {
     const char *label;
     int id;
@@ -40,6 +47,7 @@ typedef struct {
 
 /* Platform services a button handler may call. Each platform dialog fills one. Tests fill a fake. */
 typedef struct ShimmyDialogHost ShimmyDialogHost;
+/** The platform calls behind one open dialog. */
 struct ShimmyDialogHost {
     bool (*copy_text)(ShimmyDialogHost *host, const char *text);
     bool (*open_folder)(ShimmyDialogHost *host, const char *path);
@@ -52,19 +60,20 @@ bool shimmy_dialog_open_url(ShimmyDialogHost *host, const char *url);
 
 typedef struct ShimmyDialogModel ShimmyDialogModel;
 
+/** Everything one dialog shows and how it reacts. */
 struct ShimmyDialogModel {
     const ShimmyGameDescriptor *desc;
-    char window_title[160];
-    char caption[64]; /* Sidebar caption, e.g. "Crash Report". */
-    char heading[160];
-    char summary[512];
+    char window_title[SHIMMY_DIALOG_TITLE_MAX];
+    char caption[SHIMMY_DIALOG_CAPTION_MAX]; /* Sidebar caption, e.g. "Crash Report". */
+    char heading[SHIMMY_DIALOG_HEADING_MAX];
+    char summary[SHIMMY_DIALOG_SUMMARY_MAX];
     const char *body; /* Scrolling text, NULL for none. */
     const char *choices[SHIMMY_DIALOG_MAX_CHOICES];
     size_t choice_count;
     int choice;
     ShimmyDialogButton buttons[SHIMMY_DIALOG_MAX_BUTTONS];
     size_t button_count;
-    char status[256];
+    char status[SHIMMY_DIALOG_STATUS_MAX];
     bool status_is_error;
     bool busy; /* Set while work runs. Every button and choice is disabled. */
     bool plain; /* No brand sidebar: the content fills the window, as the crash report shows. */
@@ -95,6 +104,7 @@ int shimmy_dialog_run(ShimmyDialogModel *m);
 #define SHIMMY_DIALOG_HIT_BODY 300
 #define SHIMMY_DIALOG_HIT_LINK 400
 
+/** One clickable region of a drawn dialog. */
 typedef struct {
     int kind;  /* SHIMMY_DIALOG_HIT_* or 0. */
     int index; /* Button or choice index. */
@@ -102,6 +112,7 @@ typedef struct {
     bool enabled;
 } ShimmyDialogHit;
 
+/** The clickable regions and body geometry of a drawn frame. */
 typedef struct {
     ShimmyDialogHit hits[SHIMMY_DIALOG_MAX_BUTTONS + SHIMMY_DIALOG_MAX_CHOICES + 2];
     size_t hit_count;
