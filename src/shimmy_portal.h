@@ -20,7 +20,7 @@ typedef struct {
     const char *current_folder; /* Absolute directory or NULL */
 } ShimmyPortalRequest;
 
-/* Shows the portal folder chooser and blocks this thread until the user answers.
+/** Shows the portal folder chooser and blocks this thread until the user answers.
  * UNAVAILABLE names the cause in err so the caller can fall back to the in-app picker. */
 ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
                                       char *out_path,
@@ -28,7 +28,7 @@ ShimmyPortalResult shimmy_portal_pick(const ShimmyPortalRequest *req,
                                       char *err,
                                       size_t err_cap);
 
-/* Asks the portal OpenURI interface to open a web link (OpenURI) or show a local folder
+/** Asks the portal OpenURI interface to open a web link (OpenURI) or show a local folder
  * (OpenDirectory). Answers CHOSEN when the portal accepted the request and UNAVAILABLE with the
  * cause in err when no portal answered, so the caller can fall back to xdg-open. */
 ShimmyPortalResult shimmy_portal_open(const char *parent_window,
@@ -37,10 +37,10 @@ ShimmyPortalResult shimmy_portal_open(const char *parent_window,
                                       char *err,
                                       size_t err_cap);
 
-/* Decodes a file:// URI into a local path. False for other schemes or bad escapes. */
+/** Decodes a file:// URI into a local path. False for other schemes or bad escapes. */
 bool shimmy_portal_uri_to_path(const char *uri, char *out_path, size_t out_cap);
 
-/* Builds the portal request object path for a sender unique name and token. */
+/** Builds the portal request object path for a sender unique name and token. */
 bool shimmy_portal_request_path(const char *unique_name,
                                 const char *token,
                                 char *out,
