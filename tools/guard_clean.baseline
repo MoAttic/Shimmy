@@ -4,7 +4,6 @@ clean.boolean-chain src/shimmy_crash.c 11
 clean.boolean-chain src/shimmy_crash_posix.c 9
 clean.boolean-chain src/shimmy_crash_record.c 2
 clean.boolean-chain src/shimmy_crash_win32.c 4
-clean.boolean-chain src/shimmy_desktop.c 19
 clean.boolean-chain src/shimmy_dialog_render.c 2
 clean.boolean-chain src/shimmy_fs.c 3
 clean.boolean-chain src/shimmy_fs_system.c 1
@@ -27,7 +26,6 @@ clean.cognitive-complexity src/shimmy_crash_posix.c 4
 clean.cognitive-complexity src/shimmy_crash_record.c 2
 clean.cognitive-complexity src/shimmy_crash_ui.c 1
 clean.cognitive-complexity src/shimmy_crash_win32.c 2
-clean.cognitive-complexity src/shimmy_desktop.c 7
 clean.cognitive-complexity src/shimmy_dialog_render.c 2
 clean.cognitive-complexity src/shimmy_fs_system.c 1
 clean.cognitive-complexity src/shimmy_linux_dialog.c 2
@@ -58,7 +56,6 @@ clean.function-complexity src/shimmy_crash.c 3
 clean.function-complexity src/shimmy_crash_posix.c 6
 clean.function-complexity src/shimmy_crash_record.c 2
 clean.function-complexity src/shimmy_crash_win32.c 1
-clean.function-complexity src/shimmy_desktop.c 11
 clean.function-complexity src/shimmy_dialog_render.c 1
 clean.function-complexity src/shimmy_linux_dialog.c 3
 clean.function-complexity src/shimmy_linux_select.c 1
@@ -80,7 +77,6 @@ clean.function-size src/shimmy_crash.c 1
 clean.function-size src/shimmy_crash_posix.c 3
 clean.function-size src/shimmy_crash_record.c 2
 clean.function-size src/shimmy_crash_win32.c 2
-clean.function-size src/shimmy_desktop.c 5
 clean.function-size src/shimmy_dialog_render.c 1
 clean.function-size src/shimmy_linux_dialog.c 2
 clean.function-size src/shimmy_linux_session.c 2
@@ -102,7 +98,6 @@ clean.magic-number src/shimmy_crash_record.c 33
 clean.magic-number src/shimmy_crash_ui.c 3
 clean.magic-number src/shimmy_crash_ui.h 1
 clean.magic-number src/shimmy_crash_win32.c 15
-clean.magic-number src/shimmy_desktop.c 171
 clean.magic-number src/shimmy_dialog_render.c 142
 clean.magic-number src/shimmy_fs.c 2
 clean.magic-number src/shimmy_fs_system.c 25
@@ -129,7 +124,6 @@ clean.no-bare-long src/shimmy_backend_wayland.c 2
 clean.no-bare-long src/shimmy_backend_x11.c 1
 clean.no-bare-long src/shimmy_crash_posix.c 3
 clean.no-bare-long src/shimmy_crash_win32.c 5
-clean.no-bare-long src/shimmy_desktop.c 2
 clean.no-bare-long src/shimmy_fs.c 7
 clean.no-bare-long src/shimmy_fs.h 5
 clean.no-bare-long src/shimmy_fs_system.c 8
@@ -142,7 +136,7 @@ clean.no-bare-long tests/test_shimmy_desktop.c 5
 clean.parameters src/shimmy_backend_wayland.c 5
 clean.parameters src/shimmy_crash.c 1
 clean.parameters src/shimmy_crash_record.c 1
-clean.parameters src/shimmy_desktop.c 9
+clean.parameters src/shimmy_desktop.c 7
 clean.parameters src/shimmy_dialog_render.c 2
 clean.parameters src/shimmy_fs.c 1
 clean.parameters src/shimmy_inflate.c 1
@@ -166,7 +160,6 @@ clean.repeated-literal src/shimmy_wizard.c 1
 clean.ternary src/shimmy_backend_wayland.c 1
 clean.ternary src/shimmy_backend_x11.c 1
 clean.ternary src/shimmy_crash_posix.c 2
-clean.ternary src/shimmy_desktop.c 3
 clean.ternary src/shimmy_dialog_render.c 2
 clean.ternary src/shimmy_linux_dialog.c 1
 clean.ternary src/shimmy_png.c 2
@@ -184,7 +177,6 @@ clean.undocumented src/shimmy_crash_record.c 26
 clean.undocumented src/shimmy_crash_ui.c 4
 clean.undocumented src/shimmy_crash_ui.h 2
 clean.undocumented src/shimmy_crash_win32.c 19
-clean.undocumented src/shimmy_desktop.c 52
 clean.undocumented src/shimmy_dialog.c 4
 clean.undocumented src/shimmy_dialog_none.c 1
 clean.undocumented src/shimmy_dialog_render.c 9

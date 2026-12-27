@@ -12,51 +12,51 @@
 extern "C" {
 #endif
 
-/* Returns true if rel_path matches any entry in preserved_paths (exact or prefix match). */
+/** Returns true if rel_path matches any entry in preserved_paths (exact or prefix match). */
 bool shimmy_path_is_preserved(const char *rel_path,
                               const char *const *preserved_paths,
                               size_t preserved_count);
 
-/* Returns true if an entry of preserved_paths lies somewhere under the folder rel_path. */
+/** Returns true if an entry of preserved_paths lies somewhere under the folder rel_path. */
 bool shimmy_path_holds_preserved(const char *rel_path,
                                  const char *const *preserved_paths,
                                  size_t preserved_count);
 
-/* Reads version.txt from install_dir. Answers false when there is none or it does not fit. */
+/** Reads version.txt from install_dir. Answers false when there is none or it does not fit. */
 bool shimmy_read_version_file(const char *install_dir,
                               char *out_version,
                               size_t out_cap);
 
-/* Writes version.txt into install_dir. */
+/** Writes version.txt into install_dir. */
 bool shimmy_write_version_file(const char *install_dir,
                                const char *version,
                                char *err,
                                size_t err_cap);
 
-/* Resolves default writable user-data directory:
+/** Resolves default writable user-data directory:
  * LOCALAPPDATA\<game_id> on Windows, XDG_DATA_HOME/<game_id> or HOME/.local/share/<game_id> on Linux. */
 bool shimmy_desktop_user_data_dir(const char *game_id, char *out_path, size_t out_cap);
 
-/* Resolves default user-writable install directory (zero UAC elevation required). */
+/** Resolves default user-writable install directory (zero UAC elevation required). */
 bool shimmy_desktop_default_install_dir(const char *game_id, char *out_path, size_t out_cap);
 
-/* Resolves the standalone clean game executable path inside install_dir. */
+/** Resolves the standalone clean game executable path inside install_dir. */
 bool shimmy_desktop_clean_binary_path(const ShimmyGameDescriptor *desc,
                                       const char *install_dir,
                                       char *out_path,
                                       size_t out_cap);
 
-/* The processor a program file is built for, read from its PE or ELF header: "64-bit", "32-bit", "ARM64" or
+/** The processor a program file is built for, read from its PE or ELF header: "64-bit", "32-bit", "ARM64" or
  * "32-bit ARM". NULL when the file cannot be read or is no program of those. */
 const char *shimmy_program_arch(const char *path);
 
-/* The processor this build runs on, in the words of shimmy_program_arch. NULL on any other. */
+/** The processor this build runs on, in the words of shimmy_program_arch. NULL on any other. */
 const char *shimmy_build_arch(void);
 
-/* Creates directories recursively. */
+/** Creates directories recursively. */
 bool shimmy_desktop_mkdir_p(const char *path, char *err, size_t err_cap);
 
-/* Checks that a shortcut target names exactly one executable with zero arguments, flags or
+/** Checks that a shortcut target names exactly one executable with zero arguments, flags or
  * field codes. exec_or_path is either:
  *  - a raw filesystem path. Spaces, apostrophes, ampersands, parentheses, backslashes and UTF-8
  *    are literal. A double quote, backtick, dollar sign, ';', '|', '<', '>' or a field code such
@@ -68,7 +68,7 @@ bool shimmy_desktop_mkdir_p(const char *path, char *err, size_t err_cap);
  * in both forms. */
 bool shimmy_desktop_validate_clean_exec(const char *exec_or_path, char *err, size_t err_cap);
 
-/* Validates exec_or_path like shimmy_desktop_validate_clean_exec and writes the raw executable
+/** Validates exec_or_path like shimmy_desktop_validate_clean_exec and writes the raw executable
  * path it names into out_path (quotes and escapes removed). */
 bool shimmy_desktop_exec_to_path(const char *exec_or_path,
                                  char *out_path,
@@ -76,7 +76,7 @@ bool shimmy_desktop_exec_to_path(const char *exec_or_path,
                                  char *err,
                                  size_t err_cap);
 
-/* Validates exec_or_path and writes the Desktop Entry Exec value for it (the text after "Exec=").
+/** Validates exec_or_path and writes the Desktop Entry Exec value for it (the text after "Exec=").
  * A path with no reserved characters is written bare. Any other path is written as one double
  * quoted argument in the unambiguous file form: \\" \\` \\$ \\\\ and %%. */
 bool shimmy_desktop_format_exec(const char *exec_or_path,
@@ -85,7 +85,7 @@ bool shimmy_desktop_format_exec(const char *exec_or_path,
                                 char *err,
                                 size_t err_cap);
 
-/* Writes a Linux .desktop entry with Exec naming exactly binary_path (raw path or one quoted
+/** Writes a Linux .desktop entry with Exec naming exactly binary_path (raw path or one quoted
  * Exec argument) and zero arguments. Name, Path and Icon get the Desktop Entry string escapes. */
 bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
                                               const ShimmyGameDescriptor *desc,
@@ -95,7 +95,7 @@ bool shimmy_desktop_write_linux_desktop_entry(const char *desktop_file_path,
                                               char *err,
                                               size_t err_cap);
 
-/* Writes a PNG icon into <xdg_data_home>/icons/hicolor/<size>x<size>/apps/<icon_name>.png. */
+/** Writes a PNG icon into <xdg_data_home>/icons/hicolor/<size>x<size>/apps/<icon_name>.png. */
 bool shimmy_desktop_write_hicolor_icon(const char *xdg_data_home,
                                        const char *icon_name,
                                        const uint8_t *png_bytes,
@@ -106,27 +106,27 @@ bool shimmy_desktop_write_hicolor_icon(const char *xdg_data_home,
                                        char *err,
                                        size_t err_cap);
 
-/* Answers whether path names a .png file, in any letter case. */
+/** Answers whether path names a .png file, in any letter case. */
 bool shimmy_desktop_path_is_png(const char *path);
 
-/* Picks the IconLocation of a Windows .lnk. Explorer draws a blank page for a PNG path, so an
+/** Picks the IconLocation of a Windows .lnk. Explorer draws a blank page for a PNG path, so an
  * empty or .png icon_path answers binary_path with resource index 0. Any other icon_path is kept. */
 const char *shimmy_desktop_windows_icon_location(const char *icon_path,
                                                  const char *binary_path,
                                                  int *out_index);
 
-/* Copies path into out with every forward slash turned into a backslash, the form a Windows
+/** Copies path into out with every forward slash turned into a backslash, the form a Windows
  * .lnk IconLocation needs. Answers false when path is NULL or out is too small. */
 bool shimmy_desktop_windows_backslashes(const char *path, char *out, size_t out_cap);
 
-/* Writes a Windows .ico file holding one image that is the given PNG (Vista and later). */
+/** Writes a Windows .ico file holding one image that is the given PNG (Vista and later). */
 bool shimmy_write_png_ico(const char *path,
                           const uint8_t *png_bytes,
                           size_t png_size,
                           char *err,
                           size_t err_cap);
 
-/* Saves the shortcut icon of an install as <install_dir>/<id>.ico when windows_ico, else
+/** Saves the shortcut icon of an install as <install_dir>/<id>.ico when windows_ico, else
  * <install_dir>/<id>.png. The image is the given PNG bytes.
  * Answers false with out_path empty when there is no image or the write fails. */
 bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
@@ -139,7 +139,7 @@ bool shimmy_desktop_save_shortcut_icon(const char *install_dir,
                                        char *err,
                                        size_t err_cap);
 
-/* Saves the icons of an install. <install_dir>/<id>.png is always written, the image the
+/** Saves the icons of an install. <install_dir>/<id>.png is always written, the image the
  * uninstaller sidebar shows. When windows_ico, <install_dir>/<id>.ico is written beside it and
  * shortcut_path names the .ico, since a .lnk never points at a PNG. Otherwise shortcut_path names
  * the .png. Answers false with shortcut_path empty when there is no image or a write fails. */
@@ -154,7 +154,7 @@ bool shimmy_desktop_save_install_icons(const char *install_dir,
                                        size_t err_cap);
 
 #if defined(_WIN32)
-/* Creates a Windows .lnk shortcut pointing to binary_path with empty Arguments. The icon is
+/** Creates a Windows .lnk shortcut pointing to binary_path with empty Arguments. The icon is
  * icon_path, or binary_path resource 0 when icon_path is empty or a .png. */
 bool shimmy_desktop_write_windows_lnk(const char *lnk_path,
                                       const char *binary_path,
@@ -165,12 +165,12 @@ bool shimmy_desktop_write_windows_lnk(const char *lnk_path,
                                       size_t err_cap);
 #endif
 
-/* Writes title as a legal file name stem: each of <>:"/\\|?* and every control character becomes
+/** Writes title as a legal file name stem: each of <>:"/\\|?* and every control character becomes
  * '-'. The installer and the uninstaller name a Windows shortcut with it. Answers false for an empty
  * title or one that does not fit. */
 bool shimmy_desktop_shortcut_stem(const char *title, char *out, size_t out_cap);
 
-/* Registers argument-free Desktop and Application Menu shortcuts on the current desktop OS. */
+/** Registers argument-free Desktop and Application Menu shortcuts on the current desktop OS. */
 bool shimmy_desktop_register_shortcuts(const ShimmyGameDescriptor *desc,
                                        const char *install_dir,
                                        const char *binary_path,
@@ -180,13 +180,13 @@ bool shimmy_desktop_register_shortcuts(const ShimmyGameDescriptor *desc,
                                        char *err,
                                        size_t err_cap);
 
-/* Launches binary_path with zero command-line arguments and working_dir set. */
+/** Launches binary_path with zero command-line arguments and working_dir set. */
 bool shimmy_desktop_launch_binary(const char *binary_path,
                                   const char *working_dir,
                                   char *err,
                                   size_t err_cap);
 
-/* Writes an RGBA8888 pixel buffer to a valid PNG file (plain C, zero external libs). */
+/** Writes an RGBA8888 pixel buffer to a valid PNG file (plain C, zero external libs). */
 bool shimmy_write_rgba_png(const char *path,
                            const uint8_t *rgba,
                            int width,
