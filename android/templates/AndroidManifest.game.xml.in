@@ -54,6 +54,13 @@
             @SHIMMY_GAME_ACTIVITY_META@
         </activity>
 
+        <!-- The file picker a game opens through shimmy/pick_file.h. -->
+        <activity
+            android:name="io.shimmy.installer.ShimmyPickFileActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode" />
+
         <!-- Shared crash report, started by ShimmyCrash.showPendingIfAny on the next start. -->
         <activity
             android:name="io.shimmy.installer.ShimmyCrashReportActivity"

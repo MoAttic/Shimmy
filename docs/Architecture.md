@@ -15,6 +15,7 @@ Source: [architecture.d2](diagrams/architecture.d2)
 - The runtime looks for a file in mods, then user, then base.
 - Settings are written to a temporary file, then renamed over the old one.
 - Android packaging builds the APK with the kit's own Activities.
+- An Android game asks the player for a file through `shimmy/pick_file.h` and the `shimmy_pick_file` library. The kit copies the bytes to a path under the app's `filesDir` and does not read them.
 - The web bundle carries the page and its host module. See [Browser](Browser).
 
 ## Port boundary

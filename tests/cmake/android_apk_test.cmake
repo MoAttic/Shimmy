@@ -83,7 +83,8 @@ foreach(banned uses-permission REQUEST_INSTALL_PACKAGES REQUEST_DELETE_PACKAGES 
         _message(FATAL_ERROR "FAIL: the manifest template holds ${banned}")
     endif()
 endforeach()
-foreach(needed io.shimmy.installer.ShimmyLaunchActivity io.shimmy.installer.ShimmyCrashReportActivity hasFragileUserData
+foreach(needed io.shimmy.installer.ShimmyLaunchActivity io.shimmy.installer.ShimmyCrashReportActivity
+               io.shimmy.installer.ShimmyPickFileActivity hasFragileUserData
                extractNativeLibs screenOrientation)
     string(FIND "${manifest_template}" "${needed}" at)
     if(at LESS 0)

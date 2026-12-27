@@ -261,6 +261,18 @@ elseif(SHIMMY_LINUX_GUI)
     )
 endif()
 
+# The Android file picker of a game APK, see include/shimmy/pick_file.h. An Android game links it
+# alone. Elsewhere it holds only the rules the unit test checks.
+add_library(shimmy_pick_file STATIC src/shimmy_pick_file.c)
+if(ANDROID)
+    target_sources(shimmy_pick_file PRIVATE src/shimmy_pick_file_android.c)
+endif()
+target_include_directories(shimmy_pick_file PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+shimmy_warnings(shimmy_pick_file)
+
 # Win32 manifest and resources for every port that adds Shimmy.
 include(cmake/ShimmyDesktopBundle.cmake)
 # The keyboard enter guard for ports that build SDL3 from source.
@@ -368,6 +380,8 @@ if(BUILD_TESTING)
             VERBATIM)
     endif()
     shimmy_add_c_test(test_shimmy_version tests/test_shimmy_version.c)
+    shimmy_add_c_test(test_shimmy_pick_file tests/test_shimmy_pick_file.c)
+    target_link_libraries(test_shimmy_pick_file PRIVATE shimmy_pick_file)
     shimmy_add_c_test(test_shimmy_release tests/test_shimmy_release.c)
     shimmy_add_c_test(test_shimmy_standard tests/test_shimmy_standard.c)
     target_link_libraries(test_shimmy_standard PRIVATE shimmy_standard)
@@ -546,7 +560,7 @@ if(BUILD_TESTING)
             set(SHIMMY_ANDROID_JVM_SOURCES)
             # The pure Java helpers. android/tests/stubs/jvm stands in for the four android.content
             # types the config reader touches.
-            foreach(name ShimmyGameConfig ShimmyCrashReport ShimmyCrashStore)
+            foreach(name ShimmyGameConfig ShimmyCrashReport ShimmyCrashStore ShimmyPickCopy)
                 list(APPEND SHIMMY_ANDROID_JVM_SOURCES "${SHIMMY_ANDROID_JAVA_DIR}/${name}.java")
             endforeach()
             file(GLOB_RECURSE SHIMMY_ANDROID_JVM_STUBS "${CMAKE_CURRENT_SOURCE_DIR}/android/tests/stubs/jvm/*.java")

@@ -3,6 +3,7 @@ import io.shimmy.installer.ShimmyApkPack;
 import io.shimmy.installer.ShimmyCrashReport;
 import io.shimmy.installer.ShimmyCrashStore;
 import io.shimmy.installer.ShimmyGameConfig;
+import io.shimmy.installer.ShimmyPickCopy;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -44,6 +45,7 @@ public final class ShimmyAndroidTests {
         testPlayerFacingCopy();
         testCrashReportFormat();
         testCrashStoreHandoff();
+        testPickCopy();
         testApkPackTool();
         testApkPackNativeLibModes();
         testSingleApkManifest();
@@ -624,6 +626,44 @@ public final class ShimmyAndroidTests {
               "the game Activity is private and takes its library meta-data");
         String crash = activity(body, "io.shimmy.installer.ShimmyCrashReportActivity");
         check(crash.contains("android:exported=\"false\""), "the crash report stays private");
+        String picker = activity(body, "io.shimmy.installer.ShimmyPickFileActivity");
+        check(picker.contains("android:exported=\"false\""), "the file picker stays private");
+    }
+
+    private static void testPickCopy() throws IOException {
+        File root = freshDir("pick");
+        byte[] raw = new byte[200_000];
+        for (int i = 0; i < raw.length; i++) {
+            raw[i] = (byte) (i * 31);
+        }
+        File target = new File(root, "media/original.bin");
+        ShimmyPickCopy.copy(new java.io.ByteArrayInputStream(raw), root, "media/original.bin");
+        check(Arrays.equals(Files.readAllBytes(target.toPath()), raw), "the bytes arrive unchanged");
+
+        InputStream broken = new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("broken");
+            }
+        };
+        boolean failed = false;
+        try {
+            ShimmyPickCopy.copy(broken, root, "media/original.bin");
+        } catch (IOException e) {
+            failed = true;
+        }
+        check(failed && Arrays.equals(Files.readAllBytes(target.toPath()), raw), "a failed copy keeps the old file");
+        check(!new File(root, "media/original.bin.part").exists(), "a failed copy leaves no part file");
+
+        boolean refused = false;
+        try {
+            ShimmyPickCopy.copy(text("x"), root, "../outside.bin");
+        } catch (IOException e) {
+            refused = true;
+        }
+        check(refused && !new File(root.getParentFile(), "outside.bin").exists(),
+              "a path outside app storage is refused");
+        deleteRecursive(root);
     }
 
     private static void collectSources(File dir, List<File> out) {

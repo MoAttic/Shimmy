@@ -6,7 +6,8 @@
 # and links resources with aapt2, assembles the APK with the game native libraries,
 # signs it with apksigner and verifies it. The APK needs no installer, installs nothing and asks
 # for no permission. The port finds and prepares its own game data. The port repository carries no
-# Java, no Python and no shell script.
+# Java, no Python and no shell script. A game that needs a file from the player links
+# shimmy_pick_file and opens the kit's picker through shimmy/pick_file.h.
 #
 # Every step runs with execute_process, so call it from a cmake -P packaging script:
 #
