@@ -236,6 +236,9 @@ static unsigned merge_all(HuffTree *t, unsigned count, unsigned next)
 static unsigned leaf_depths(const HuffTree *t, const uint32_t *freq, int n, unsigned next, uint8_t *len)
 {
     unsigned depth[2 * CODE_SLOTS];
+    if (next < 2u) {
+        return 0; /* A merged tree has two leaves and a root, so it never ends this early. */
+    }
     depth[next - 1u] = 0;
     unsigned maxd = 0;
     for (unsigned i = next - 1u; i-- > 0u;) {
