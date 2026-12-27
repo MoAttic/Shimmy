@@ -6,10 +6,10 @@
 
 #include <stdint.h>
 
-/* Near black or white, whichever reads on rgb. */
+/** Near black or white, whichever reads on rgb. */
 uint32_t shimmy_contrast_rgb(uint32_t rgb);
 
-/* Takes delta off every channel, down to 0. */
+/** Takes delta off every channel, down to 0. */
 uint32_t shimmy_darken_rgb(uint32_t rgb, int delta);
 
 #endif

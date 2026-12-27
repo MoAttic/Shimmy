@@ -14,7 +14,6 @@ clean.boolean-chain src/shimmy_paths.c 3
 clean.boolean-chain src/shimmy_png.c 7
 clean.boolean-chain src/shimmy_portal.c 7
 clean.boolean-chain src/shimmy_release.c 8
-clean.boolean-chain src/shimmy_render.c 7
 clean.boolean-chain src/shimmy_uninstall.c 8
 clean.boolean-chain src/shimmy_uninstall_ui.c 1
 clean.boolean-chain src/shimmy_win32.c 1
@@ -37,7 +36,6 @@ clean.cognitive-complexity src/shimmy_linux_session.c 4
 clean.cognitive-complexity src/shimmy_png.c 3
 clean.cognitive-complexity src/shimmy_portal.c 4
 clean.cognitive-complexity src/shimmy_release.c 2
-clean.cognitive-complexity src/shimmy_render.c 3
 clean.cognitive-complexity src/shimmy_uninstall.c 5
 clean.cognitive-complexity src/shimmy_version.c 3
 clean.cognitive-complexity src/shimmy_win32.c 3
@@ -69,7 +67,6 @@ clean.function-complexity src/shimmy_paths.c 1
 clean.function-complexity src/shimmy_png.c 2
 clean.function-complexity src/shimmy_portal.c 4
 clean.function-complexity src/shimmy_release.c 2
-clean.function-complexity src/shimmy_render.c 3
 clean.function-complexity src/shimmy_uninstall.c 4
 clean.function-complexity src/shimmy_version.c 2
 clean.function-complexity src/shimmy_win32.c 4
@@ -91,7 +88,6 @@ clean.function-size src/shimmy_paths.c 1
 clean.function-size src/shimmy_png.c 1
 clean.function-size src/shimmy_portal.c 2
 clean.function-size src/shimmy_release.c 2
-clean.function-size src/shimmy_render.c 1
 clean.function-size src/shimmy_uninstall.c 2
 clean.function-size src/shimmy_win32.c 4
 clean.function-size src/shimmy_win32_badge.h 1
@@ -117,7 +113,6 @@ clean.magic-number src/shimmy_paths.c 3
 clean.magic-number src/shimmy_png.c 122
 clean.magic-number src/shimmy_portal.c 15
 clean.magic-number src/shimmy_release.c 81
-clean.magic-number src/shimmy_render.c 318
 clean.magic-number src/shimmy_uninstall.c 23
 clean.magic-number src/shimmy_uninstall_ui.c 1
 clean.magic-number src/shimmy_uninstall_ui.h 2
@@ -157,7 +152,7 @@ clean.parameters src/shimmy_linux_session.c 1
 clean.parameters src/shimmy_paths.c 2
 clean.parameters src/shimmy_png.c 1
 clean.parameters src/shimmy_release.c 3
-clean.parameters src/shimmy_render.c 8
+clean.parameters src/shimmy_render.c 4
 clean.parameters src/shimmy_uninstall.c 1
 clean.parameters src/shimmy_win32_icon.h 1
 clean.repeated-literal src/shimmy_backend_x11.c 1
@@ -176,7 +171,6 @@ clean.ternary src/shimmy_dialog_render.c 2
 clean.ternary src/shimmy_linux_dialog.c 1
 clean.ternary src/shimmy_png.c 2
 clean.ternary src/shimmy_portal.c 1
-clean.ternary src/shimmy_render.c 5
 clean.ternary src/shimmy_uninstall.c 2
 clean.ternary src/shimmy_version.c 1
 clean.ternary src/shimmy_win32.c 2
@@ -201,11 +195,10 @@ clean.undocumented src/shimmy_linux_dialog.c 22
 clean.undocumented src/shimmy_linux_select.c 11
 clean.undocumented src/shimmy_linux_session.c 37
 clean.undocumented src/shimmy_paths.c 18
-clean.undocumented src/shimmy_png.c 11
+clean.undocumented src/shimmy_png.c 5
 clean.undocumented src/shimmy_portal.c 18
 clean.undocumented src/shimmy_portal.h 2
 clean.undocumented src/shimmy_release.c 45
-clean.undocumented src/shimmy_render.c 21
 clean.undocumented src/shimmy_uninstall.c 33
 clean.undocumented src/shimmy_uninstall_ui.c 9
 clean.undocumented src/shimmy_uninstall_ui.h 2
