@@ -817,8 +817,8 @@ static bool unescape_entry(const char *exec, char *out, size_t cap)
 static const char *quoted_char(const char *text, size_t *i, char *out)
 {
     char c = text[*i];
-    char next = text[*i + 1];
     if (c == '\\') {
+        char next = text[*i + 1];
         if (next == '\0' || !strchr("\"`$\\", next)) {
             return "shortcut Exec quoted argument has an invalid backslash escape";
         }
@@ -827,7 +827,7 @@ static const char *quoted_char(const char *text, size_t *i, char *out)
     } else if (c == '`' || c == '$') {
         return "shortcut Exec quoted argument has an unescaped backtick or dollar sign";
     } else if (c == '%') {
-        if (next != '%') {
+        if (text[*i + 1] != '%') {
             return "shortcut Exec must not include field codes";
         }
         ++*i;
