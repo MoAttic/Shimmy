@@ -134,7 +134,7 @@ int shimmy_linux_run_with(const ShimmyGameDescriptor *desc,
                           char *err,
                           size_t err_cap);
 
-/* Runs one wizard session on an acquired backend. Sets *opened to false and answers 1 with the
+/** Runs one wizard session on an acquired backend. Sets *opened to false and answers 1 with the
  * cause in err when the window cannot open. */
 int shimmy_linux_session_run(const ShimmyGameDescriptor *desc,
                              const ShimmyLinuxBackend *backend,
