@@ -105,7 +105,7 @@ typedef struct ShimmyLinuxBackend {
     void (*set_pointer_hand)(ShimmyLinuxWindow *win, bool hand);
 } ShimmyLinuxBackend;
 
-/* Native Wayland backend (xdg-shell, wl_shm, wl_seat, xkbcommon). */
+/** Native Wayland backend (xdg-shell, wl_shm, wl_seat, xkbcommon). */
 const ShimmyLinuxBackend *shimmy_linux_wayland_backend(void);
 
 /** One backend in the selection order. acquire answers NULL with a cause when the backend is

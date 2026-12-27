@@ -692,8 +692,8 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
 #else
     const char *platform = "linux";
 #endif
-    g.header_len = shimmy_crash_build_header(cfg->desc, cfg->build_commit, platform, os, arch, exe, (uint64_t)getpid(),
-                                             base, g.header, sizeof g.header);
+    ShimmyCrashHeader info = {cfg->desc, cfg->build_commit, platform, os, arch, exe, (uint64_t)getpid(), base};
+    g.header_len = shimmy_crash_build_header(&info, g.header, sizeof g.header);
     if (g.header_len == 0) {
         set_err(err, err_cap, "crash: record header does not fit");
         return false;

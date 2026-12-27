@@ -98,9 +98,10 @@ typedef struct {
     const char *windows_programs_dir; /* Start Menu Programs folder. */
 } ShimmyUninstallEnv;
 
+/** Names a choice the way the dialog and the listing show it. */
 const char *shimmy_uninstall_choice_name(ShimmyUninstallChoice choice);
 
-/* Builds the plan. Answers false with the cause in err when the install folder is refused. */
+/** Builds the plan. Answers false with the cause in err when the install folder is refused. */
 bool shimmy_uninstall_plan(const ShimmyGameDescriptor *desc,
                            const ShimmyPaths *paths,
                            ShimmyUninstallChoice choice,
@@ -109,10 +110,10 @@ bool shimmy_uninstall_plan(const ShimmyGameDescriptor *desc,
                            char *err,
                            size_t err_cap);
 
-/* Writes the plan as readable lines ("Remove  <path>", "Keep    <path>"). Answers the length. */
+/** Writes the plan as readable lines ("Remove  <path>", "Keep    <path>"). Answers the length. */
 size_t shimmy_uninstall_format_plan(const ShimmyUninstallPlan *plan, char *out, size_t out_cap);
 
-/* Carries out the plan. Every item is tried, so one failure never strands the rest. Answers true
+/** Carries out the plan. Every item is tried, so one failure never strands the rest. Answers true
  * when nothing failed. */
 bool shimmy_uninstall_execute(const ShimmyUninstallPlan *plan, ShimmyUninstallResult *result);
 
@@ -125,11 +126,11 @@ typedef struct {
     char install_dir[SHIMMY_PATHS_MAX];
 } ShimmyUninstallArgs;
 
-/* Parses argv. Answers false with the cause in err for an unknown flag, a missing value, both
+/** Parses argv. Answers false with the cause in err for an unknown flag, a missing value, both
  * choices at once, or --silent without a choice. args->uninstall is false when --uninstall is absent. */
 bool shimmy_uninstall_parse_args(int argc, char **argv, ShimmyUninstallArgs *args, char *err, size_t err_cap);
 
-/* Runs the uninstaller when argv holds --uninstall: the dialog, or silent mode. Answers -1 when argv
+/** Runs the uninstaller when argv holds --uninstall: the dialog, or silent mode. Answers -1 when argv
  * does not ask for an uninstall, 0 on success or cancel, 1 on failure, 2 on a bad command line. */
 int shimmy_uninstall_main(const ShimmyGameDescriptor *desc, int argc, char **argv);
 

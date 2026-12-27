@@ -154,11 +154,11 @@ const char *shimmy_crash_pending_path(void);
 
 /* ---- Present ---- */
 
-/* Moves every pending record in cfg->crash_dir into a bundle. Writes the newest into *newest
+/** Moves every pending record in cfg->crash_dir into a bundle. Writes the newest into *newest
  * and answers how many were found. Shows no UI. */
 int shimmy_crash_collect_pending(const ShimmyCrashConfig *cfg, ShimmyCrashBundle *newest, char *err, size_t err_cap);
 
-/* Collects pending records and shows the report dialog for the newest, unless cfg->headless.
+/** Collects pending records and shows the report dialog for the newest, unless cfg->headless.
  * Answers the number of crashes found. Call at the top of main with PRESENT_NEXT_START. */
 int shimmy_crash_check_pending(const ShimmyCrashConfig *cfg);
 
@@ -172,11 +172,11 @@ int shimmy_crash_show_report(const ShimmyGameDescriptor *desc, const ShimmyCrash
 
 /* ---- Report text (pure, used by every platform and by the tests) ---- */
 
-/* Parses a raw record (key=value lines). Unknown keys are ignored. False when the format line is
+/** Parses a raw record (key=value lines). Unknown keys are ignored. False when the format line is
  * missing or wrong. */
 bool shimmy_crash_parse_record(const char *text, ShimmyCrashRecord *out);
 
-/* Writes the readable report for a record. The descriptor fills title and version when the record
+/** Writes the readable report for a record. The descriptor fills title and version when the record
  * lacks them. log_tail may be NULL. Answers the length written, or 0 when out is too small. */
 size_t shimmy_crash_format_report(const ShimmyCrashRecord *rec,
                                   const ShimmyGameDescriptor *desc,
@@ -184,10 +184,10 @@ size_t shimmy_crash_format_report(const ShimmyCrashRecord *rec,
                                   char *out,
                                   size_t out_cap);
 
-/* Writes the one line issue title, e.g. "Crash: SIGSEGV in Example Game 1.2.0". */
+/** Writes the one line issue title, e.g. "Crash: SIGSEGV in Example Game 1.2.0". */
 size_t shimmy_crash_issue_title(const ShimmyCrashRecord *rec, const ShimmyGameDescriptor *desc, char *out, size_t out_cap);
 
-/* Writes issue_url with title and body query parameters, percent encoded. The body is the report
+/** Writes issue_url with title and body query parameters, percent encoded. The body is the report
  * cut at body_limit bytes on a line end. False when the descriptor has no issue_url. */
 bool shimmy_crash_issue_link(const ShimmyGameDescriptor *desc,
                              const ShimmyCrashRecord *rec,
@@ -196,12 +196,13 @@ bool shimmy_crash_issue_link(const ShimmyGameDescriptor *desc,
                              char *out,
                              size_t out_cap);
 
-/* Names a POSIX signal ("SIGSEGV") or a Windows exception code ("EXCEPTION_ACCESS_VIOLATION").
+/** Names a POSIX signal ("SIGSEGV") or a Windows exception code ("EXCEPTION_ACCESS_VIOLATION").
  * Unknown values answer "UNKNOWN". */
 const char *shimmy_crash_signal_name(int sig);
+/** Names a Windows exception code the same way. */
 const char *shimmy_crash_exception_name(uint32_t code);
 
-/* Writes the bundle folder name for a record: <YYYYMMDD-HHMMSS>-<pid>. */
+/** Writes the bundle folder name for a record: <YYYYMMDD-HHMMSS>-<pid>. */
 bool shimmy_crash_bundle_name(const ShimmyCrashRecord *rec, char *out, size_t out_cap);
 
 /* ---- Crash time diagnostic helpers (pure or on-demand, zero normal runtime overhead) ---- */
@@ -213,11 +214,11 @@ bool shimmy_crash_resolve_address(uint64_t address,
                                   size_t module_count,
                                   ShimmyCrashResolvedAddr *out);
 
-/* Formats a resolved address as "0x0000... (module+0xRVA)" or "0x0000..." when unresolved.
+/** Formats a resolved address as "0x0000... (module+0xRVA)" or "0x0000..." when unresolved.
  * Returns the length written, or 0 when out is too small. */
 size_t shimmy_crash_format_address(const ShimmyCrashResolvedAddr *addr, char *out, size_t out_cap);
 
-/* Formats a CPU register snapshot into aligned lines. Returns the length written, or 0 on overflow. */
+/** Formats a CPU register snapshot into aligned lines. Returns the length written, or 0 on overflow. */
 size_t shimmy_crash_format_registers(const ShimmyCrashRegister *regs,
                                      size_t reg_count,
                                      char *out,

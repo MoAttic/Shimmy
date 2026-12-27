@@ -50,8 +50,9 @@ static void join(char *out, size_t cap, const char *a, const char *b)
 static void test_compose_and_parse(void)
 {
     char header[2048];
-    size_t hlen = shimmy_crash_build_header(&k_desc, "commit-deadbeef", "linux", "Linux 6.8\nevil=1", "x86_64",
-                                            "/games/example/example-game", 4242, 0x5555000000ULL, header, sizeof header);
+    ShimmyCrashHeader info = {&k_desc, "commit-deadbeef", "linux", "Linux 6.8\nevil=1", "x86_64",
+                              "/games/example/example-game", 4242, 0x5555000000ULL};
+    size_t hlen = shimmy_crash_build_header(&info, header, sizeof header);
     check(hlen > 0, "header builds");
     check(strstr(header, "os=Linux 6.8 evil=1\n") != NULL, "a line break in a header value becomes a space");
     check(strstr(header, "build_commit=commit-deadbeef\n") != NULL, "build commit is written to header");
@@ -290,9 +291,9 @@ static void test_diagnostics_helpers(void)
 
     /* 4. Simulated Windows x64 NULL function pointer call (call rax where rax=0) roundtrip & report. */
     char header[2048];
-    size_t hlen = shimmy_crash_build_header(&k_desc, "a1b2c3d", "windows", "Windows 10.0.19045", "x86_64",
-                                            "C:\\Games\\Example\\game.exe", 7777, 0x00007ff700000000ULL, header,
-                                            sizeof header);
+    ShimmyCrashHeader info = {&k_desc, "a1b2c3d", "windows", "Windows 10.0.19045", "x86_64",
+                              "C:\\Games\\Example\\game.exe", 7777, 0x00007ff700000000ULL};
+    size_t hlen = shimmy_crash_build_header(&info, header, sizeof header);
     check(hlen > 0, "simulated windows header builds");
 
     ShimmyCrashCapture cap;

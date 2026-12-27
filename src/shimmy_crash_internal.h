@@ -33,17 +33,20 @@ typedef struct {
     size_t module_count;
 } ShimmyCrashCapture;
 
-/* Builds the static part of a record (format, game, build_commit, platform, executable, pid) at install. */
-size_t shimmy_crash_build_header(const ShimmyGameDescriptor *desc,
-                                 const char *build_commit,
-                                 const char *platform,
-                                 const char *os,
-                                 const char *arch,
-                                 const char *executable,
-                                 uint64_t pid,
-                                 uint64_t module_base,
-                                 char *out,
-                                 size_t cap);
+/** What the record header says about the process, known at install. */
+typedef struct {
+    const ShimmyGameDescriptor *desc;
+    const char *build_commit;
+    const char *platform;
+    const char *os;
+    const char *arch;
+    const char *executable;
+    uint64_t pid;
+    uint64_t module_base;
+} ShimmyCrashHeader;
+
+/** Builds the static part of a record (format, game, build_commit, platform, executable, pid) at install. */
+size_t shimmy_crash_build_header(const ShimmyCrashHeader *info, char *out, size_t cap);
 
 /* Composes the full record from the prebuilt header and one capture into buf.
  * Async-signal-safe: no allocation, no locale, no stdio, no library call. Answers the length,
