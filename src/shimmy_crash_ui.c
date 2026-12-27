@@ -15,6 +15,10 @@
 
 #define ISSUE_BODY_LIMIT 1800
 
+/** Where Report Issue and Close sit, and how many buttons each layout has. */
+enum { AT_REPORT = 2, AT_CLOSE_AFTER_REPORT = 3, BUTTONS_WITH_ISSUE = 4, BUTTONS_WITHOUT_ISSUE = 3 };
+
+/** Answers the first of a and b that holds text, or fallback. */
 static const char *pick(const char *a, const char *b, const char *fallback)
 {
     if (a && a[0]) {
@@ -26,53 +30,72 @@ static const char *pick(const char *a, const char *b, const char *fallback)
     return fallback;
 }
 
+/** Copies the report and says whether it worked. */
+static void copy_report(ShimmyDialogModel *m, ShimmyCrashDialog *d, ShimmyDialogHost *host)
+{
+    if (shimmy_dialog_copy_text(host, d->report)) {
+        shimmy_format_clip(m->status, sizeof m->status, "Report copied to the clipboard.");
+    } else {
+        shimmy_format_clip(m->status, sizeof m->status, "The clipboard is not available. The report is in %.200s",
+                           d->bundle.report_path);
+        m->status_is_error = true;
+    }
+}
+
+/** Opens the folder of the report. */
+static void open_folder(ShimmyDialogModel *m, ShimmyCrashDialog *d, ShimmyDialogHost *host)
+{
+    if (shimmy_dialog_open_folder(host, d->bundle.dir)) {
+        shimmy_format_clip(m->status, sizeof m->status, "Opened the crash folder.");
+    } else {
+        shimmy_format_clip(m->status, sizeof m->status, "Cannot open the folder. It is %.200s", d->bundle.dir);
+        m->status_is_error = true;
+    }
+}
+
+/** Opens the issue page of the game with the report on the clipboard. */
+static void report_issue(ShimmyDialogModel *m, ShimmyCrashDialog *d, ShimmyDialogHost *host)
+{
+    if (!d->issue_link[0]) {
+        shimmy_format_clip(m->status, sizeof m->status, "This game has no issue page.");
+        m->status_is_error = true;
+        return;
+    }
+    /* The link carries a short body. The full report goes on the clipboard to paste. */
+    bool copied = shimmy_dialog_copy_text(host, d->report);
+    if (shimmy_dialog_open_url(host, d->issue_link)) {
+        shimmy_format_clip(m->status, sizeof m->status, "%s",
+                           copied ? "Issue page opened. The full report is on the clipboard."
+                                  : "Issue page opened. Paste the report from report.txt.");
+    } else {
+        shimmy_format_clip(m->status, sizeof m->status, "Cannot open the browser. The issue page is %.180s",
+                           d->desc && d->desc->issue_url ? d->desc->issue_url : "");
+        m->status_is_error = true;
+    }
+}
+
+/** Takes a button of the crash dialog. */
 static ShimmyDialogAfter crash_on_button(ShimmyDialogModel *m, int id, ShimmyDialogHost *host)
 {
     ShimmyCrashDialog *d = (ShimmyCrashDialog *)m->userdata;
     m->status_is_error = false;
     switch (id) {
     case SHIMMY_CRASH_BTN_COPY:
-        if (shimmy_dialog_copy_text(host, d->report)) {
-            shimmy_format_clip(m->status, sizeof m->status, "Report copied to the clipboard.");
-        } else {
-            shimmy_format_clip(m->status, sizeof m->status, "The clipboard is not available. The report is in %.200s",
-                               d->bundle.report_path);
-            m->status_is_error = true;
-        }
+        copy_report(m, d, host);
         return SHIMMY_DIALOG_KEEP_OPEN;
     case SHIMMY_CRASH_BTN_OPEN_FOLDER:
-        if (shimmy_dialog_open_folder(host, d->bundle.dir)) {
-            shimmy_format_clip(m->status, sizeof m->status, "Opened the crash folder.");
-        } else {
-            shimmy_format_clip(m->status, sizeof m->status, "Cannot open the folder. It is %.200s", d->bundle.dir);
-            m->status_is_error = true;
-        }
+        open_folder(m, d, host);
         return SHIMMY_DIALOG_KEEP_OPEN;
-    case SHIMMY_CRASH_BTN_REPORT_ISSUE: {
-        if (!d->issue_link[0]) {
-            shimmy_format_clip(m->status, sizeof m->status, "This game has no issue page.");
-            m->status_is_error = true;
-            return SHIMMY_DIALOG_KEEP_OPEN;
-        }
-        /* The link carries a short body. The full report goes on the clipboard to paste. */
-        bool copied = shimmy_dialog_copy_text(host, d->report);
-        if (shimmy_dialog_open_url(host, d->issue_link)) {
-            shimmy_format_clip(m->status, sizeof m->status, "%s",
-                               copied ? "Issue page opened. The full report is on the clipboard."
-                            : "Issue page opened. Paste the report from report.txt.");
-        } else {
-            shimmy_format_clip(m->status, sizeof m->status, "Cannot open the browser. The issue page is %.180s",
-                               d->desc && d->desc->issue_url ? d->desc->issue_url : "");
-            m->status_is_error = true;
-        }
+    case SHIMMY_CRASH_BTN_REPORT_ISSUE:
+        report_issue(m, d, host);
         return SHIMMY_DIALOG_KEEP_OPEN;
-    }
     case SHIMMY_CRASH_BTN_CLOSE:
     default:
         return SHIMMY_DIALOG_CLOSE;
     }
 }
 
+/** Fills the dialog model for one crash. */
 void shimmy_crash_dialog_init(ShimmyCrashDialog *d,
                               ShimmyDialogModel *m,
                               const ShimmyGameDescriptor *desc,
@@ -104,15 +127,16 @@ void shimmy_crash_dialog_init(ShimmyCrashDialog *d,
     m->buttons[0] = (ShimmyDialogButton){"Copy Report", SHIMMY_CRASH_BTN_COPY, false, true};
     m->buttons[1] = (ShimmyDialogButton){"Open Folder", SHIMMY_CRASH_BTN_OPEN_FOLDER, false, true};
     if (has_issue) {
-        m->buttons[2] = (ShimmyDialogButton){"Report Issue", SHIMMY_CRASH_BTN_REPORT_ISSUE, true, true};
-        m->buttons[3] = (ShimmyDialogButton){"Close", SHIMMY_CRASH_BTN_CLOSE, false, true};
-        m->button_count = 4;
+        m->buttons[AT_REPORT] = (ShimmyDialogButton){"Report Issue", SHIMMY_CRASH_BTN_REPORT_ISSUE, true, true};
+        m->buttons[AT_CLOSE_AFTER_REPORT] = (ShimmyDialogButton){"Close", SHIMMY_CRASH_BTN_CLOSE, false, true};
+        m->button_count = BUTTONS_WITH_ISSUE;
     } else {
-        m->buttons[2] = (ShimmyDialogButton){"Close", SHIMMY_CRASH_BTN_CLOSE, true, true};
-        m->button_count = 3;
+        m->buttons[AT_REPORT] = (ShimmyDialogButton){"Close", SHIMMY_CRASH_BTN_CLOSE, true, true};
+        m->button_count = BUTTONS_WITHOUT_ISSUE;
     }
 }
 
+/** Shows the report of one crash. */
 int shimmy_crash_show_report(const ShimmyGameDescriptor *desc, const ShimmyCrashBundle *bundle)
 {
     if (!bundle) {

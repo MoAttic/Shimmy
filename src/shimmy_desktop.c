@@ -2,6 +2,7 @@
 #include "shimmy/desktop.h"
 #include "shimmy_fs.h"
 #include "shimmy_format.h"
+#include "host/shimmy_host_env.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -450,11 +451,11 @@ static bool platform_data_dir(const char *game_id, char *out_path, size_t out_ca
 /** Joins the game folder below XDG_DATA_HOME, or below .local/share of the home folder. */
 static bool platform_data_dir(const char *game_id, char *out_path, size_t out_cap)
 {
-    const char *xdg = getenv("XDG_DATA_HOME");
+    const char *xdg = shimmy_host_env("XDG_DATA_HOME");
     if (!empty_text(xdg)) {
         return shimmy_fs_join(out_path, out_cap, xdg, game_id);
     }
-    const char *home = getenv("HOME");
+    const char *home = shimmy_host_env("HOME");
     if (empty_text(home)) {
         return false;
     }
@@ -1426,8 +1427,8 @@ static bool write_theme_icon(const Shortcut *s, const char *data_home)
 static bool register_linux(Shortcut *s, bool desktop, bool menu)
 {
     char data_home[PATH_BYTES];
-    const char *xdg = getenv("XDG_DATA_HOME");
-    const char *home = getenv("HOME");
+    const char *xdg = shimmy_host_env("XDG_DATA_HOME");
+    const char *home = shimmy_host_env("HOME");
     if (!resolve_data_home(xdg, home, data_home, s)) {
         return false;
     }

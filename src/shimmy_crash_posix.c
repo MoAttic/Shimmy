@@ -14,6 +14,7 @@
 #include "shimmy_crash_internal.h"
 #include "shimmy_fs.h"
 #include "shimmy_format.h"
+#include "host/shimmy_host_env.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -789,7 +790,7 @@ static bool spawn_helper(const ShimmyCrashConfig *cfg, char *err, size_t err_cap
     static char helper_flag[] = SHIMMY_CRASH_HELPER_FLAG;
     char *argv[] = {exe, helper_flag, fd_arg, pid_arg, NULL};
     pid_t pid = 0;
-    int rc = posix_spawn(&pid, exe, &fa, NULL, argv, environ);
+    int rc = posix_spawn(&pid, exe, &fa, NULL, argv, shimmy_host_environ());
     posix_spawn_file_actions_destroy(&fa);
     close(rfd);
     if (rc != 0) {

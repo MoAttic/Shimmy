@@ -121,7 +121,7 @@ int main(int argc, char **argv)
     must_close(bf);
     struct stat big_st;
     check(stat(big_file, &big_st) == 0, "stat filler");
-    long raw_total = (long)big_st.st_size;
+    int64_t raw_total = (int64_t)big_st.st_size;
 
     char cmd[4096];
     int cn = snprintf(cmd, sizeof cmd,

@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+/** Plans again for the chosen option and lists the plan. */
 static void rebuild_plan(ShimmyDialogModel *m)
 {
     ShimmyUninstallDialog *d = (ShimmyUninstallDialog *)m->userdata;
@@ -36,6 +37,7 @@ static void rebuild_plan(ShimmyDialogModel *m)
     m->buttons[1].enabled = d->plan_ok;
 }
 
+/** Removes the files on the worker thread. */
 static void uninstall_work(ShimmyDialogModel *m)
 {
     ShimmyUninstallDialog *d = (ShimmyUninstallDialog *)m->userdata;
@@ -43,6 +45,7 @@ static void uninstall_work(ShimmyDialogModel *m)
     d->ran = true;
 }
 
+/** Says what was removed. */
 static void uninstall_done(ShimmyDialogModel *m)
 {
     ShimmyUninstallDialog *d = (ShimmyUninstallDialog *)m->userdata;
@@ -63,6 +66,7 @@ static void uninstall_done(ShimmyDialogModel *m)
     m->button_count = 1;
 }
 
+/** Takes a button of the uninstall dialog. */
 static ShimmyDialogAfter uninstall_on_button(ShimmyDialogModel *m, int id, ShimmyDialogHost *host)
 {
     (void)host;
@@ -78,14 +82,18 @@ static ShimmyDialogAfter uninstall_on_button(ShimmyDialogModel *m, int id, Shimm
 /* The largest installed icon the sidebar reads. A 256 by 256 RGBA PNG is far smaller. */
 #define SHIMMY_INSTALLED_ICON_MAX ((size_t)8 * 1024 * 1024)
 
-/* Points the sidebar brand at <install_dir>/<id>.png when the install saved one. */
+/** The longest file name of an installed icon. */
+enum { ICON_NAME_BYTES = 256 };
+
+/** Points the sidebar brand at <install_dir>/<id>.png when the install saved one. */
 static void load_installed_icon(ShimmyUninstallDialog *d)
 {
     static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-    if (!d->desc || !d->desc->id || !d->desc->id[0] || !d->paths.install_dir[0]) {
+    bool named = d->desc && d->desc->id && d->desc->id[0];
+    if (!named || !d->paths.install_dir[0]) {
         return;
     }
-    char leaf[256];
+    char leaf[ICON_NAME_BYTES];
     int n = snprintf(leaf, sizeof leaf, "%s.png", d->desc->id);
     char path[SHIMMY_PATHS_MAX];
     if (n < 0 || (size_t)n >= sizeof leaf || !shimmy_fs_join(path, sizeof path, d->paths.install_dir, leaf)) {
@@ -105,6 +113,7 @@ static void load_installed_icon(ShimmyUninstallDialog *d)
     d->brand.game_icon_png_size = size;
 }
 
+/** Frees what the dialog loaded. */
 void shimmy_uninstall_dialog_release(ShimmyUninstallDialog *d)
 {
     if (!d) {
@@ -118,6 +127,7 @@ void shimmy_uninstall_dialog_release(ShimmyUninstallDialog *d)
     }
 }
 
+/** Fills the dialog model for one install. */
 void shimmy_uninstall_dialog_init(ShimmyUninstallDialog *d,
                                   ShimmyDialogModel *m,
                                   const ShimmyGameDescriptor *desc,
@@ -161,11 +171,13 @@ void shimmy_uninstall_dialog_init(ShimmyUninstallDialog *d,
     rebuild_plan(m);
 }
 
+/** Shows the uninstall dialog. */
 int shimmy_uninstall_run_gui(const ShimmyGameDescriptor *desc, const ShimmyPaths *paths)
 {
     return shimmy_uninstall_run_gui_choice(desc, paths, SHIMMY_UNINSTALL_KEEP_USER_DATA);
 }
 
+/** Shows the dialog with a choice preselected. */
 int shimmy_uninstall_run_gui_choice(const ShimmyGameDescriptor *desc,
                                     const ShimmyPaths *paths,
                                     ShimmyUninstallChoice choice)

@@ -54,8 +54,11 @@ struct ShimmyDialogHost {
     bool (*open_url)(ShimmyDialogHost *host, const char *url);
     void *ctx;
 };
+/** Puts text on the clipboard through the host. */
 bool shimmy_dialog_copy_text(ShimmyDialogHost *host, const char *text);
+/** Opens a folder through the host. */
 bool shimmy_dialog_open_folder(ShimmyDialogHost *host, const char *path);
+/** Opens a link through the host. */
 bool shimmy_dialog_open_url(ShimmyDialogHost *host, const char *url);
 
 typedef struct ShimmyDialogModel ShimmyDialogModel;
@@ -89,11 +92,11 @@ struct ShimmyDialogModel {
     void *userdata;
 };
 
-/* Opens m->link_url through host->open_url. A failure names the link in the status line so the
+/** Opens m->link_url through host->open_url. A failure names the link in the status line so the
  * player can type it. Answers true when the browser was asked to open it. */
 bool shimmy_dialog_open_link(ShimmyDialogModel *m, ShimmyDialogHost *host);
 
-/* Runs the dialog on the current desktop platform until it closes.
+/** Runs the dialog on the current desktop platform until it closes.
  * Answers 0 after a normal close, 1 when no window could open (cause on stderr). */
 int shimmy_dialog_run(ShimmyDialogModel *m);
 

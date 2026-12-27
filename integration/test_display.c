@@ -10,6 +10,7 @@
 #include "shimmy_fs.h"
 #include "shimmy_linux_internal.h"
 #include "must_format.h"
+#include "must_alloc.h"
 
 #include <dlfcn.h>
 #include <stdbool.h>
@@ -205,7 +206,7 @@ static int g_corner = -1;
 
 static ShimmyLinuxWindow *script_open(const ShimmyLinuxWindowConfig *cfg, char *err, size_t cap)
 {
-    ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)calloc(1, sizeof *w);
+    ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)must_zalloc(sizeof *w);
     if (!w) {
         must_format(err, cap, "out of memory");
         return NULL;
@@ -296,7 +297,7 @@ static void test_folder_picker(const char *scratch)
     ShimmyWizardState ref;
     shimmy_wizard_init(&ref, &k_desc);
     ref.step = SHIMMY_STEP_OPTIONS;
-    uint8_t *rgba = (uint8_t *)calloc((size_t)SHIMMY_DEFAULT_WIDTH * SHIMMY_DEFAULT_HEIGHT * 4u, 1);
+    uint8_t *rgba = (uint8_t *)must_zalloc((size_t)SHIMMY_DEFAULT_WIDTH * SHIMMY_DEFAULT_HEIGHT * 4u);
     ShimmyRenderContext *rctx = shimmy_render_create(NULL, 0);
     ShimmyRenderLayout layout;
     memset(&layout, 0, sizeof layout);

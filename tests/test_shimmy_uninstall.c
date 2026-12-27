@@ -7,6 +7,7 @@
 #include "memfs.h"
 #include "shimmy_fs.h"
 #include "must_format.h"
+#include "must_alloc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -182,7 +183,7 @@ static void test_standard_keep(const char *scratch)
 {
     Standard s;
     build_standard(&s, scratch);
-    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)malloc(sizeof *plan);
+    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)must_alloc(sizeof *plan);
     char err[512];
     check(shimmy_uninstall_plan(&k_desc, &s.paths, SHIMMY_UNINSTALL_KEEP_USER_DATA, &s.env, plan, err, sizeof err),
           "standard keep plan builds");
@@ -232,7 +233,7 @@ static void test_standard_everything(const char *scratch)
 {
     Standard s;
     build_standard(&s, scratch);
-    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)malloc(sizeof *plan);
+    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)must_alloc(sizeof *plan);
     char err[512];
     check(shimmy_uninstall_plan(&k_desc, &s.paths, SHIMMY_UNINSTALL_REMOVE_EVERYTHING, &s.env, plan, err, sizeof err),
           "standard remove everything plan builds");
@@ -290,7 +291,7 @@ static void test_portable(const char *scratch)
     char err[512];
     check(shimmy_paths_resolve_with(&k_desc, dir, &env.path_env, &paths, err, sizeof err), "portable resolves");
     check(paths.mode == SHIMMY_INSTALL_PORTABLE, "the install is Portable");
-    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)malloc(sizeof *plan);
+    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)must_alloc(sizeof *plan);
     check(shimmy_uninstall_plan(&k_desc, &paths, SHIMMY_UNINSTALL_KEEP_USER_DATA, &env, plan, err, sizeof err),
           "portable keep plan builds");
     check(count_action(plan, SHIMMY_UNINSTALL_REMOVE_FILE, SHIMMY_UNINSTALL_ITEM_SHORTCUT) == 0,
@@ -323,7 +324,7 @@ static void test_refusals(const char *scratch)
     memset(&env, 0, sizeof env);
     ShimmyPaths paths;
     memset(&paths, 0, sizeof paths);
-    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)malloc(sizeof *plan);
+    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)must_alloc(sizeof *plan);
     char err[512];
 
 #if defined(_WIN32)
@@ -391,7 +392,7 @@ static void test_symlink_safety(const char *scratch)
     ShimmyPaths paths;
     char err[512];
     check(shimmy_paths_resolve_with(&k_desc, dir, &env.path_env, &paths, err, sizeof err), "symlink install resolves");
-    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)malloc(sizeof *plan);
+    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)must_alloc(sizeof *plan);
     check(shimmy_uninstall_plan(&k_desc, &paths, SHIMMY_UNINSTALL_REMOVE_EVERYTHING, &env, plan, err, sizeof err),
           "symlink plan builds");
     ShimmyUninstallResult r;
@@ -441,7 +442,7 @@ static void test_unkeepable_paths(const char *scratch)
         {many, SHIMMY_UNINSTALL_MAX_PRESERVED + 1, false, "too many user paths refuse the plan"},
         {dotted, 2, true, "two dots inside a name are a plain name"},
     };
-    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)malloc(sizeof *plan);
+    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)must_alloc(sizeof *plan);
     for (size_t i = 0; plan && i < sizeof cases / sizeof cases[0]; ++i) {
         ShimmyGameDescriptor desc = k_desc;
         desc.preserved_user_paths = cases[i].paths;

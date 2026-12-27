@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "memfs.h"
+#include "must_alloc.h"
 
 #include "shimmy_fs.h"
 #include "must_format.h"
@@ -309,7 +310,7 @@ static bool mem_list(const char *dir, ShimmyFsEntryFn fn, void *userdata)
     lock();
     ShimmyFsKind kind = resolve(dir, true, p) ? kind_of(p) : SHIMMY_FS_ABSENT;
     /* The callback may remove what it sees, so it runs on a copy of the names. */
-    Entry *entries = (Entry *)must(malloc((g_count + 1) * sizeof *entries));
+    Entry *entries = (Entry *)must_alloc((g_count + 1) * sizeof *entries);
     size_t count = 0;
     for (size_t i = 0; kind == SHIMMY_FS_DIR && i < g_count; ++i) {
         const char *name = name_inside(g_nodes[i].path, p);
@@ -371,7 +372,7 @@ static bool mem_write(const char *path, const void *data, size_t len, bool execu
             n = add(p, SHIMMY_FS_FILE);
         }
         free(n->data);
-        n->data = (uint8_t *)must(malloc(len + 1));
+        n->data = (uint8_t *)must_alloc(len + 1);
         if (len > 0) {
             memcpy(n->data, data, len);
         }

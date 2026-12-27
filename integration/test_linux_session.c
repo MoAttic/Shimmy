@@ -14,6 +14,7 @@
 #include "shimmy_linux_internal.h"
 #include "shimmy_portal.h"
 #include "must_format.h"
+#include "must_alloc.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -67,7 +68,7 @@ static ShimmyLinuxWindow *open_with(FakeSpec *spec, const ShimmyLinuxWindowConfi
         must_format(err, cap, "no compositor for %s", spec->name);
         return NULL;
     }
-    ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)calloc(1, sizeof *w);
+    ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)must_zalloc(sizeof *w);
     w->spec = spec;
     w->on_event = cfg->on_event;
     w->userdata = cfg->userdata;
@@ -330,7 +331,7 @@ static ShimmyLinuxWindow *ws_open(const ShimmyLinuxWindowConfig *cfg, char *err,
 {
     (void)err;
     (void)cap;
-    ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)calloc(1, sizeof *w);
+    ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)must_zalloc(sizeof *w);
     w->on_event = cfg->on_event;
     w->userdata = cfg->userdata;
     return w;
@@ -451,7 +452,7 @@ static void test_session_support_link(void)
     shimmy_wizard_init(&ref, &k_link_desc);
     ref.step = SHIMMY_STEP_COMPLETE;
     ref.install_succeeded = true;
-    uint8_t *rgba = (uint8_t *)calloc((size_t)SHIMMY_DEFAULT_WIDTH * SHIMMY_DEFAULT_HEIGHT * 4u, 1);
+    uint8_t *rgba = (uint8_t *)must_zalloc((size_t)SHIMMY_DEFAULT_WIDTH * SHIMMY_DEFAULT_HEIGHT * 4u);
     ShimmyRenderLayout layout;
     /* The session draws with a real context, so the link width matches only with one here. */
     ShimmyRenderContext *rctx = shimmy_render_create(NULL, 0);

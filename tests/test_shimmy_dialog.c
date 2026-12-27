@@ -14,6 +14,7 @@
 #include "shimmy_uninstall_ui.h"
 #include "test_shimmy_png_fixtures.h"
 #include "must_format.h"
+#include "must_alloc.h"
 
 #if defined(SHIMMY_TEST_LINUX_GUI)
 #include "shimmy/linux_backend.h"
@@ -140,7 +141,7 @@ static void test_crash_dialog(void)
 {
     ShimmyCrashBundle b;
     sample_bundle(&b);
-    ShimmyCrashDialog *d = (ShimmyCrashDialog *)malloc(sizeof *d);
+    ShimmyCrashDialog *d = (ShimmyCrashDialog *)must_alloc(sizeof *d);
     ShimmyDialogModel m;
     const char *report = "Dialog Test Game crash report\n\nSignal: SIGSEGV (11), code 1\n";
     shimmy_crash_dialog_init(d, &m, &g_desc, &b, report);
@@ -224,7 +225,7 @@ static void test_uninstall_dialog(const char *scratch)
     ShimmyPaths paths;
     char err[256];
     check(shimmy_paths_resolve_with(&g_desc, dir, &env.path_env, &paths, err, sizeof err), "dialog portable resolves");
-    ShimmyUninstallDialog *d = (ShimmyUninstallDialog *)malloc(sizeof *d);
+    ShimmyUninstallDialog *d = (ShimmyUninstallDialog *)must_alloc(sizeof *d);
     ShimmyDialogModel m;
     shimmy_uninstall_dialog_init(d, &m, &g_desc, &paths, &env);
     check(m.choice_count == 2 && m.choice == 0, "Keep User Data is the default choice");
@@ -320,7 +321,7 @@ static void test_uninstall_dialog_icon(const char *scratch)
     ShimmyPaths paths;
     char err[256];
     check(shimmy_paths_resolve_with(&branded, dir, &env.path_env, &paths, err, sizeof err), "icon portable resolves");
-    ShimmyUninstallDialog *d = (ShimmyUninstallDialog *)malloc(sizeof *d);
+    ShimmyUninstallDialog *d = (ShimmyUninstallDialog *)must_alloc(sizeof *d);
     ShimmyDialogModel m;
 
     shimmy_uninstall_dialog_init(d, &m, &branded, &paths, &env);
@@ -360,7 +361,7 @@ static void test_render_layout(void)
 {
     ShimmyCrashBundle b;
     sample_bundle(&b);
-    ShimmyCrashDialog *d = (ShimmyCrashDialog *)malloc(sizeof *d);
+    ShimmyCrashDialog *d = (ShimmyCrashDialog *)must_alloc(sizeof *d);
     ShimmyDialogModel m;
     static const char line[] = "report line\n";
     char report[4096];
@@ -371,7 +372,7 @@ static void test_render_layout(void)
 
     int w = SHIMMY_DEFAULT_WIDTH;
     int h = SHIMMY_DEFAULT_HEIGHT;
-    uint8_t *rgba = (uint8_t *)calloc((size_t)w * (size_t)h * 4u, 1);
+    uint8_t *rgba = (uint8_t *)must_zalloc((size_t)w * (size_t)h * 4u);
     char rerr[256] = {0};
     ShimmyRenderContext *ctx = shimmy_render_create(rerr, sizeof rerr);
     check(ctx != NULL, "the renderer loads the Fontconfig sans-serif face");
@@ -535,7 +536,7 @@ static ShimmyLinuxWindow *script_open(const ShimmyLinuxWindowConfig *cfg, char *
 {
     (void)err;
     (void)err_cap;
-    ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)calloc(1, sizeof *w);
+    ShimmyLinuxWindow *w = (ShimmyLinuxWindow *)must_zalloc(sizeof *w);
     w->on_event = cfg->on_event;
     w->userdata = cfg->userdata;
     return w;
@@ -690,7 +691,7 @@ static ShimmyRect hit_rect(const ShimmyDialogModel *m, int kind, int index)
     ShimmyDialogLayout layout;
     int w = SHIMMY_DEFAULT_WIDTH;
     int h = SHIMMY_DEFAULT_HEIGHT;
-    uint8_t *rgba = (uint8_t *)calloc((size_t)w * (size_t)h * 4u, 1);
+    uint8_t *rgba = (uint8_t *)must_zalloc((size_t)w * (size_t)h * 4u);
     /* The session draws with a real context, so text placed rects match only with one here. */
     ShimmyRenderContext *ctx = shimmy_render_create(NULL, 0);
     shimmy_render_dialog(ctx, m, NULL, 0, rgba, w, h, &layout);
@@ -717,7 +718,7 @@ static void test_linux_session(const char *scratch)
     /* Crash dialog: click Copy Report, then Escape. */
     ShimmyCrashBundle b;
     sample_bundle(&b);
-    ShimmyCrashDialog *cd = (ShimmyCrashDialog *)malloc(sizeof *cd);
+    ShimmyCrashDialog *cd = (ShimmyCrashDialog *)must_alloc(sizeof *cd);
     ShimmyDialogModel m;
     shimmy_crash_dialog_init(cd, &m, &g_desc, &b, "the report text\n");
     memset(&g_script, 0, sizeof g_script);
@@ -725,7 +726,8 @@ static void test_linux_session(const char *scratch)
     g_script.events[1] = key(SHIMMY_KEY_ESCAPE);
     g_script.count = 2;
     g_script.model = &m;
-    int rc = shimmy_linux_dialog_run_with(&m, cands, 2, chosen, sizeof chosen, err, sizeof err);
+    int rc = shimmy_linux_dialog_run_with(&m, &(ShimmyLinuxCandidates){cands, 2},
+                                      &(ShimmyLinuxOutcome){chosen, sizeof chosen, err, sizeof err});
     check(rc == 0 && strcmp(chosen, "script") == 0, "the crash dialog falls through to the second backend");
     check(g_script.clipboard_sets == 1 && strcmp(g_script.clipboard, "the report text\n") == 0,
           "Copy Report reaches the backend clipboard");
@@ -742,7 +744,7 @@ static void test_linux_session(const char *scratch)
     memset(&env, 0, sizeof env);
     ShimmyPaths paths;
     check(shimmy_paths_resolve_with(&g_desc, dir, &env.path_env, &paths, err, sizeof err), "session portable resolves");
-    ShimmyUninstallDialog *ud = (ShimmyUninstallDialog *)malloc(sizeof *ud);
+    ShimmyUninstallDialog *ud = (ShimmyUninstallDialog *)must_alloc(sizeof *ud);
     shimmy_uninstall_dialog_init(ud, &m, &g_desc, &paths, &env);
     /* The completion screen keeps only Close, so its link rect is known before the run. */
     ShimmyDialogModel done = m;
@@ -765,7 +767,8 @@ static void test_linux_session(const char *scratch)
     g_script.model = &m;
     g_opens = 0;
     shimmy_linux_set_opener(fake_linux_open);
-    rc = shimmy_linux_dialog_run_with(&m, cands, 2, chosen, sizeof chosen, err, sizeof err);
+    rc = shimmy_linux_dialog_run_with(&m, &(ShimmyLinuxCandidates){cands, 2},
+                                      &(ShimmyLinuxOutcome){chosen, sizeof chosen, err, sizeof err});
     shimmy_linux_set_opener(NULL);
     check(rc == 0, "the uninstall session ends cleanly");
     check(ud->plan.choice == SHIMMY_UNINSTALL_REMOVE_EVERYTHING, "the click picked Remove Everything");
@@ -781,7 +784,8 @@ static void test_linux_session(const char *scratch)
 
     /* No backend at all answers 1 with every cause. */
     ShimmyLinuxBackendCandidate none[1] = {{"wayland", acquire_none, release_nothing, NULL}};
-    rc = shimmy_linux_dialog_run_with(&m, none, 1, chosen, sizeof chosen, err, sizeof err);
+    rc = shimmy_linux_dialog_run_with(&m, &(ShimmyLinuxCandidates){none, 1},
+                                      &(ShimmyLinuxOutcome){chosen, sizeof chosen, err, sizeof err});
     check(rc == 1 && strstr(err, "no display in this test") != NULL, "no backend reports its cause");
 }
 #endif

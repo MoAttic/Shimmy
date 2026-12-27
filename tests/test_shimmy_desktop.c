@@ -42,10 +42,10 @@ static unsigned le16(const uint8_t *p)
     return (unsigned)p[0] | ((unsigned)p[1] << 8);
 }
 
-static unsigned long le32(const uint8_t *p)
+static uint32_t le32(const uint8_t *p)
 {
-    return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
-           ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 /* Checks an .ico file holds exactly one directory entry whose image is the given PNG. */

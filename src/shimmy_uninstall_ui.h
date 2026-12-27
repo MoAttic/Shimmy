@@ -5,12 +5,18 @@
 #include "shimmy/dialog.h"
 #include "shimmy/uninstall.h"
 
+/** The longest cause and plan listing the dialog shows. */
+#define SHIMMY_UNINSTALL_CAUSE_MAX 512
+#define SHIMMY_UNINSTALL_BODY_MAX 8192
+
+/** The ids of the buttons. */
 enum {
     SHIMMY_UNINSTALL_BTN_CANCEL = 1,
     SHIMMY_UNINSTALL_BTN_UNINSTALL = 2,
     SHIMMY_UNINSTALL_BTN_CLOSE = 3
 };
 
+/** What one uninstall dialog holds. */
 typedef struct {
     const ShimmyGameDescriptor *desc;
     /* The sidebar brand: desc with game_icon_png set to <install_dir>/<id>.png when the install
@@ -21,8 +27,8 @@ typedef struct {
     ShimmyUninstallEnv env;
     ShimmyUninstallPlan plan;
     bool plan_ok;
-    char plan_error[512];
-    char body[8192];
+    char plan_error[SHIMMY_UNINSTALL_CAUSE_MAX];
+    char body[SHIMMY_UNINSTALL_BODY_MAX];
     ShimmyUninstallResult result;
     bool ran;
     bool succeeded;

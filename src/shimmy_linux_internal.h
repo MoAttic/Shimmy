@@ -22,16 +22,26 @@ void shimmy_linux_x11_release(void);
 /* Runs one session on an acquired backend. Sets *opened when a window opened. */
 typedef int (*ShimmyLinuxSessionFn)(void *ctx, const ShimmyLinuxBackend *be, bool *opened, char *err, size_t err_cap);
 
+/** The backends to try, first one first. */
+typedef struct {
+    const ShimmyLinuxBackendCandidate *list;
+    size_t count;
+} ShimmyLinuxCandidates;
+
+/** Where a run says which backend ran and why none did. Either text may be NULL. */
+typedef struct {
+    char *chosen;
+    size_t chosen_cap;
+    char *err;
+    size_t err_cap;
+} ShimmyLinuxOutcome;
+
 /** Tries each candidate in order until one opens a window, then answers that session's exit code.
  * Answers 1 with every cause in err when none could open. */
-int shimmy_linux_run_candidates(const ShimmyLinuxBackendCandidate *candidates,
-                                size_t candidate_count,
+int shimmy_linux_run_candidates(const ShimmyLinuxCandidates *set,
                                 ShimmyLinuxSessionFn run,
                                 void *ctx,
-                                char *chosen,
-                                size_t chosen_cap,
-                                char *err,
-                                size_t err_cap);
+                                const ShimmyLinuxOutcome *out);
 
 /* Runs the shared dialog on one acquired backend. */
 int shimmy_linux_dialog_session_run(ShimmyDialogModel *m,
@@ -42,12 +52,8 @@ int shimmy_linux_dialog_session_run(ShimmyDialogModel *m,
 
 /* Runs the shared dialog on the first candidate that opens. */
 int shimmy_linux_dialog_run_with(ShimmyDialogModel *m,
-                                 const ShimmyLinuxBackendCandidate *candidates,
-                                 size_t candidate_count,
-                                 char *chosen,
-                                 size_t chosen_cap,
-                                 char *err,
-                                 size_t err_cap);
+                                 const ShimmyLinuxCandidates *set,
+                                 const ShimmyLinuxOutcome *out);
 
 /* Opens a folder or a web link through the desktop portal, then xdg-open. */
 bool shimmy_linux_open(const char *parent_handle, const char *target, bool folder, char *err, size_t err_cap);

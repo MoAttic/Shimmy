@@ -55,7 +55,7 @@ if(SHIMMY_BUILD_RUNTIME)
     add_library(shimmy_runtime STATIC
         runtime/src/video.c runtime/src/audio.c runtime/src/input.c
         runtime/src/clock.c runtime/src/files.c runtime/src/config.c
-        runtime/src/cpu_budget.c)
+        runtime/src/cpu_budget.c runtime/src/host/host_env.c)
     if(UNIX)
         target_link_libraries(shimmy_runtime PUBLIC m)
     endif()
@@ -138,6 +138,7 @@ set(SHIMMY_SOURCES
     src/shimmy_fs.c
     src/shimmy_fs_system.c
     src/shimmy_paths.c
+    src/host/shimmy_host_env.c
     src/shimmy_crash.c
     src/shimmy_crash_record.c
     src/shimmy_crash_ui.c
@@ -476,7 +477,8 @@ if(BUILD_TESTING)
         if(SHIMMY_BUILD_RUNTIME)
             target_link_libraries(${shimmy_cpu_test} PRIVATE shimmy_runtime)
         else()
-            target_sources(${shimmy_cpu_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/cpu_budget.c")
+            target_sources(${shimmy_cpu_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/cpu_budget.c"
+                "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/host/host_env.c")
             target_include_directories(${shimmy_cpu_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
             if(WIN32)
                 target_compile_definitions(${shimmy_cpu_test} PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)

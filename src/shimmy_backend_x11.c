@@ -6,6 +6,7 @@
 #include "shimmy/linux_backend.h"
 #include "shimmy_linux_internal.h"
 #include "shimmy_format.h"
+#include "host/shimmy_host_env.h"
 
 #include <dlfcn.h>
 #include <inttypes.h>
@@ -227,7 +228,7 @@ static ShimmyLinuxWindow *x11_open(const ShimmyLinuxWindowConfig *cfg, char *err
 
     w->dpy = X.XOpenDisplay(NULL);
     if (!w->dpy) {
-        const char *name = getenv("DISPLAY");
+        const char *name = shimmy_host_env("DISPLAY");
         shimmy_format_clip(err, err_cap, "cannot open X display %s", (name && name[0]) ? name : "(DISPLAY is unset)");
         x11_close(w);
         return NULL;

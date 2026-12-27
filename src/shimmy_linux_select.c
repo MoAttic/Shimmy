@@ -107,8 +107,9 @@ int shimmy_linux_run_with(const ShimmyGameDescriptor *desc,
     if (desc) {
         copy = *desc;
     }
-    return shimmy_linux_run_candidates(candidates, candidate_count, run_wizard_session, desc ? &copy : NULL,
-                                       chosen, chosen_cap, err, err_cap);
+    ShimmyLinuxCandidates set = {candidates, candidate_count};
+    ShimmyLinuxOutcome out = {chosen, chosen_cap, err, err_cap};
+    return shimmy_linux_run_candidates(&set, run_wizard_session, desc ? &copy : NULL, &out);
 }
 
 /** Adds why one backend did not serve. */
@@ -163,15 +164,15 @@ static void announce_fallback(const char *name, const char *causes)
     }
 }
 
-int shimmy_linux_run_candidates(const ShimmyLinuxBackendCandidate *candidates,
-                                size_t candidate_count,
+int shimmy_linux_run_candidates(const ShimmyLinuxCandidates *set,
                                 ShimmyLinuxSessionFn run,
                                 void *ctx,
-                                char *chosen,
-                                size_t chosen_cap,
-                                char *err,
-                                size_t err_cap)
+                                const ShimmyLinuxOutcome *out)
 {
+    char *chosen = out->chosen;
+    size_t chosen_cap = out->chosen_cap;
+    char *err = out->err;
+    size_t err_cap = out->err_cap;
     clear_text(chosen, chosen_cap);
     clear_text(err, err_cap);
     Attempt a;
@@ -179,8 +180,8 @@ int shimmy_linux_run_candidates(const ShimmyLinuxBackendCandidate *candidates,
     a.ctx = ctx;
     a.causes[0] = '\0';
 
-    for (size_t i = 0; i < candidate_count; ++i) {
-        const ShimmyLinuxBackendCandidate *c = &candidates[i];
+    for (size_t i = 0; i < set->count; ++i) {
+        const ShimmyLinuxBackendCandidate *c = &set->list[i];
         if (!try_candidate(c, &a)) {
             continue;
         }

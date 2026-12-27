@@ -8,6 +8,7 @@
 #include "shimmy_linux_internal.h"
 #include "shimmy_portal.h"
 #include "shimmy_format.h"
+#include "host/shimmy_host_env.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -87,7 +88,7 @@ static bool spawn_xdg_open(const char *target, char *err, size_t err_cap)
     posix_spawnattr_init(&attr);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
     pid_t pid = 0;
-    int rc = posix_spawnp(&pid, "xdg-open", NULL, &attr, argv, environ);
+    int rc = posix_spawnp(&pid, "xdg-open", NULL, &attr, argv, shimmy_host_environ());
     posix_spawnattr_destroy(&attr);
     free(address);
     if (rc != 0) {
@@ -539,15 +540,10 @@ static int run_dialog_session(void *ctx, const ShimmyLinuxBackend *be, bool *ope
 
 /** Shows the dialog on the first candidate that opens. */
 int shimmy_linux_dialog_run_with(ShimmyDialogModel *m,
-                                 const ShimmyLinuxBackendCandidate *candidates,
-                                 size_t candidate_count,
-                                 char *chosen,
-                                 size_t chosen_cap,
-                                 char *err,
-                                 size_t err_cap)
+                                 const ShimmyLinuxCandidates *set,
+                                 const ShimmyLinuxOutcome *out)
 {
-    return shimmy_linux_run_candidates(candidates, candidate_count, run_dialog_session, m, chosen, chosen_cap, err,
-                                       err_cap);
+    return shimmy_linux_run_candidates(set, run_dialog_session, m, out);
 }
 
 /** Shows the dialog on the default backends. */
@@ -557,7 +553,9 @@ int shimmy_dialog_run(ShimmyDialogModel *m)
     size_t n = shimmy_linux_default_candidates(cands, SHIMMY_LINUX_MAX_CANDIDATES);
     char err[RUN_CAUSE_BYTES];
     err[0] = '\0';
-    int rc = shimmy_linux_dialog_run_with(m, cands, n, NULL, 0, err, sizeof err);
+    ShimmyLinuxCandidates set = {cands, n};
+    ShimmyLinuxOutcome out = {NULL, 0, err, sizeof err};
+    int rc = shimmy_linux_dialog_run_with(m, &set, &out);
     if (rc != 0 && err[0]) {
         (void)fprintf(stderr, "%s\n", err);
     }

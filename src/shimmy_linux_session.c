@@ -13,6 +13,7 @@
 #include "shimmy_portal.h"
 #include "shimmy_wizard_internal.h"
 #include "shimmy_format.h"
+#include "host/shimmy_host_env.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -282,7 +283,7 @@ static void picker_start_dir(const char *start_path, char *dir, size_t cap)
         existing_start(start_path, dir, cap);
     }
     if (!dir[0]) {
-        const char *home = getenv("HOME");
+        const char *home = shimmy_host_env("HOME");
         if (!shimmy_format(dir, cap, "%s", (home && home[0]) ? home : "/")) {
             shimmy_format_clip(dir, cap, "/");
         }

@@ -8,12 +8,14 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+/** What a portal call answered. */
 typedef enum {
     SHIMMY_PORTAL_CHOSEN = 0,
     SHIMMY_PORTAL_CANCELLED = 1,
     SHIMMY_PORTAL_UNAVAILABLE = 2
 } ShimmyPortalResult;
 
+/** What the folder chooser is asked for. */
 typedef struct {
     const char *parent_window; /* "wayland:<handle>", "x11:<xid>" or "" */
     const char *title;

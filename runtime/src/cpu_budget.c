@@ -3,6 +3,7 @@
 
 #include "shimmy/runtime/cpu_budget.h"
 #include "shimmy_format.h"
+#include "host/host_env.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -495,7 +496,7 @@ static double probe_linux_cgroup_quota(void)
 
 #if defined(_WIN32)
 /** Field layout of the job CPU rate and the size of an environment value. */
-enum { WIN32_RATE_HALF_BITS = 16, WIN32_RATE_HALF_MASK = 0xFFFF, WIN32_ENV_VALUE_BYTES = 256 };
+enum { WIN32_RATE_HALF_BITS = 16, WIN32_RATE_HALF_MASK = 0xFFFF };
 #endif
 
 void shimmy_runtime_probe_cpu_budget(ShimmyCpuBudget *out)
@@ -623,36 +624,8 @@ int shimmy_runtime_apply_low_end_env_hints_with(const ShimmyCpuBudget *budget,
     return applied;
 }
 
-/** Reads one variable from the process environment. */
-static const char *os_env_get(const char *name, void *userdata)
-{
-    (void)userdata;
-#if defined(_WIN32)
-    /* Only whether the player set a value matters, so one that is longer than the buffer counts too. */
-    static char val[WIN32_ENV_VALUE_BYTES];
-    DWORD n = GetEnvironmentVariableA(name, val, (DWORD)sizeof val);
-    if (n == 0) {
-        return NULL;
-    }
-    return n < sizeof val ? val : "set";
-#else
-    return getenv(name);
-#endif
-}
-
-/** Writes one variable to the process environment. */
-static bool os_env_set(const char *name, const char *value, void *userdata)
-{
-    (void)userdata;
-#if defined(_WIN32)
-    return SetEnvironmentVariableA(name, value) != 0;
-#else
-    /* maybe_set_hint asks first, and an empty variable counts as not set. */
-    return setenv(name, value, 1) == 0;
-#endif
-}
-
 int shimmy_runtime_apply_low_end_env_hints(const ShimmyCpuBudget *budget)
 {
-    return shimmy_runtime_apply_low_end_env_hints_with(budget, os_env_get, os_env_set, NULL);
+    return shimmy_runtime_apply_low_end_env_hints_with(budget, shimmy_runtime_host_env_get,
+                                                        shimmy_runtime_host_env_set, NULL);
 }

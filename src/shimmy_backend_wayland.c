@@ -9,6 +9,7 @@
 #include "xdg-foreign-unstable-v2-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include "shimmy_format.h"
+#include "host/shimmy_host_env.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -1167,7 +1168,7 @@ static bool connect_compositor(ShimmyLinuxWindow *w, char *err, size_t err_cap)
 {
     w->display = wl_display_connect(NULL);
     if (!w->display) {
-        const char *name = getenv("WAYLAND_DISPLAY");
+        const char *name = shimmy_host_env("WAYLAND_DISPLAY");
         shimmy_format_clip(err, err_cap, "cannot connect to compositor socket %s: %s", (name && name[0]) ? name : "wayland-0",
                            strerror(errno));
         return false;

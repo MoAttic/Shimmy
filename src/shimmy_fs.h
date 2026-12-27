@@ -17,6 +17,7 @@
 #define SHIMMY_SEP_STR "/"
 #endif
 
+/** What a path names. */
 typedef enum {
     SHIMMY_FS_ABSENT,
     SHIMMY_FS_FILE,
@@ -27,7 +28,7 @@ typedef enum {
 /* The callback of a folder listing answers false to stop. A link is never listed as a folder. */
 typedef bool (*ShimmyFsEntryFn)(const char *name, bool is_dir, void *userdata);
 
-/* The calls a file system answers. No path is NULL. */
+/** The calls a file system answers. No path is NULL. */
 typedef struct {
     /* What path itself names. A link is not followed. */
     ShimmyFsKind (*kind)(const char *path);

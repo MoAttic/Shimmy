@@ -3,6 +3,7 @@
 #include "shimmy/desktop.h"
 #include "shimmy_fs.h"
 #include "shimmy_format.h"
+#include "host/shimmy_host_env.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,14 +60,14 @@ void shimmy_paths_env_current(ShimmyPathEnv *env)
         return;
     }
     memset(env, 0, sizeof *env);
-    env->launcher_data = getenv("RECOMPLAUNCHER_DATA");
-    env->launcher = getenv("RECOMPLAUNCHER");
+    env->launcher_data = shimmy_host_env("RECOMPLAUNCHER_DATA");
+    env->launcher = shimmy_host_env("RECOMPLAUNCHER");
 #if defined(_WIN32)
-    env->local_app_data = getenv("LOCALAPPDATA");
+    env->local_app_data = shimmy_host_env("LOCALAPPDATA");
 #else
-    env->home = getenv("HOME");
-    env->xdg_data_home = getenv("XDG_DATA_HOME");
-    env->xdg_state_home = getenv("XDG_STATE_HOME");
+    env->home = shimmy_host_env("HOME");
+    env->xdg_data_home = shimmy_host_env("XDG_DATA_HOME");
+    env->xdg_state_home = shimmy_host_env("XDG_STATE_HOME");
 #endif
 }
 
@@ -100,7 +101,7 @@ bool shimmy_launcher_managed_with(const ShimmyPathEnv *env)
 
 bool shimmy_launcher_managed(void)
 {
-    return shimmy_launcher_managed_value(getenv("RECOMPLAUNCHER"));
+    return shimmy_launcher_managed_value(shimmy_host_env("RECOMPLAUNCHER"));
 }
 
 /** Sets user_dir to root with trailing separators stripped and crash_dir beneath it. */
