@@ -11,6 +11,11 @@
 #include <string.h>
 #include <unistd.h>
 
+/** Buffer sizes for the causes of failed backends. */
+enum { CAUSES_BYTES = 2048, CAUSE_BYTES = 1024, LINE_BYTES = 1100, RUN_CAUSE_BYTES = 2304 };
+
+static const char k_named_cause[] = "%s: %s";
+
 bool shimmy_linux_notify_pipe(int fds[2])
 {
     if (pipe(fds) != 0) {
@@ -25,6 +30,7 @@ bool shimmy_linux_notify_pipe(int fds[2])
     return true;
 }
 
+/** Appends one line to the collected causes. */
 static void append_err(char *err, size_t err_cap, const char *line)
 {
     if (!err || err_cap == 0) {
@@ -37,6 +43,7 @@ static void append_err(char *err, size_t err_cap, const char *line)
     shimmy_format_clip(err + used, err_cap - used, "%s%s", used ? "\n" : "", line);
 }
 
+/** Answers the built in Wayland backend. */
 static const ShimmyLinuxBackend *acquire_wayland(void *ctx, char *err, size_t err_cap)
 {
     (void)ctx;
@@ -45,17 +52,20 @@ static const ShimmyLinuxBackend *acquire_wayland(void *ctx, char *err, size_t er
     return shimmy_linux_wayland_backend();
 }
 
+/** Has nothing to release. */
 static void release_wayland(void *ctx)
 {
     (void)ctx;
 }
 
+/** Loads libX11 and answers its backend. */
 static const ShimmyLinuxBackend *acquire_x11(void *ctx, char *err, size_t err_cap)
 {
     (void)ctx;
     return shimmy_linux_x11_acquire(SHIMMY_LINUX_X11_SONAME, err, err_cap);
 }
 
+/** Closes the libX11 that was loaded. */
 static void release_x11(void *ctx)
 {
     (void)ctx;
@@ -78,6 +88,7 @@ size_t shimmy_linux_default_candidates(ShimmyLinuxBackendCandidate *out, size_t 
     return SHIMMY_LINUX_MAX_CANDIDATES;
 }
 
+/** Adapts the wizard session to the candidate loop. */
 static int run_wizard_session(void *ctx, const ShimmyLinuxBackend *be, bool *opened, char *err, size_t err_cap)
 {
     return shimmy_linux_session_run((const ShimmyGameDescriptor *)ctx, be, opened, err, err_cap);
@@ -100,6 +111,58 @@ int shimmy_linux_run_with(const ShimmyGameDescriptor *desc,
                                        chosen, chosen_cap, err, err_cap);
 }
 
+/** Adds why one backend did not serve. */
+static void note_cause(char *causes, size_t cap, const char *name, const char *cause)
+{
+    char line[LINE_BYTES];
+    shimmy_format_clip(line, sizeof line, k_named_cause, name, cause);
+    append_err(causes, cap, line);
+}
+
+/** What the candidates are run with and what their causes are. */
+typedef struct {
+    ShimmyLinuxSessionFn run;
+    void *ctx;
+    char causes[CAUSES_BYTES];
+    char cause[CAUSE_BYTES];
+    int rc;
+} Attempt;
+
+/** Runs one candidate. True when its window opened, which ends the search. */
+static bool try_candidate(const ShimmyLinuxBackendCandidate *c, Attempt *a)
+{
+    a->cause[0] = '\0';
+    const ShimmyLinuxBackend *be = c->acquire(c->ctx, a->cause, sizeof a->cause);
+    if (!be) {
+        note_cause(a->causes, sizeof a->causes, c->name, a->cause[0] ? a->cause : "unavailable");
+        return false;
+    }
+    bool opened = false;
+    a->rc = a->run(a->ctx, be, &opened, a->cause, sizeof a->cause);
+    c->release(c->ctx);
+    if (!opened) {
+        note_cause(a->causes, sizeof a->causes, c->name, a->cause[0] ? a->cause : "window did not open");
+        return false;
+    }
+    return true;
+}
+
+/** Empties a text the caller may not have given. */
+static void clear_text(char *text, size_t cap)
+{
+    if (text && cap) {
+        text[0] = '\0';
+    }
+}
+
+/** Says which backends were passed over before the one that runs. */
+static void announce_fallback(const char *name, const char *causes)
+{
+    if (causes[0]) {
+        (void)fprintf(stderr, "using the %s backend after:\n%s\n", name, causes);
+    }
+}
+
 int shimmy_linux_run_candidates(const ShimmyLinuxBackendCandidate *candidates,
                                 size_t candidate_count,
                                 ShimmyLinuxSessionFn run,
@@ -109,51 +172,33 @@ int shimmy_linux_run_candidates(const ShimmyLinuxBackendCandidate *candidates,
                                 char *err,
                                 size_t err_cap)
 {
-    if (chosen && chosen_cap) {
-        chosen[0] = '\0';
-    }
-    if (err && err_cap) {
-        err[0] = '\0';
-    }
-    char causes[2048];
-    causes[0] = '\0';
+    clear_text(chosen, chosen_cap);
+    clear_text(err, err_cap);
+    Attempt a;
+    a.run = run;
+    a.ctx = ctx;
+    a.causes[0] = '\0';
 
     for (size_t i = 0; i < candidate_count; ++i) {
         const ShimmyLinuxBackendCandidate *c = &candidates[i];
-        char cause[1024];
-        char line[1100];
-        cause[0] = '\0';
-        const ShimmyLinuxBackend *be = c->acquire(c->ctx, cause, sizeof cause);
-        if (!be) {
-            shimmy_format_clip(line, sizeof line, "%s: %s", c->name, cause[0] ? cause : "unavailable");
-            append_err(causes, sizeof causes, line);
+        if (!try_candidate(c, &a)) {
             continue;
         }
-        bool opened = false;
-        int rc = run(ctx, be, &opened, cause, sizeof cause);
-        c->release(c->ctx);
-        if (!opened) {
-            shimmy_format_clip(line, sizeof line, "%s: %s", c->name, cause[0] ? cause : "window did not open");
-            append_err(causes, sizeof causes, line);
-            continue;
-        }
-        if (causes[0]) {
-            (void)fprintf(stderr, "using the %s backend after:\n%s\n", c->name, causes);
-        }
+        announce_fallback(c->name, a.causes);
         if (chosen && chosen_cap) {
             shimmy_format_clip(chosen, chosen_cap, "%s", c->name);
         }
-        if (rc != 0 && err && err_cap) {
-            shimmy_format_clip(err, err_cap, "%s: %s", c->name, cause);
+        if (a.rc != 0 && err && err_cap) {
+            shimmy_format_clip(err, err_cap, k_named_cause, c->name, a.cause);
         }
-        return rc;
+        return a.rc;
     }
 
     if (err && err_cap) {
         shimmy_format_clip(err, err_cap,
                            "no display backend could start.\n%s\n"
                            "Fix: run inside a Wayland session, or an X11 session with " SHIMMY_LINUX_X11_SONAME " installed.",
-                           causes[0] ? causes : "no backend is configured");
+                           a.causes[0] ? a.causes : "no backend is configured");
     }
     return 1;
 }
@@ -165,7 +210,7 @@ int shimmy_run_gui(const ShimmyGameDescriptor *desc)
     }
     ShimmyLinuxBackendCandidate cands[SHIMMY_LINUX_MAX_CANDIDATES];
     size_t n = shimmy_linux_default_candidates(cands, SHIMMY_LINUX_MAX_CANDIDATES);
-    char err[2304];
+    char err[RUN_CAUSE_BYTES];
     int rc = shimmy_linux_run_with(desc, cands, n, NULL, 0, err, sizeof err);
     if (rc != 0 && err[0]) {
         (void)fprintf(stderr, "%s\n", err);

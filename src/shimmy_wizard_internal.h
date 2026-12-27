@@ -11,11 +11,11 @@ extern "C" {
 
 typedef int (*ShimmyRunGuiFn)(const ShimmyGameDescriptor *desc);
 
-/* The seam behind the GUI route of shimmy_installer_main. Tests install a fake so no window opens.
+/** The seam behind the GUI route of shimmy_installer_main. Tests install a fake so no window opens.
  * NULL restores shimmy_run_gui. */
 void shimmy_installer_set_gui_runner(ShimmyRunGuiFn run_gui);
 
-/* Copies the state a worker thread works on into the state a window shows. The window owns the
+/** Copies the state a worker thread works on into the state a window shows. The window owns the
  * launch checkbox, so that one stays. The caller holds the lock that guards work. */
 void shimmy_wizard_publish(ShimmyWizardState *view, const ShimmyWizardState *work);
 

@@ -22,7 +22,7 @@ void shimmy_linux_x11_release(void);
 /* Runs one session on an acquired backend. Sets *opened when a window opened. */
 typedef int (*ShimmyLinuxSessionFn)(void *ctx, const ShimmyLinuxBackend *be, bool *opened, char *err, size_t err_cap);
 
-/* Tries each candidate in order until one opens a window, then answers that session's exit code.
+/** Tries each candidate in order until one opens a window, then answers that session's exit code.
  * Answers 1 with every cause in err when none could open. */
 int shimmy_linux_run_candidates(const ShimmyLinuxBackendCandidate *candidates,
                                 size_t candidate_count,
@@ -61,7 +61,7 @@ void shimmy_linux_set_opener(ShimmyLinuxOpenFn opener);
  * SIGPIPE here and a reader that stalls costs at most timeout_ms. Answers whether all of it went out. */
 bool shimmy_linux_write_pipe(int fd, const char *text, size_t size, int timeout_ms);
 
-/* Opens a pipe whose ends never block and close on exec, the way a window loop is woken. */
+/** Opens a pipe whose ends never block and close on exec, the way a window loop is woken. */
 bool shimmy_linux_notify_pipe(int fds[2]);
 
 #endif

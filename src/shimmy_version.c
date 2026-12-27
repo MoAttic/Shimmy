@@ -3,20 +3,25 @@
 #include "shimmy/desktop.h"
 
 #include <ctype.h>
-#include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
+/** Buffer sizes and the base of version numbers. */
+enum { PRERELEASE_BYTES = 64, VERSION_BYTES = 128, DECIMAL = 10 };
+
+/** The parts of one version string. */
 typedef struct {
-    unsigned long major;
-    unsigned long minor;
-    unsigned long patch;
-    unsigned long commits;
+    uint64_t major;
+    uint64_t minor;
+    uint64_t patch;
+    uint64_t commits;
     bool has_prerelease;
-    char prerelease[64];
+    char prerelease[PRERELEASE_BYTES];
     bool valid;
 } ParsedVersion;
 
+/** Copies src without the space around it. */
 static void trim_copy(const char *src, char *dst, size_t dst_cap)
 {
     if (!dst || dst_cap == 0) {
@@ -40,24 +45,69 @@ static void trim_copy(const char *src, char *dst, size_t dst_cap)
     dst[len] = '\0';
 }
 
-static bool parse_ulong(const char **p, unsigned long *out)
+/** Reads a decimal number. False without a digit or when it does not fit. */
+static bool parse_number(const char **p, uint64_t *out)
 {
     if (!isdigit((unsigned char)**p)) {
         return false;
     }
-    unsigned long v = 0;
+    uint64_t v = 0;
     while (isdigit((unsigned char)**p)) {
         unsigned digit = (unsigned)(**p - '0');
-        if (v > (ULONG_MAX - digit) / 10ul) {
+        if (v > (UINT64_MAX - digit) / DECIMAL) {
             return false;
         }
-        v = v * 10ul + digit;
+        v = v * DECIMAL + digit;
         ++(*p);
     }
     *out = v;
     return true;
 }
 
+/** Reads "major.minor" and an optional ".patch". */
+static bool parse_core(const char **s, ParsedVersion *pv)
+{
+    if (!parse_number(s, &pv->major) || **s != '.') {
+        return false;
+    }
+    ++(*s);
+    if (!parse_number(s, &pv->minor)) {
+        return false;
+    }
+    if (**s == '.') {
+        ++(*s);
+        if (!parse_number(s, &pv->patch)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Reads the prerelease after "-" and the commit count after "+". */
+static void parse_suffix(const char *s, ParsedVersion *pv)
+{
+    if (*s == '-') {
+        ++s;
+        pv->has_prerelease = true;
+        size_t i = 0;
+        while (*s && *s != '+' && !isspace((unsigned char)*s)) {
+            if (i + 1 < sizeof pv->prerelease) {
+                pv->prerelease[i++] = *s;
+            }
+            ++s;
+        }
+        pv->prerelease[i] = '\0';
+    }
+    if (*s == '+') {
+        ++s;
+        uint64_t commits = 0;
+        if (parse_number(&s, &commits)) {
+            pv->commits = commits;
+        }
+    }
+}
+
+/** Reads a version string. valid is false when the number part is not one. */
 static ParsedVersion parse_version(const char *s)
 {
     ParsedVersion pv;
@@ -71,42 +121,15 @@ static ParsedVersion parse_version(const char *s)
     if (*s == 'v' || *s == 'V') {
         ++s;
     }
-    if (!parse_ulong(&s, &pv.major) || *s != '.') {
+    if (!parse_core(&s, &pv)) {
         return pv;
     }
-    ++s;
-    if (!parse_ulong(&s, &pv.minor)) {
-        return pv;
-    }
-    if (*s == '.') {
-        ++s;
-        if (!parse_ulong(&s, &pv.patch)) {
-            return pv;
-        }
-    }
-    if (*s == '-') {
-        ++s;
-        pv.has_prerelease = true;
-        size_t i = 0;
-        while (*s && *s != '+' && !isspace((unsigned char)*s)) {
-            if (i + 1 < sizeof pv.prerelease) {
-                pv.prerelease[i++] = *s;
-            }
-            ++s;
-        }
-        pv.prerelease[i] = '\0';
-    }
-    if (*s == '+') {
-        ++s;
-        unsigned long commits = 0;
-        if (parse_ulong(&s, &commits)) {
-            pv.commits = commits;
-        }
-    }
+    parse_suffix(s, &pv);
     pv.valid = true;
     return pv;
 }
 
+/** Tells whether an identifier is all digits. */
 static bool identifier_is_numeric(const char *s, size_t len)
 {
     if (len == 0) {
@@ -120,40 +143,64 @@ static bool identifier_is_numeric(const char *s, size_t len)
     return true;
 }
 
-/* Compares two dot-separated identifiers following SemVer 2.0 section 11. */
+/** Answers -1, 0 or 1 by the sign of c. */
+static int sign_of(int c)
+{
+    if (c < 0) {
+        return -1;
+    }
+    return c > 0 ? 1 : 0;
+}
+
+/** Orders two numbers. */
+static int order(uint64_t a, uint64_t b)
+{
+    if (a == b) {
+        return 0;
+    }
+    return a < b ? -1 : 1;
+}
+
+/** Drops the leading zeros of a numeric identifier. */
+static const char *strip_zeros(const char *s, size_t *len)
+{
+    while (*len > 1 && *s == '0') {
+        ++s;
+        --*len;
+    }
+    return s;
+}
+
+/** Orders two numeric identifiers of any length. */
+static int compare_numeric(const char *a, size_t alen, const char *b, size_t blen)
+{
+    a = strip_zeros(a, &alen);
+    b = strip_zeros(b, &blen);
+    if (alen != blen) {
+        return order(alen, blen);
+    }
+    return sign_of(memcmp(a, b, alen));
+}
+
+/** Compares two dot-separated identifiers following SemVer 2.0 section 11. */
 static int compare_identifier(const char *a, size_t alen, const char *b, size_t blen)
 {
     bool a_num = identifier_is_numeric(a, alen);
     bool b_num = identifier_is_numeric(b, blen);
     if (a_num && b_num) {
-        while (alen > 1 && *a == '0') {
-            ++a;
-            --alen;
-        }
-        while (blen > 1 && *b == '0') {
-            ++b;
-            --blen;
-        }
-        if (alen != blen) {
-            return alen < blen ? -1 : 1;
-        }
-        int c = memcmp(a, b, alen);
-        return c < 0 ? -1 : (c > 0 ? 1 : 0);
+        return compare_numeric(a, alen, b, blen);
     }
     if (a_num != b_num) {
         return a_num ? -1 : 1;
     }
-    size_t n = alen < blen ? alen : blen;
-    int c = memcmp(a, b, n);
+    int c = memcmp(a, b, alen < blen ? alen : blen);
     if (c != 0) {
-        return c < 0 ? -1 : 1;
+        return sign_of(c);
     }
-    if (alen != blen) {
-        return alen < blen ? -1 : 1;
-    }
-    return 0;
+    return order(alen, blen);
 }
 
+/** Orders two prerelease strings. */
 static int compare_prerelease(const char *a, const char *b)
 {
     for (;;) {
@@ -179,36 +226,42 @@ static int compare_prerelease(const char *a, const char *b)
     }
 }
 
+/** Orders the number parts. */
+static int compare_core(const ParsedVersion *a, const ParsedVersion *b)
+{
+    int c = order(a->major, b->major);
+    if (c == 0) {
+        c = order(a->minor, b->minor);
+    }
+    if (c == 0) {
+        c = order(a->patch, b->patch);
+    }
+    return c;
+}
+
+/** Orders two versions: numbers, then prerelease, then commits. */
 static int compare_parsed(const ParsedVersion *a, const ParsedVersion *b)
 {
-    if (a->major != b->major) {
-        return a->major < b->major ? -1 : 1;
-    }
-    if (a->minor != b->minor) {
-        return a->minor < b->minor ? -1 : 1;
-    }
-    if (a->patch != b->patch) {
-        return a->patch < b->patch ? -1 : 1;
+    int c = compare_core(a, b);
+    if (c != 0) {
+        return c;
     }
     if (a->has_prerelease != b->has_prerelease) {
         return a->has_prerelease ? -1 : 1;
     }
     if (a->has_prerelease) {
-        int c = compare_prerelease(a->prerelease, b->prerelease);
+        c = compare_prerelease(a->prerelease, b->prerelease);
         if (c != 0) {
             return c;
         }
     }
-    if (a->commits != b->commits) {
-        return a->commits < b->commits ? -1 : 1;
-    }
-    return 0;
+    return order(a->commits, b->commits);
 }
 
 ShimmyVersionSummary shimmy_compare_versions(const char *installed, const char *target)
 {
-    char inst_trim[128];
-    char targ_trim[128];
+    char inst_trim[VERSION_BYTES];
+    char targ_trim[VERSION_BYTES];
     trim_copy(installed, inst_trim, sizeof inst_trim);
     trim_copy(target, targ_trim, sizeof targ_trim);
 

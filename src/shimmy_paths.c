@@ -17,6 +17,12 @@
 #include <unistd.h>
 #endif
 
+#if defined(_WIN32)
+/** The longest wide path of the running program. */
+enum { MODULE_PATH_CHARS = MAX_PATH * 4 };
+#endif
+
+/** Copies a cause into err when the caller gave a buffer. */
 static void set_err(char *err, size_t cap, const char *msg)
 {
     if (err && cap) {
@@ -24,6 +30,7 @@ static void set_err(char *err, size_t cap, const char *msg)
     }
 }
 
+/** Tells whether s holds any text. */
 static bool has_text(const char *s)
 {
     return s && s[0];
@@ -37,8 +44,10 @@ const char *shimmy_install_mode_name(ShimmyInstallMode mode)
 ShimmyInstallMode shimmy_paths_detect_mode(const char *install_dir)
 {
     char marker[SHIMMY_PATHS_MAX];
-    if (has_text(install_dir) && shimmy_fs_join(marker, sizeof marker, install_dir, SHIMMY_PORTABLE_MARKER) &&
-        shimmy_fs_exists(marker) && !shimmy_fs_is_dir(marker)) {
+    if (!has_text(install_dir) || !shimmy_fs_join(marker, sizeof marker, install_dir, SHIMMY_PORTABLE_MARKER)) {
+        return SHIMMY_INSTALL_STANDARD;
+    }
+    if (shimmy_fs_exists(marker) && !shimmy_fs_is_dir(marker)) {
         return SHIMMY_INSTALL_PORTABLE;
     }
     return SHIMMY_INSTALL_STANDARD;
@@ -62,7 +71,7 @@ void shimmy_paths_env_current(ShimmyPathEnv *env)
 }
 
 #if !defined(_WIN32)
-/* XDG base directories must be absolute. A relative value is ignored per the specification. */
+/** XDG base directories must be absolute. A relative value is ignored per the specification. */
 static bool xdg_base(const char *xdg, const char *home, const char *home_rel, char *out, size_t cap)
 {
     if (has_text(xdg) && xdg[0] == '/') {
@@ -94,7 +103,7 @@ bool shimmy_launcher_managed(void)
     return shimmy_launcher_managed_value(getenv("RECOMPLAUNCHER"));
 }
 
-/* Sets user_dir to root with trailing separators stripped and crash_dir beneath it. */
+/** Sets user_dir to root with trailing separators stripped and crash_dir beneath it. */
 static bool explicit_root(const char *root, ShimmyPaths *out, char *err, size_t err_cap)
 {
     int n = snprintf(out->user_dir, sizeof out->user_dir, "%s", root);
@@ -121,6 +130,41 @@ bool shimmy_paths_resolve_with(const ShimmyGameDescriptor *desc,
     return shimmy_paths_resolve_user_with(desc, install_dir, NULL, env, out, err, err_cap);
 }
 
+/** Puts the user folder beside the game, as Portable mode does. */
+static bool portable_root(ShimmyPaths *out, char *err, size_t err_cap)
+{
+    if (!shimmy_fs_join(out->user_dir, sizeof out->user_dir, out->install_dir, SHIMMY_PORTABLE_USER_DIR) ||
+        !shimmy_fs_join(out->crash_dir, sizeof out->crash_dir, out->user_dir, SHIMMY_CRASH_DIR_NAME)) {
+        set_err(err, err_cap, "paths: portable folder path is too long");
+        return false;
+    }
+    return true;
+}
+
+/** Puts the user folder under the per user data folder of the system. */
+static bool system_root(const char *id, const ShimmyPathEnv *env, ShimmyPaths *out, char *err, size_t err_cap)
+{
+#if defined(_WIN32)
+    const char *data_base = env->local_app_data;
+    if (!has_text(data_base)) {
+        set_err(err, err_cap, "paths: LOCALAPPDATA is not set");
+        return false;
+    }
+#else
+    char data_base[SHIMMY_PATHS_MAX];
+    if (!xdg_base(env->xdg_data_home, env->home, ".local/share", data_base, sizeof data_base)) {
+        set_err(err, err_cap, "paths: neither HOME nor an absolute XDG_DATA_HOME folder is set");
+        return false;
+    }
+#endif
+    if (!shimmy_fs_join(out->user_dir, sizeof out->user_dir, data_base, id) ||
+        !shimmy_fs_join(out->crash_dir, sizeof out->crash_dir, out->user_dir, SHIMMY_CRASH_DIR_NAME)) {
+        set_err(err, err_cap, "paths: user data path is too long");
+        return false;
+    }
+    return true;
+}
+
 bool shimmy_paths_resolve_user_with(const ShimmyGameDescriptor *desc,
                                     const char *install_dir,
                                     const char *user_dir_override,
@@ -129,7 +173,9 @@ bool shimmy_paths_resolve_user_with(const ShimmyGameDescriptor *desc,
                                     char *err,
                                     size_t err_cap)
 {
-    if (!desc || !has_text(desc->id) || !has_text(install_dir) || !env || !out) {
+    bool named = desc && has_text(desc->id);
+    bool given = has_text(install_dir) && env && out;
+    if (!named || !given) {
         set_err(err, err_cap, "paths: missing descriptor id, install folder or environment");
         return false;
     }
@@ -149,41 +195,11 @@ bool shimmy_paths_resolve_user_with(const ShimmyGameDescriptor *desc,
         out->source = SHIMMY_USER_ROOT_LAUNCHER;
         return explicit_root(env->launcher_data, out, err, err_cap);
     }
-
     if (out->mode == SHIMMY_INSTALL_PORTABLE) {
         out->source = SHIMMY_USER_ROOT_PORTABLE;
-        if (!shimmy_fs_join(out->user_dir, sizeof out->user_dir, out->install_dir, SHIMMY_PORTABLE_USER_DIR) ||
-            !shimmy_fs_join(out->crash_dir, sizeof out->crash_dir, out->user_dir, SHIMMY_CRASH_DIR_NAME)) {
-            set_err(err, err_cap, "paths: portable folder path is too long");
-            return false;
-        }
-        return true;
+        return portable_root(out, err, err_cap);
     }
-
-#if defined(_WIN32)
-    if (!has_text(env->local_app_data)) {
-        set_err(err, err_cap, "paths: LOCALAPPDATA is not set");
-        return false;
-    }
-    if (!shimmy_fs_join(out->user_dir, sizeof out->user_dir, env->local_app_data, desc->id) ||
-        !shimmy_fs_join(out->crash_dir, sizeof out->crash_dir, out->user_dir, SHIMMY_CRASH_DIR_NAME)) {
-        set_err(err, err_cap, "paths: user data path is too long");
-        return false;
-    }
-    return true;
-#else
-    char data_base[SHIMMY_PATHS_MAX];
-    if (!xdg_base(env->xdg_data_home, env->home, ".local/share", data_base, sizeof data_base)) {
-        set_err(err, err_cap, "paths: neither HOME nor an absolute XDG_DATA_HOME folder is set");
-        return false;
-    }
-    if (!shimmy_fs_join(out->user_dir, sizeof out->user_dir, data_base, desc->id) ||
-        !shimmy_fs_join(out->crash_dir, sizeof out->crash_dir, out->user_dir, SHIMMY_CRASH_DIR_NAME)) {
-        set_err(err, err_cap, "paths: user data path is too long");
-        return false;
-    }
-    return true;
-#endif
+    return system_root(desc->id, env, out, err, err_cap);
 }
 
 bool shimmy_paths_binary_path(char *out, size_t out_cap)
@@ -192,10 +208,11 @@ bool shimmy_paths_binary_path(char *out, size_t out_cap)
         return false;
     }
 #if defined(_WIN32)
-    wchar_t w[MAX_PATH * 4];
-    DWORD n = GetModuleFileNameW(NULL, w, MAX_PATH * 4);
-    if (n == 0 || n >= MAX_PATH * 4)
+    wchar_t w[MODULE_PATH_CHARS];
+    DWORD n = GetModuleFileNameW(NULL, w, MODULE_PATH_CHARS);
+    if (n == 0 || n >= MODULE_PATH_CHARS) {
         return false;
+    }
     return WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)out_cap, NULL, NULL) > 0;
 #else
     ssize_t n = readlink("/proc/self/exe", out, out_cap - 1);
@@ -215,8 +232,10 @@ bool shimmy_paths_binary_dir(char *out, size_t out_cap)
     char *slash = strrchr(out, '/');
 #if defined(_WIN32)
     char *bslash = strrchr(out, '\\');
-    if (!slash || (bslash && bslash > slash))
+    bool later = bslash && slash && bslash > slash;
+    if (!slash || later) {
         slash = bslash;
+    }
 #endif
     if (!slash) {
         return false;

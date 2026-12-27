@@ -66,26 +66,26 @@ typedef struct {
     ShimmyUserRootSource source;        /* The rule that chose user_dir. */
 } ShimmyPaths;
 
-/* Answers true when value names an external launcher: set, not empty and not "0". */
+/** Answers true when value names an external launcher: set, not empty and not "0". */
 bool shimmy_launcher_managed_value(const char *value);
 
-/* Answers true when env.launcher names an external launcher. NULL env answers false. */
+/** Answers true when env.launcher names an external launcher. NULL env answers false. */
 bool shimmy_launcher_managed_with(const ShimmyPathEnv *env);
 
-/* Answers true when the process runs under an external launcher (RECOMPLAUNCHER).
+/** Answers true when the process runs under an external launcher (RECOMPLAUNCHER).
  * Games skip their built in update check when this answers true. */
 bool shimmy_launcher_managed(void);
 
-/* Answers the display name of a mode: "Standard" or "Portable". */
+/** Answers the display name of a mode: "Standard" or "Portable". */
 const char *shimmy_install_mode_name(ShimmyInstallMode mode);
 
-/* Answers PORTABLE when install_dir holds portable.txt, else STANDARD. */
+/** Answers PORTABLE when install_dir holds portable.txt, else STANDARD. */
 ShimmyInstallMode shimmy_paths_detect_mode(const char *install_dir);
 
-/* Fills env from the running process. The strings stay owned by the process environment. */
+/** Fills env from the running process. The strings stay owned by the process environment. */
 void shimmy_paths_env_current(ShimmyPathEnv *env);
 
-/* Resolves every path for the game whose binary sits in install_dir.
+/** Resolves every path for the game whose binary sits in install_dir.
  *  PORTABLE: user_dir = <install_dir>/user, crash_dir = <install_dir>/user/crashes.
  *  STANDARD on Linux: user_dir = <XDG_DATA_HOME or HOME/.local/share>/<id>,
  *                     crash_dir = <XDG_STATE_HOME or HOME/.local/state>/<id>/crashes.
@@ -98,7 +98,7 @@ bool shimmy_paths_resolve_with(const ShimmyGameDescriptor *desc,
                                char *err,
                                size_t err_cap);
 
-/* Like shimmy_paths_resolve_with, with the user root chosen in this order:
+/** Like shimmy_paths_resolve_with, with the user root chosen in this order:
  *  1. user_dir_override when not empty (the command line choice),
  *  2. env->launcher_data when not empty,
  *  3. portable.txt beside the binary,
@@ -113,7 +113,7 @@ bool shimmy_paths_resolve_user_with(const ShimmyGameDescriptor *desc,
                                     char *err,
                                     size_t err_cap);
 
-/* Resolves user paths for the running binary with the process environment and an optional
+/** Resolves user paths for the running binary with the process environment and an optional
  * command line user_dir override. */
 bool shimmy_paths_resolve_user(const ShimmyGameDescriptor *desc,
                                const char *user_dir_override,
@@ -121,19 +121,19 @@ bool shimmy_paths_resolve_user(const ShimmyGameDescriptor *desc,
                                char *err,
                                size_t err_cap);
 
-/* Resolves paths for the running binary with the process environment. */
+/** Resolves paths for the running binary with the process environment. */
 bool shimmy_paths_resolve(const ShimmyGameDescriptor *desc, ShimmyPaths *out, char *err, size_t err_cap);
 
-/* Writes the folder holding the running executable. */
+/** Writes the folder holding the running executable. */
 bool shimmy_paths_binary_dir(char *out, size_t out_cap);
 
-/* Writes the full path of the running executable. */
+/** Writes the full path of the running executable. */
 bool shimmy_paths_binary_path(char *out, size_t out_cap);
 
-/* Creates user_dir and crash_dir when missing. */
+/** Creates user_dir and crash_dir when missing. */
 bool shimmy_paths_ensure(const ShimmyPaths *paths, char *err, size_t err_cap);
 
-/* Writes the portable.txt marker into dir. The wizard calls this for Portable installs. */
+/** Writes the portable.txt marker into dir. The wizard calls this for Portable installs. */
 bool shimmy_paths_write_portable_marker(const char *dir, char *err, size_t err_cap);
 
 #ifdef __cplusplus

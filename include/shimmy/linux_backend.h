@@ -119,11 +119,11 @@ typedef struct {
 
 #define SHIMMY_LINUX_MAX_CANDIDATES 2
 
-/* Writes the default selection order: Wayland first, X11 second. Answers the number of
+/** Writes the default selection order: Wayland first, X11 second. Answers the number of
  * candidates written, or 0 when out_cap is below SHIMMY_LINUX_MAX_CANDIDATES. */
 size_t shimmy_linux_default_candidates(ShimmyLinuxBackendCandidate *out, size_t out_cap);
 
-/* Runs the wizard on the first candidate that acquires and opens a window. Later candidates
+/** Runs the wizard on the first candidate that acquires and opens a window. Later candidates
  * are never acquired once one opens. chosen receives the backend name that ran. Answers the
  * session exit code, or 1 with every candidate cause in err when none could start. */
 int shimmy_linux_run_with(const ShimmyGameDescriptor *desc,

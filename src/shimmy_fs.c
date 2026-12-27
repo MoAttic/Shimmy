@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/** The longest path a tree removal builds, and the length of a Windows drive root. */
+enum { CHILD_PATH_BYTES = 4096, DRIVE_ROOT_BYTES = 3 };
+
 static const ShimmyFsOps *g_ops = &shimmy_fs_system;
 
 void shimmy_fs_use(const ShimmyFsOps *ops)
@@ -16,6 +19,7 @@ void shimmy_fs_use(const ShimmyFsOps *ops)
     g_ops = ops;
 }
 
+/** Writes a cause and the path it concerns. */
 static void set_err(char *err, size_t cap, const char *what, const char *path)
 {
     if (err && cap) {
@@ -23,6 +27,7 @@ static void set_err(char *err, size_t cap, const char *what, const char *path)
     }
 }
 
+/** Tells whether c separates path parts. */
 static bool is_sep(char c)
 {
 #if defined(_WIN32)
@@ -40,8 +45,9 @@ void shimmy_fs_strip_seps(char *path)
     size_t len = strlen(path);
     while (len > 1 && is_sep(path[len - 1])) {
 #if defined(_WIN32)
-        if (len == 3 && path[1] == ':')
+        if (len == DRIVE_ROOT_BYTES && path[1] == ':') {
             break;
+        }
 #endif
         path[--len] = '\0';
     }
@@ -49,7 +55,9 @@ void shimmy_fs_strip_seps(char *path)
 
 bool shimmy_fs_join(char *out, size_t cap, const char *base, const char *leaf)
 {
-    if (!out || cap == 0 || !base || !base[0] || !leaf) {
+    bool has_room = out && cap != 0;
+    bool has_base = base && base[0];
+    if (!has_room || !has_base || !leaf) {
         return false;
     }
     while (is_sep(*leaf)) {
@@ -80,7 +88,9 @@ bool shimmy_fs_copy_path(char *out, size_t cap, const char *path)
 
 bool shimmy_fs_path_within(const char *child, const char *parent)
 {
-    if (!child || !parent || !child[0] || !parent[0]) {
+    bool has_child = child && child[0];
+    bool has_parent = parent && parent[0];
+    if (!has_child || !has_parent) {
         return false;
     }
     size_t plen = strlen(parent);
@@ -96,14 +106,17 @@ bool shimmy_fs_path_within(const char *child, const char *parent)
     }
 #endif
     char next = child[plen];
-    return next == '\0' || is_sep(next) || (plen > 0 && is_sep(parent[plen - 1]));
+    bool root = plen > 0 && is_sep(parent[plen - 1]);
+    return next == '\0' || is_sep(next) || root;
 }
 
+/** Tells whether anything is at path. */
 bool shimmy_fs_exists(const char *path)
 {
     return path && g_ops->kind(path) != SHIMMY_FS_ABSENT;
 }
 
+/** Tells whether path is a folder. */
 bool shimmy_fs_is_dir(const char *path)
 {
     return path && g_ops->is_dir(path);
@@ -119,6 +132,7 @@ bool shimmy_fs_remove_file(const char *path)
     return path && g_ops->remove_file(path);
 }
 
+/** Removes one empty folder. */
 bool shimmy_fs_remove_empty_dir(const char *path)
 {
     return path && g_ops->remove_dir(path);
@@ -134,6 +148,7 @@ bool shimmy_fs_list(const char *dir, ShimmyFsEntryFn fn, void *userdata)
     return dir && g_ops->list(dir, fn, userdata);
 }
 
+/** One folder being emptied. */
 typedef struct {
     const char *dir;
     char *err;
@@ -141,10 +156,11 @@ typedef struct {
     bool ok;
 } TreeWalk;
 
+/** Removes one name of a folder being emptied. */
 static bool remove_entry(const char *name, bool is_dir, void *userdata)
 {
     TreeWalk *t = (TreeWalk *)userdata;
-    char child[4096];
+    char child[CHILD_PATH_BYTES];
     if (!shimmy_fs_join(child, sizeof child, t->dir, name)) {
         set_err(t->err, t->err_cap, "path too long", name);
         t->ok = false;
@@ -194,6 +210,7 @@ bool shimmy_fs_remove_tree(const char *path, char *err, size_t err_cap)
     return true;
 }
 
+/** Reads text and ends it with a NUL. */
 static int64_t read_terminated(const char *path, bool tail, char *out, size_t cap)
 {
     if (!out || cap == 0) {
@@ -244,21 +261,21 @@ bool shimmy_fs_read_all(const char *path, size_t max_size, uint8_t **out, size_t
     return true;
 }
 
-static bool write_file(const char *path, const void *data, size_t len, bool executable, char *err, size_t err_cap)
+/** Records why a write failed. */
+static bool write_failed(const char *path, char *err, size_t err_cap)
 {
-    if (path && g_ops->write(path, data, len, executable)) {
-        return true;
-    }
     set_err(err, err_cap, "cannot write file", path);
     return false;
 }
 
 bool shimmy_fs_write(const char *path, const void *data, size_t len, char *err, size_t err_cap)
 {
-    return write_file(path, data, len, false, err, err_cap);
+    bool written = path && g_ops->write(path, data, len, false);
+    return written || write_failed(path, err, err_cap);
 }
 
 bool shimmy_fs_write_executable(const char *path, const void *data, size_t len, char *err, size_t err_cap)
 {
-    return write_file(path, data, len, true, err, err_cap);
+    bool written = path && g_ops->write(path, data, len, true);
+    return written || write_failed(path, err, err_cap);
 }

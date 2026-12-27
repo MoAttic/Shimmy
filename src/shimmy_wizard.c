@@ -11,6 +11,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define UNINSTALL_FLAG "--uninstall"
+
+/** Buffer sizes and exit codes of the installer entry. */
+enum { LAUNCH_CAUSE_BYTES = 256, EXIT_BAD_ARGUMENTS = 2 };
+
+static const char k_launch_failed[] = "Failed to launch game.";
+
+/** Starts a wizard for a game. */
 void shimmy_wizard_init(ShimmyWizardState *state, const ShimmyGameDescriptor *desc)
 {
     if (!state) {
@@ -29,11 +37,13 @@ void shimmy_wizard_init(ShimmyWizardState *state, const ShimmyGameDescriptor *de
     shimmy_wizard_refresh_version(state);
 }
 
+/** Ends a wizard. */
 void shimmy_wizard_destroy(ShimmyWizardState *state)
 {
     (void)state;
 }
 
+/** Names a step. */
 const char *shimmy_wizard_step_title(ShimmyWizardStep step)
 {
     switch (step) {
@@ -78,7 +88,9 @@ bool shimmy_wizard_success_text(const ShimmyWizardState *state, char *out, size_
 void shimmy_wizard_version_lines(const ShimmyWizardState *state, char *what, size_t what_cap, char *versions,
                                  size_t versions_cap)
 {
-    if (!state || !what || !what_cap || !versions || !versions_cap) {
+    bool has_what = what && what_cap;
+    bool has_versions = versions && versions_cap;
+    if (!state || !has_what || !has_versions) {
         return;
     }
     const char *label = state->version_summary.label ? state->version_summary.label : "Install";
@@ -123,6 +135,7 @@ void shimmy_wizard_publish(ShimmyWizardState *view, const ShimmyWizardState *wor
     view->launch_on_finish = launch;
 }
 
+/** Sets the install folder. */
 void shimmy_wizard_set_destination(ShimmyWizardState *state, const char *install_dir)
 {
     if (!state) {
@@ -135,6 +148,7 @@ void shimmy_wizard_set_destination(ShimmyWizardState *state, const char *install
     shimmy_wizard_refresh_version(state);
 }
 
+/** Tells whether Back applies. */
 bool shimmy_wizard_can_go_back(const ShimmyWizardState *state)
 {
     return state && state->step == SHIMMY_STEP_OPTIONS;
@@ -158,6 +172,7 @@ const char *shimmy_wizard_next_label(const ShimmyWizardState *state)
     }
 }
 
+/** Tells whether Next applies. */
 bool shimmy_wizard_can_go_next(const ShimmyWizardState *state)
 {
     if (!state) {
@@ -178,6 +193,7 @@ bool shimmy_wizard_can_go_next(const ShimmyWizardState *state)
     }
 }
 
+/** Goes one step back. */
 bool shimmy_wizard_go_back(ShimmyWizardState *state)
 {
     if (!shimmy_wizard_can_go_back(state)) {
@@ -187,6 +203,7 @@ bool shimmy_wizard_go_back(ShimmyWizardState *state)
     return true;
 }
 
+/** Goes one step on. */
 bool shimmy_wizard_go_next(ShimmyWizardState *state)
 {
     if (!shimmy_wizard_can_go_next(state)) {
@@ -219,11 +236,13 @@ bool shimmy_wizard_open_support_link(const ShimmyWizardState *state, ShimmyOpenU
 }
 
 #if defined(SHIMMY_HAS_GUI)
+/** Runs the desktop wizard. */
 static int default_run_gui(const ShimmyGameDescriptor *desc)
 {
     return shimmy_run_gui(desc);
 }
 #else
+/** Says that this build has no window. */
 static int default_run_gui(const ShimmyGameDescriptor *desc)
 {
     (void)desc;
@@ -239,49 +258,56 @@ void shimmy_installer_set_gui_runner(ShimmyRunGuiFn run_gui)
     g_run_gui = run_gui;
 }
 
+/** Tells whether an argument belongs to the uninstaller. */
 static bool is_uninstall_flag(const char *a)
 {
-    return a && (strcmp(a, "--uninstall") == 0 || strcmp(a, "--keep-user-data") == 0 ||
-                 strcmp(a, "--remove-everything") == 0 || strcmp(a, "--silent") == 0);
+    static const char *const flags[] = {UNINSTALL_FLAG, "--keep-user-data", "--remove-everything", "--silent"};
+    for (size_t i = 0; i < sizeof flags / sizeof flags[0]; ++i) {
+        if (strcmp(a, flags[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
-int shimmy_installer_main(const ShimmyGameDescriptor *desc, int argc, char **argv)
+/** What the installer command line asks for. */
+typedef struct {
+    bool version;
+    bool uninstall;
+    bool explicit_uninstall;
+} InstallerArgs;
+
+/** Reads the command line up to --version, which ends it. */
+static InstallerArgs read_args(int argc, char **argv)
 {
-    if (!desc) {
-        (void)fprintf(stderr, "installer: missing game descriptor\n");
-        return 2;
-    }
-    bool uninstall = false;
-    bool explicit_uninstall = false;
+    InstallerArgs args = {false, false, false};
     for (int i = 1; i < argc && argv; ++i) {
         if (!argv[i]) {
             continue;
         }
         if (strcmp(argv[i], "--version") == 0) {
-            printf("%s installer %s\n", shimmy_display_title(desc), desc->version ? desc->version : "");
-            return 0;
+            args.version = true;
+            break;
         }
-        if (strcmp(argv[i], "--uninstall") == 0) {
-            explicit_uninstall = true;
+        if (strcmp(argv[i], UNINSTALL_FLAG) == 0) {
+            args.explicit_uninstall = true;
         }
         if (is_uninstall_flag(argv[i])) {
-            uninstall = true;
+            args.uninstall = true;
         }
     }
-    if (!uninstall) {
-        return (g_run_gui ? g_run_gui : default_run_gui)(desc);
-    }
-    if (explicit_uninstall) {
-        return shimmy_uninstall_main(desc, argc, argv);
-    }
+    return args;
+}
 
-    /* A silent or choice flag alone still means uninstall, so --uninstall is implied. */
+/** A silent or choice flag alone still means uninstall, so --uninstall is implied. */
+static int uninstall_implied(const ShimmyGameDescriptor *desc, int argc, char **argv)
+{
     char **with_flag = (char **)calloc((size_t)argc + 2u, sizeof *with_flag);
     if (!with_flag) {
         (void)fprintf(stderr, "installer: out of memory\n");
         return 1;
     }
-    char flag[] = "--uninstall";
+    char flag[] = UNINSTALL_FLAG;
     with_flag[0] = (argc > 0 && argv[0]) ? argv[0] : flag;
     with_flag[1] = flag;
     for (int i = 1; i < argc; ++i) {
@@ -292,12 +318,40 @@ int shimmy_installer_main(const ShimmyGameDescriptor *desc, int argc, char **arg
     return rc;
 }
 
+int shimmy_installer_main(const ShimmyGameDescriptor *desc, int argc, char **argv)
+{
+    if (!desc) {
+        (void)fprintf(stderr, "installer: missing game descriptor\n");
+        return EXIT_BAD_ARGUMENTS;
+    }
+    InstallerArgs args = read_args(argc, argv);
+    if (args.version) {
+        printf("%s installer %s\n", shimmy_display_title(desc), desc->version ? desc->version : "");
+        return 0;
+    }
+    if (!args.uninstall) {
+        return (g_run_gui ? g_run_gui : default_run_gui)(desc);
+    }
+    if (args.explicit_uninstall) {
+        return shimmy_uninstall_main(desc, argc, argv);
+    }
+    return uninstall_implied(desc, argc, argv);
+}
+
+/** Records why the game did not start. */
+static bool launch_failed(ShimmyWizardState *state, const char *cause)
+{
+    shimmy_format_clip(state->error_message, sizeof state->error_message, "%s", cause[0] ? cause : k_launch_failed);
+    return false;
+}
+
 bool shimmy_wizard_launch_installed_game(ShimmyWizardState *state)
 {
-    if (!state || !state->desc || !state->install_succeeded || !state->installed_binary_path[0]) {
+    bool installed = state && state->desc && state->install_succeeded;
+    if (!installed || !state->installed_binary_path[0]) {
         return false;
     }
-    char err[256] = {0};
+    char err[LAUNCH_CAUSE_BYTES] = {0};
     if (state->desc->launch_game) {
         if (!state->desc->launch_game(state->desc,
                                       state->install_dir,
@@ -305,17 +359,13 @@ bool shimmy_wizard_launch_installed_game(ShimmyWizardState *state)
                                       err,
                                       sizeof err,
                                       state->desc->userdata)) {
-            shimmy_format_clip(state->error_message, sizeof state->error_message, "%s",
-                               err[0] ? err : "Failed to launch game.");
-            return false;
+            return launch_failed(state, err);
         }
         return true;
     }
     if (!shimmy_desktop_launch_binary(state->installed_binary_path, state->install_dir,
                                       err, sizeof err)) {
-        shimmy_format_clip(state->error_message, sizeof state->error_message, "%s",
-                           err[0] ? err : "Failed to launch game.");
-        return false;
+        return launch_failed(state, err);
     }
     return true;
 }

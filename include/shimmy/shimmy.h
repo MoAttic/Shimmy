@@ -109,24 +109,24 @@ typedef struct {
     const char *label;
 } ShimmyVersionSummary;
 
-/* Compares an installed version string (NULL or empty for fresh install) against
+/** Compares an installed version string (NULL or empty for fresh install) against
  * the target version string and returns relation, semantic color tone, and short label. */
 ShimmyVersionSummary shimmy_compare_versions(const char *installed, const char *target);
 
-/* Answers the game title shown in windows and reports, or "Game" when the descriptor has none. */
+/** Answers the game title shown in windows and reports, or "Game" when the descriptor has none. */
 const char *shimmy_display_title(const ShimmyGameDescriptor *desc);
 
-/* Answers desc->support_url when it is set and not empty, else SHIMMY_DEFAULT_SUPPORT_URL. */
+/** Answers desc->support_url when it is set and not empty, else SHIMMY_DEFAULT_SUPPORT_URL. */
 const char *shimmy_support_url(const ShimmyGameDescriptor *desc);
 
-/* Returns the compile-time host platform. */
+/** Returns the compile-time host platform. */
 ShimmyPlatform shimmy_platform_current(void);
 
-/* Launches the native 2-pane desktop GUI wizard for the current platform.
+/** Launches the native 2-pane desktop GUI wizard for the current platform.
  * Returns 0 on success or user cancel, non-zero on initialization failure. */
 int shimmy_run_gui(const ShimmyGameDescriptor *desc);
 
-/* The whole installer main(). --version prints "<title> installer <version>" and answers 0. Any
+/** The whole installer main(). --version prints "<title> installer <version>" and answers 0. Any
  * uninstall flag (--uninstall, --keep-user-data, --remove-everything, --silent) goes to
  * shimmy_uninstall_main with --uninstall implied when absent. Anything else runs shimmy_run_gui.
  * Answers the process exit code. A build without a desktop GUI answers 1 for the GUI route. */

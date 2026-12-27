@@ -52,58 +52,58 @@ typedef struct {
 /* The files of the operating system, which every program starts with. */
 extern const ShimmyFsOps shimmy_fs_system;
 
-/* Puts ops behind every helper below. Call it before a second thread runs. */
+/** Puts ops behind every helper below. Call it before a second thread runs. */
 void shimmy_fs_use(const ShimmyFsOps *ops);
 
-/* Joins base and leaf with one separator. False when the result does not fit. */
+/** Joins base and leaf with one separator. False when the result does not fit. */
 bool shimmy_fs_join(char *out, size_t cap, const char *base, const char *leaf);
 
-/* Removes trailing separators but keeps a root ("/" or "C:\"). */
+/** Removes trailing separators but keeps a root ("/" or "C:\"). */
 void shimmy_fs_strip_seps(char *path);
 
 bool shimmy_fs_exists(const char *path);
 bool shimmy_fs_is_dir(const char *path);
 
-/* Makes one folder below a parent that exists. Answers 0 when a folder is there afterwards, else an errno. */
+/** Makes one folder below a parent that exists. Answers 0 when a folder is there afterwards, else an errno. */
 int shimmy_fs_make_dir(const char *path);
 
-/* Removes one file or one empty folder. True when the path is gone afterwards. */
+/** Removes one file or one empty folder. True when the path is gone afterwards. */
 bool shimmy_fs_remove_file(const char *path);
 bool shimmy_fs_remove_empty_dir(const char *path);
 
-/* Removes path and everything under it. Symbolic links are removed, never followed.
+/** Removes path and everything under it. Symbolic links are removed, never followed.
  * True when path is gone afterwards or never existed. */
 bool shimmy_fs_remove_tree(const char *path, char *err, size_t err_cap);
 
-/* Reads up to cap bytes from the start of path into out. Answers the byte count or -1. */
+/** Reads up to cap bytes from the start of path into out. Answers the byte count or -1. */
 int64_t shimmy_fs_read_head(const char *path, void *out, size_t cap);
 
-/* Reads up to cap - 1 bytes into out and NUL terminates. Answers the byte count or -1. */
+/** Reads up to cap - 1 bytes into out and NUL terminates. Answers the byte count or -1. */
 int64_t shimmy_fs_read_text(const char *path, char *out, size_t cap);
 
-/* Reads a whole file of 1 to max_size bytes into *out, which the caller frees with free().
+/** Reads a whole file of 1 to max_size bytes into *out, which the caller frees with free().
  * Answers false with *out NULL when the file is missing, empty, larger or unreadable. */
 bool shimmy_fs_read_all(const char *path, size_t max_size, uint8_t **out, size_t *out_size);
 
-/* Reads the last tail_cap - 1 bytes of path. Answers the byte count or -1. */
+/** Reads the last tail_cap - 1 bytes of path. Answers the byte count or -1. */
 int64_t shimmy_fs_read_tail(const char *path, char *out, size_t tail_cap);
 
-/* Writes len bytes to path, replacing it. */
+/** Writes len bytes to path, replacing it. */
 bool shimmy_fs_write(const char *path, const void *data, size_t len, char *err, size_t err_cap);
 
-/* The same for a file that a player may start, which is executable on Linux. */
+/** The same for a file that a player may start, which is executable on Linux. */
 bool shimmy_fs_write_executable(const char *path, const void *data, size_t len, char *err, size_t err_cap);
 
-/* Copies path into out. False, with out empty, when it does not fit: a cut path names another file. */
+/** Copies path into out. False, with out empty, when it does not fit: a cut path names another file. */
 bool shimmy_fs_copy_path(char *out, size_t cap, const char *path);
 
-/* Moves src to dst on one volume. */
+/** Moves src to dst on one volume. */
 bool shimmy_fs_rename(const char *src, const char *dst);
 
-/* True when child equals parent or lies under it. Both must be absolute and clean. */
+/** True when child equals parent or lies under it. Both must be absolute and clean. */
 bool shimmy_fs_path_within(const char *child, const char *parent);
 
-/* Lists the names inside dir. A missing dir lists nothing and answers true. Answers false when dir
+/** Lists the names inside dir. A missing dir lists nothing and answers true. Answers false when dir
  * cannot be opened or cannot be read to its end. */
 bool shimmy_fs_list(const char *dir, ShimmyFsEntryFn fn, void *userdata);
 
