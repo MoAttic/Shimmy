@@ -788,7 +788,7 @@ static bool string_escape(char letter, char *out)
 
 /** Layer 1: Desktop Entry string escapes. Unknown escapes pass through for layer 2. False when the
  * result does not fit. */
-static bool unescape_entry(const char *exec, char *out, size_t cap)
+static bool unescape_entry(const char *exec, char *out, size_t cap, size_t *len)
 {
     size_t n = 0;
     for (size_t i = 0; exec[i]; ++i) {
@@ -810,6 +810,7 @@ static bool unescape_entry(const char *exec, char *out, size_t cap)
         out[n++] = c;
     }
     out[n] = '\0';
+    *len = n;
     return true;
 }
 
@@ -837,9 +838,8 @@ static const char *quoted_char(const char *text, size_t *i, char *out)
 }
 
 /** Layer 2: the quoting rule for one double quoted argument. */
-static bool unquote(const char *text, char *out, size_t out_cap, Err err)
+static bool unquote(const char *text, size_t n, char *out, size_t out_cap, Err err)
 {
-    size_t n = strlen(text);
     size_t j = 0;
     bool closed = false;
     for (size_t i = 1; i < n; ++i) {
@@ -872,13 +872,14 @@ static bool decode_quoted_exec(const char *exec, char *out, size_t out_cap, char
 {
     Err why = {err, err_cap};
     char unescaped[EXEC_TEXT_BYTES];
-    if (!unescape_entry(exec, unescaped, sizeof unescaped)) {
+    size_t n = 0;
+    if (!unescape_entry(exec, unescaped, sizeof unescaped, &n)) {
         return refuse(why, PATH_TOO_LONG);
     }
     if (has_control(unescaped)) {
         return refuse(why, "shortcut Exec contains control characters");
     }
-    if (!unquote(unescaped, out, out_cap, why)) {
+    if (!unquote(unescaped, n, out, out_cap, why)) {
         return false;
     }
     return check_exec_path_text(out, true, err, err_cap);
