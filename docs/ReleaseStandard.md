@@ -34,13 +34,4 @@ The release notes show one row per file, so both kinds sit in the same scan tabl
 - **release.hotkey:** no source binds the F1 key or the L1 plus R1 pair as a host hotkey.
 - **release.ui-leak:** no string a player reads names an internal toolkit.
 
-## Packs
-
-These rules apply to a tree with a `packs/` folder, an install manifest or a pack schema.
-
-- **release.install-manifest:** an `install-manifest` file sets `pack_schema_version`, and a source reads it.
-- **release.pack-edition:** each pack under `packs/` has a manifest with an `edition` key.
-- **release.user-bucket:** the manifest names the `user_bucket`, and nothing removes it.
-- **release.legacy-fallback:** no source or packaging text about packs holds a legacy, fallback or compat path.
-
 The command prints one line per finding. It exits 0 when clean, 1 with findings and 2 when the tree cannot be read.

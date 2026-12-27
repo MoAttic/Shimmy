@@ -29,7 +29,6 @@ typedef struct {
     size_t findings;
     bool failed; /* A read or an allocation failed, so the answer is not complete. */
     StandardList files; /* Paths below root with forward slashes, sorted. */
-    StandardText packaging; /* The text of every packaging script. */
 } StandardRun;
 
 /** Reports one broken rule and counts it. */
@@ -69,32 +68,17 @@ const char *shimmy_standard_find_ci(const char *text, const char *needle);
 /** Tells whether the len bytes at p stand alone between characters that are no identifier. */
 bool shimmy_standard_alone(const char *text, const char *p, size_t len);
 
-/** The kind of value a manifest key must hold. */
-typedef enum { STANDARD_VALUE_NUMBER, STANDARD_VALUE_ANY, STANDARD_VALUE_WORD } StandardValue;
-
-/** Tells whether text assigns a value of that kind to key. With first_on_line the key opens its line. */
-bool shimmy_standard_has_key(const char *text, const char *key, StandardValue value, bool first_on_line);
-
 /** Tells whether lower case workflow text runs a YARA-X scan. */
 bool shimmy_standard_has_scan(const char *lowered);
 
-/** Tells whether one line removes the user folder. */
-bool shimmy_standard_destroys_user(const char *line, size_t len);
-
 /** Returns the length of a banned host hotkey that starts at p, or 0. */
 size_t shimmy_standard_hotkey(const char *text, const char *p);
-
-/** Returns the length of the legacy path word that starts at p, or 0. */
-size_t shimmy_standard_legacy_word(const char *text, const char *p);
 
 /** Returns the length of the string literal that opens at p, quotes included, or 0. */
 size_t shimmy_standard_literal(const char *p);
 
 /** Tells whether the body of a literal reads as a path or an identifier and as no sentence. */
 bool shimmy_standard_path_like(const char *body, size_t len);
-
-/** Checks the rules of packs, the install manifest and the user folder. */
-void shimmy_standard_packs(StandardRun *run);
 
 /** Checks the host hotkeys and the strings a player reads. */
 void shimmy_standard_ui(StandardRun *run);

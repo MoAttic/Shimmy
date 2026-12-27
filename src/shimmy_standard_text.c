@@ -55,67 +55,6 @@ bool shimmy_standard_alone(const char *text, const char *p, size_t len)
     return open && !shimmy_standard_is_word(p[len]);
 }
 
-/** Tells whether a character is a quote mark. */
-static bool is_quote(char c)
-{
-    return c == '"' || c == '\'';
-}
-
-/** Tells whether only white space and one quote stand between the line start and p. */
-static bool opens_line(const char *text, const char *p)
-{
-    if (p > text && is_quote(p[-1])) {
-        --p;
-    }
-    while (p > text && p[-1] != '\n') {
-        --p;
-        if (!is_space(*p)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-/** Steps over one quote when there is one. */
-static const char *skip_quote(const char *p)
-{
-    if (is_quote(*p)) {
-        return p + 1;
-    }
-    return p;
-}
-
-/** Tells whether a value of the wanted kind starts after an assignment sign. */
-static bool assigns(const char *p, StandardValue value)
-{
-    p = skip_space(skip_quote(p));
-    if (*p != ':' && *p != '=') {
-        return false;
-    }
-    p = skip_space(p + 1);
-    switch (value) {
-    case STANDARD_VALUE_NUMBER:
-        return isdigit((unsigned char)*p) != 0;
-    case STANDARD_VALUE_ANY:
-        return *p != '\0';
-    case STANDARD_VALUE_WORD:
-        return shimmy_standard_is_word(*skip_quote(p));
-    }
-    return false;
-}
-
-bool shimmy_standard_has_key(const char *text, const char *key, StandardValue value, bool first_on_line)
-{
-    size_t len = strlen(key);
-    for (const char *p = strstr(text, key); p; p = strstr(p + 1, key)) {
-        bool placed = !first_on_line || opens_line(text, p);
-        if (placed && assigns(p + len, value)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 bool shimmy_standard_has_scan(const char *lowered)
 {
     static const char tool[] = "yr";
@@ -126,55 +65,6 @@ bool shimmy_standard_has_scan(const char *lowered)
         const char *after = p + sizeof tool - 1;
         bool open = p == lowered || !shimmy_standard_is_word(p[-1]);
         if (open && is_space(*after) && starts_ci(skip_space(after), "scan")) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/** Returns the end of a recursive or forced rm command that starts at p, or null. */
-static const char *rm_end(const char *p, const char *end)
-{
-    if (!starts_ci(p, "rm") || !is_space(p[2])) {
-        return NULL;
-    }
-    p = skip_space(p + 2);
-    if (p >= end || *p != '-') {
-        return NULL;
-    }
-    bool destructive = false;
-    for (++p; p < end && shimmy_standard_is_word(*p); ++p) {
-        int flag = tolower((unsigned char)*p);
-        destructive = destructive || flag == 'r' || flag == 'f';
-    }
-    return destructive ? p : NULL;
-}
-
-/** Returns the end of a command that removes files and starts at p, or null. */
-static const char *remover_end(const char *p, const char *end)
-{
-    static const char *const removers[] = {"remove_all", "rmtree", "REMOVE_RECURSE", "RemoveDir", "Remove-Item"};
-    for (size_t i = 0; i < sizeof removers / sizeof removers[0]; ++i) {
-        if (starts_ci(p, removers[i])) {
-            return p + strlen(removers[i]);
-        }
-    }
-    return rm_end(p, end);
-}
-
-bool shimmy_standard_destroys_user(const char *line, size_t len)
-{
-    if (!line) {
-        return false;
-    }
-    const char *end = line + len;
-    for (const char *p = line; p < end; ++p) {
-        const char *after = remover_end(p, end);
-        if (!after) {
-            continue;
-        }
-        const char *user = shimmy_standard_find_ci(after, "user");
-        if (user && user < end) {
             return true;
         }
     }
@@ -227,18 +117,6 @@ size_t shimmy_standard_hotkey(const char *text, const char *p)
         return sizeof quoted - 1;
     }
     return pad_pair(text, p);
-}
-
-size_t shimmy_standard_legacy_word(const char *text, const char *p)
-{
-    static const char *const words[] = {"legacy", "fallback", "compat", "compatibility", "deprecated"};
-    for (size_t i = 0; i < sizeof words / sizeof words[0]; ++i) {
-        size_t len = strlen(words[i]);
-        if (starts_ci(p, words[i]) && shimmy_standard_alone(text, p, len)) {
-            return len;
-        }
-    }
-    return 0;
 }
 
 size_t shimmy_standard_literal(const char *p)

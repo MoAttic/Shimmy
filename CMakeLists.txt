@@ -284,7 +284,7 @@ include(cmake/ShimmyDesktopBundle.cmake)
 include(cmake/ShimmySDL3Wayland.cmake)
 
 # The release standard check is a build tool, so no game links it.
-add_library(shimmy_standard STATIC src/shimmy_standard.c src/shimmy_standard_text.c src/shimmy_standard_packs.c)
+add_library(shimmy_standard STATIC src/shimmy_standard.c src/shimmy_standard_text.c src/shimmy_standard_ui.c)
 target_link_libraries(shimmy_standard PUBLIC shimmy)
 shimmy_warnings(shimmy_standard)
 

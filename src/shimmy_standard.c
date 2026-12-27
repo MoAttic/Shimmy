@@ -340,19 +340,19 @@ static bool is_packaging(const char *rel)
 static void marker_rule(StandardRun *run)
 {
     StandardText one = {0};
-    shimmy_standard_append(run, &run->packaging, "", 0);
+    StandardText packaging = {0};
+    shimmy_standard_append(run, &packaging, "", 0);
     for (size_t i = 0; i < run->files.count && !run->failed; ++i) {
         if (is_packaging(run->files.items[i]) && shimmy_standard_read(run, run->files.items[i], &one)) {
-            shimmy_standard_append(run, &run->packaging, one.data, one.len);
-            shimmy_standard_append(run, &run->packaging, "\n", 1);
+            shimmy_standard_append(run, &packaging, one.data, one.len);
+            shimmy_standard_append(run, &packaging, "\n", 1);
         }
     }
     free(one.data);
-    if (run->failed) {
-        return;
-    }
-    const char *all = run->packaging.data;
-    if (!strstr(all, "portable.txt") && !strstr(all, "ShimmyPortableArchive")) {
+    bool marked = !run->failed && packaging.data &&
+                  (strstr(packaging.data, "portable.txt") || strstr(packaging.data, "ShimmyPortableArchive"));
+    free(packaging.data);
+    if (!run->failed && !marked) {
         shimmy_standard_report(run, "packaging", "release.marker",
                                "the Portable archive needs portable.txt beside the game");
     }
@@ -436,11 +436,9 @@ bool shimmy_standard_check(const char *root, ShimmyStandardFn report, void *user
         markdown_rules(&run);
     }
     if (!run.failed) {
-        shimmy_standard_packs(&run);
         shimmy_standard_ui(&run);
     }
     free(flows.data);
-    free(run.packaging.data);
     shimmy_standard_list_free(&run.files);
     *findings = run.findings;
     return !run.failed;

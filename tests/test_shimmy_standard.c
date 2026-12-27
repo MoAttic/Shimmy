@@ -86,15 +86,6 @@ static void seed(void)
     put("README.md", "# Game\n\nA game.\n");
 }
 
-/** A tree with packs that holds every rule. */
-static void seed_packs(void)
-{
-    seed();
-    put("packaging/install-manifest.json", "{\"pack_schema_version\": 3, \"user_bucket\": \"user\"}");
-    put("packs/base/pack.toml", "edition = \"us\"\n");
-    put("shim/packs.c", "int v = pack_schema_version;\n");
-}
-
 /** Frees the tree of a case. */
 static void done(void)
 {
@@ -104,9 +95,6 @@ static void done(void)
 static void clean_trees(void)
 {
     seed();
-    CHECK(run() == 0);
-    done();
-    seed_packs();
     CHECK(run() == 0);
     done();
 }
@@ -207,63 +195,6 @@ static void markdown_bounds(void)
     done();
 }
 
-static void pack_folder_alone(void)
-{
-    seed();
-    folders("packs/base/x");
-    CHECK(run() == 3);
-    CHECK(strstr(g_log, "packaging: release.install-manifest: no install-manifest file"));
-    CHECK(strstr(g_log, "src: release.install-manifest: no source reads"));
-    CHECK(strstr(g_log, "packs/base: release.pack-edition: the pack has no manifest"));
-    done();
-}
-
-static void manifest_keys(void)
-{
-    seed_packs();
-    put("packaging/install-manifest.json", "{\"user_bucket\": \"user\"}");
-    CHECK(only("install-manifest: release.install-manifest: pack_schema_version is not set"));
-    put("packaging/install-manifest.json", "{\"pack_schema_version\": 3}");
-    CHECK(only("install-manifest: release.user-bucket"));
-    done();
-}
-
-static void pack_editions(void)
-{
-    seed_packs();
-    put("packs/base/pack.toml", "name = \"base\"\n");
-    CHECK(only("packs/base: release.pack-edition: the manifest has no edition key"));
-    put("packs/base/pack.json", "{\n  \"edition\": \"us\"\n}\n");
-    CHECK(run() == 0);
-    done();
-}
-
-static void user_bucket_removal(void)
-{
-    static const char *const commands[] = {"rm -rf $PREFIX/user\n", "file(REMOVE_RECURSE ${dir}/user)\n",
-                                           "shutil.rmtree(user)\n"};
-    for (size_t i = 0; i < sizeof commands / sizeof commands[0]; ++i) {
-        seed_packs();
-        put("packaging/clean.sh", commands[i]);
-        CHECK(only("packaging:"));
-        CHECK(strstr(g_log, "release.user-bucket"));
-        done();
-    }
-}
-
-static void legacy_words(void)
-{
-    static const char *const words[] = {"legacy", "Fallback", "compat", "deprecated"};
-    for (size_t i = 0; i < sizeof words / sizeof words[0]; ++i) {
-        char source[128];
-        must_format(source, sizeof source, "int v = pack_schema_version;\n/* pack %s path */\n", words[i]);
-        seed_packs();
-        put("shim/packs.c", source);
-        CHECK(only("shim/packs.c:2: release.legacy-fallback"));
-        done();
-    }
-}
-
 static void hotkeys(void)
 {
     static const char *const lines[] = {"int k = SDLK_F1;",  "int k = GLFW_KEY_F1;", "int k = SDL_SCANCODE_F1;",
@@ -315,11 +246,6 @@ int main(void)
     marker();
     skipped_folders();
     markdown_bounds();
-    pack_folder_alone();
-    manifest_keys();
-    pack_editions();
-    user_bucket_removal();
-    legacy_words();
     hotkeys();
     toolkit_names();
     paths_and_includes_are_no_ui_strings();
