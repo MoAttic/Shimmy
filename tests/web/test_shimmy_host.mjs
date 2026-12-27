@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-/* The parts of the page host that need no page. integration/web/page_test.mjs runs the rest in a browser. */
+/* The parts of the page host that need no page. test_shimmy_page.mjs runs the rest on a fake page. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { HostError, inboxName, isolationProblems, listFiles, openGraphics, zipFiles } from "../../cmake/web/shimmy-host.mjs";

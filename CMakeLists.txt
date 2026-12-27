@@ -116,9 +116,11 @@ if(EMSCRIPTEN)
         endforeach()
         set_tests_properties(shimmy_smoke_node PROPERTIES PASS_REGULAR_EXPRESSION "SMOKE PASS")
 
-        # The host module alone on fakes, then the real bundle in a headless browser.
+        # The host module alone and on a fake page. Then the real bundle in a headless browser, for what only a browser
+        # shows: the drawing, the audio unlock and the pointer lock.
         add_test(NAME test_shimmy_host
-                 COMMAND "${SHIMMY_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/test_shimmy_host.mjs")
+                 COMMAND "${SHIMMY_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/test_shimmy_host.mjs"
+                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/test_shimmy_page.mjs")
         add_test(NAME integration_web_page
                  COMMAND "${SHIMMY_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/web/page_test.mjs"
                          "${SHIMMY_CHROMIUM}" "$<TARGET_FILE_DIR:shimmy_smoke_web>")
