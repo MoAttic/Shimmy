@@ -42,9 +42,9 @@ typedef struct {
     bool (*move)(const char *src, const char *dst);
     bool (*list)(const char *dir, ShimmyFsEntryFn fn, void *userdata);
     /* The size of a file in bytes, or -1. */
-    long (*size)(const char *path);
+    int64_t (*size)(const char *path);
     /* Reads up to cap bytes, the first ones or with tail the last ones. Answers the count or -1. */
-    long (*read)(const char *path, bool tail, void *out, size_t cap);
+    int64_t (*read)(const char *path, bool tail, void *out, size_t cap);
     /* Replaces the file. On Linux an executable file gets mode 0755. */
     bool (*write)(const char *path, const void *data, size_t len, bool executable);
 } ShimmyFsOps;
@@ -76,17 +76,17 @@ bool shimmy_fs_remove_empty_dir(const char *path);
 bool shimmy_fs_remove_tree(const char *path, char *err, size_t err_cap);
 
 /* Reads up to cap bytes from the start of path into out. Answers the byte count or -1. */
-long shimmy_fs_read_head(const char *path, void *out, size_t cap);
+int64_t shimmy_fs_read_head(const char *path, void *out, size_t cap);
 
 /* Reads up to cap - 1 bytes into out and NUL terminates. Answers the byte count or -1. */
-long shimmy_fs_read_text(const char *path, char *out, size_t cap);
+int64_t shimmy_fs_read_text(const char *path, char *out, size_t cap);
 
 /* Reads a whole file of 1 to max_size bytes into *out, which the caller frees with free().
  * Answers false with *out NULL when the file is missing, empty, larger or unreadable. */
 bool shimmy_fs_read_all(const char *path, size_t max_size, uint8_t **out, size_t *out_size);
 
 /* Reads the last tail_cap - 1 bytes of path. Answers the byte count or -1. */
-long shimmy_fs_read_tail(const char *path, char *out, size_t tail_cap);
+int64_t shimmy_fs_read_tail(const char *path, char *out, size_t tail_cap);
 
 /* Writes len bytes to path, replacing it. */
 bool shimmy_fs_write(const char *path, const void *data, size_t len, char *err, size_t err_cap);

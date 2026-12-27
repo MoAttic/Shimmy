@@ -142,14 +142,14 @@ typedef struct {
 
 /* ---- Capture ---- */
 
-/* Installs the crash capture for this process and, with PRESENT_HELPER, spawns the helper.
+/** Installs the crash capture for this process and, with PRESENT_HELPER, spawns the helper.
  * Call once, early in main, after the descriptor and crash folder are known. */
 bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_cap);
 
-/* Restores the previous handlers. The helper, if any, sees the game end and exits quietly. */
+/** Restores the previous handlers. The helper, if any, sees the game end and exits quietly. */
 void shimmy_crash_uninstall(void);
 
-/* Answers the pending record path the capture path writes for this process. Empty before install. */
+/** Answers the pending record path the capture path writes for this process. Empty before install. */
 const char *shimmy_crash_pending_path(void);
 
 /* ---- Present ---- */
@@ -162,7 +162,7 @@ int shimmy_crash_collect_pending(const ShimmyCrashConfig *cfg, ShimmyCrashBundle
  * Answers the number of crashes found. Call at the top of main with PRESENT_NEXT_START. */
 int shimmy_crash_check_pending(const ShimmyCrashConfig *cfg);
 
-/* When argv names the helper flag, runs the helper and answers its exit code. Otherwise answers
+/** When argv names the helper flag, runs the helper and answers its exit code. Otherwise answers
  * -1 at once and the game continues its normal start. cfg->present is ignored inside the helper. */
 int shimmy_crash_helper_main(int argc, char **argv, const ShimmyCrashConfig *cfg);
 
@@ -207,7 +207,7 @@ bool shimmy_crash_bundle_name(const ShimmyCrashRecord *rec, char *out, size_t ou
 
 /* ---- Crash time diagnostic helpers (pure or on-demand, zero normal runtime overhead) ---- */
 
-/* Resolves an address against a loaded module table into module+0xRVA.
+/** Resolves an address against a loaded module table into module+0xRVA.
  * Async-signal-safe: touches only its arguments. Returns true when resolved to a module. */
 bool shimmy_crash_resolve_address(uint64_t address,
                                   const ShimmyCrashModule *modules,
@@ -224,15 +224,15 @@ size_t shimmy_crash_format_registers(const ShimmyCrashRegister *regs,
                                      char *out,
                                      size_t out_cap);
 
-/* Parses Linux/Android /proc/self/maps text into executable loaded modules (base and size).
+/** Parses Linux/Android /proc/self/maps text into executable loaded modules (base and size).
  * Async-signal-safe: uses only stack storage. Returns the number of modules written. */
 size_t shimmy_crash_parse_proc_maps(const char *maps_text, ShimmyCrashModule *out, size_t max_modules);
 
-/* Captures the current thread's native stack backtrace addresses without crashing.
+/** Captures the current thread's native stack backtrace addresses without crashing.
  * Returns the number of frames written into out_addrs. */
 size_t shimmy_crash_capture_backtrace(uint64_t *out_addrs, size_t max_frames);
 
-/* Collects the current process's loaded executable and shared library modules on demand.
+/** Collects the current process's loaded executable and shared library modules on demand.
  * Returns the number of modules written into out_modules. */
 size_t shimmy_crash_collect_modules(ShimmyCrashModule *out_modules, size_t max_modules);
 

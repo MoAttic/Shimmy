@@ -335,26 +335,26 @@ static Node *find_file(const char *path)
     return n && n->kind == SHIMMY_FS_FILE ? n : NULL;
 }
 
-static long mem_size(const char *path)
+static int64_t mem_size(const char *path)
 {
     lock();
     const Node *n = find_file(path);
-    long size = n ? (long)n->len : -1;
+    int64_t size = n ? (int64_t)n->len : -1;
     unlock();
     return size;
 }
 
-static long mem_read(const char *path, bool tail, void *out, size_t cap)
+static int64_t mem_read(const char *path, bool tail, void *out, size_t cap)
 {
     lock();
     const Node *n = find_file(path);
-    long got = -1;
+    int64_t got = -1;
     if (n) {
         size_t len = n->len < cap ? n->len : cap;
         if (len > 0) {
             memcpy(out, n->data + (tail ? n->len - len : 0), len);
         }
-        got = (long)len;
+        got = (int64_t)len;
     }
     unlock();
     return got;

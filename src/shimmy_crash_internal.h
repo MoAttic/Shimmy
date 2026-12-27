@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The values the capture path knows at the moment of the crash. */
+/** The values the capture path knows at the moment of the crash. */
 typedef struct {
     int64_t time_unix;
     uint64_t thread_id;
@@ -48,15 +48,18 @@ typedef struct {
 /** Builds the static part of a record (format, game, build_commit, platform, executable, pid) at install. */
 size_t shimmy_crash_build_header(const ShimmyCrashHeader *info, char *out, size_t cap);
 
-/* Composes the full record from the prebuilt header and one capture into buf.
+/** Composes the full record from the prebuilt header and one capture into buf.
  * Async-signal-safe: no allocation, no locale, no stdio, no library call. Answers the length,
  * or 0 when buf cannot hold the mandatory core fields. Diagnostic lines truncate gracefully
  * while preserving a valid end=1 marker. */
 size_t shimmy_crash_compose_record(char *buf, size_t cap, const char *header, size_t header_len, const ShimmyCrashCapture *c);
 
-/* Streaming async-signal-safe helper used by POSIX /proc/self/maps reader. */
+/** The longest module path the map parser holds. */
+#define SHIMMY_MAPS_PATH_MAX 256
+
+/** Streaming async-signal-safe helper used by POSIX /proc/self/maps reader. */
 typedef struct {
-    char cur_path[256];
+    char cur_path[SHIMMY_MAPS_PATH_MAX];
     size_t cur_path_len;
     uint64_t cur_base;
     uint64_t cur_end;
@@ -64,15 +67,20 @@ typedef struct {
     bool cur_active;
 } ShimmyProcMapsParser;
 
+/** Where the parser puts the modules it finds. */
+typedef struct {
+    ShimmyCrashModule *out;
+    size_t max;
+    size_t *count;
+} ShimmyModuleList;
+
+/** Empties the parser. */
 void shimmy_crash_proc_maps_init(ShimmyProcMapsParser *p);
+/** Takes one line of the map. */
 void shimmy_crash_proc_maps_feed_line(ShimmyProcMapsParser *p,
                                       const char *line,
                                       size_t len,
-                                      ShimmyCrashModule *out,
-                                      size_t max_modules,
-                                      size_t *io_count);
-void shimmy_crash_proc_maps_finish(ShimmyProcMapsParser *p,
-                                   ShimmyCrashModule *out,
-                                   size_t max_modules,
-                                   size_t *io_count);
+                                      const ShimmyModuleList *list);
+/** Adds the last module once every line was fed. */
+void shimmy_crash_proc_maps_finish(ShimmyProcMapsParser *p, const ShimmyModuleList *list);
 #endif

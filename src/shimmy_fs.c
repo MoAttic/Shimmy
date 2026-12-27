@@ -194,27 +194,27 @@ bool shimmy_fs_remove_tree(const char *path, char *err, size_t err_cap)
     return true;
 }
 
-static long read_terminated(const char *path, bool tail, char *out, size_t cap)
+static int64_t read_terminated(const char *path, bool tail, char *out, size_t cap)
 {
     if (!out || cap == 0) {
         return -1;
     }
-    long n = path ? g_ops->read(path, tail, out, cap - 1) : -1;
+    int64_t n = path ? g_ops->read(path, tail, out, cap - 1) : -1;
     out[n > 0 ? n : 0] = '\0';
     return n;
 }
 
-long shimmy_fs_read_head(const char *path, void *out, size_t cap)
+int64_t shimmy_fs_read_head(const char *path, void *out, size_t cap)
 {
     return path && out && cap ? g_ops->read(path, false, out, cap) : -1;
 }
 
-long shimmy_fs_read_text(const char *path, char *out, size_t cap)
+int64_t shimmy_fs_read_text(const char *path, char *out, size_t cap)
 {
     return read_terminated(path, false, out, cap);
 }
 
-long shimmy_fs_read_tail(const char *path, char *out, size_t tail_cap)
+int64_t shimmy_fs_read_tail(const char *path, char *out, size_t tail_cap)
 {
     return read_terminated(path, true, out, tail_cap);
 }
@@ -230,8 +230,8 @@ bool shimmy_fs_read_all(const char *path, size_t max_size, uint8_t **out, size_t
     if (!path || !out || !out_size) {
         return false;
     }
-    long size = g_ops->size(path);
-    if (size <= 0 || (unsigned long)size > max_size) {
+    int64_t size = g_ops->size(path);
+    if (size <= 0 || (uint64_t)size > max_size) {
         return false;
     }
     uint8_t *buf = (uint8_t *)malloc((size_t)size);
