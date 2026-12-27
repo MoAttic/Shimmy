@@ -22,6 +22,7 @@ linux apt libdbus-1-dev
 linux apt libx11-dev
 linux apt libfreetype-dev
 linux apt libfontconfig-dev
+linux apt libsdl3-dev # headers for the runtime device tests
 
 # The Windows x86_64 cross build of cmake/Toolchain-mingw64.cmake.
 mingw64 apt cmake

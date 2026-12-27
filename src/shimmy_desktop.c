@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include "shimmy_posix.h"
 #include <unistd.h>
 #endif
 
@@ -1519,47 +1520,52 @@ enum { EXIT_CAUSE_SENT = 127, EXIT_CAUSE_LOST = 126 };
 static void launch_failed(int report_fd)
 {
     int cause = errno;
-    ssize_t sent = write(report_fd, &cause, sizeof cause);
-    _exit(sent == (ssize_t)sizeof cause ? EXIT_CAUSE_SENT : EXIT_CAUSE_LOST);
+    ssize_t sent = shimmy_posix()->write_fd(report_fd, &cause, sizeof cause);
+    shimmy_posix()->leave(sent == (ssize_t)sizeof cause ? EXIT_CAUSE_SENT : EXIT_CAUSE_LOST);
 }
 
 /** Runs in the first child: forks the game, so nobody has to reap it. */
 static void run_child(char *program, const char *working_dir, int report_fd)
 {
-    pid_t game = fork();
+    pid_t game = shimmy_posix()->fork_child();
     if (game < 0) {
         launch_failed(report_fd);
+        return;
     }
     if (game > 0) {
-        _exit(0);
+        shimmy_posix()->leave(0);
+        return;
     }
-    if (!empty_text(working_dir) && chdir(working_dir) != 0) {
+    if (!empty_text(working_dir) && shimmy_posix()->change_dir(working_dir) != 0) {
         launch_failed(report_fd);
+        return;
     }
     char *argv[2] = {program, NULL};
-    execv(program, argv);
+    shimmy_posix()->run_program(program, argv);
     launch_failed(report_fd);
 }
 
 /** Forks once both ends of the report pipe close on exec, or answers -1. */
 static pid_t fork_reporter(const int *report)
 {
-    if (fcntl(report[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(report[1], F_SETFD, FD_CLOEXEC) != 0) {
+    const ShimmyPosix *os = shimmy_posix();
+    if (os->close_on_exec(report[0]) != 0 || os->close_on_exec(report[1]) != 0) {
         return -1;
     }
-    return fork();
+    return os->fork_child();
 }
 
 /** Reads what the game end of the pipe said, reaps the first child and tells how it went. */
 static bool await_start(int report_fd, pid_t pid, char *err, size_t err_cap)
 {
+    const ShimmyPosix *os = shimmy_posix();
     int cause = 0;
     ssize_t got;
     do {
-        got = read(report_fd, &cause, sizeof cause);
+        got = os->read_fd(report_fd, &cause, sizeof cause);
     } while (got < 0 && errno == EINTR);
-    close(report_fd);
-    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
+    os->close_fd(report_fd);
+    while (os->wait_for(pid) < 0 && errno == EINTR) {
     }
     if (got == 0) {
         return true;
@@ -1572,27 +1578,30 @@ static bool await_start(int report_fd, pid_t pid, char *err, size_t err_cap)
  * reads either the cause of a failure or nothing. */
 static bool launch_platform(const char *binary_path, const char *working_dir, char *err, size_t err_cap)
 {
+    const ShimmyPosix *os = shimmy_posix();
     char program[EXEC_TEXT_BYTES];
     if (!shimmy_format(program, sizeof program, "%s", binary_path)) {
         set_err(err, err_cap, "the game binary path is too long");
         return false;
     }
     int report[2];
-    if (pipe(report) != 0) {
+    if (os->open_pipe(report) != 0) {
         set_err(err, err_cap, strerror(errno));
         return false;
     }
     pid_t pid = fork_reporter(report);
     if (pid < 0) {
         set_err(err, err_cap, strerror(errno));
-        close(report[0]);
-        close(report[1]);
+        os->close_fd(report[0]);
+        os->close_fd(report[1]);
         return false;
     }
     if (pid == 0) {
+        /* A child never returns from here on a real system. */
         run_child(program, working_dir, report[1]);
+        return false;
     }
-    close(report[1]);
+    os->close_fd(report[1]);
     return await_start(report[0], pid, err, err_cap);
 }
 #endif

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* Crash record composition, parsing, report formatting, issue links, bundle collection and the
- * explicit headless flag. integration/test_crash.c captures real crashes. */
+ * explicit headless flag. test_shimmy_crash_posix.c covers the POSIX capture. */
 #include "shimmy/crash.h"
 #include "shimmy/desktop.h"
 #include "memfs.h"

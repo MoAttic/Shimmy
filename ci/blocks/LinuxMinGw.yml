@@ -15,7 +15,7 @@
       - name: Install Linux and MinGW dependencies
         run: |
           apt-get install -y --no-install-recommends cmake make gcc libc6-dev pkgconf libwayland-dev libwayland-bin \
-            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev \
+            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev libsdl3-dev \
             gcc-mingw-w64-x86-64
       - name: Configure, build, and test Linux
         run: |

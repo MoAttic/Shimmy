@@ -2,6 +2,7 @@
 
 #include "shimmy/runtime/config.h"
 #include "shimmy_format.h"
+#include "disk.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -9,9 +10,6 @@
 #include <errno.h>
 #include <math.h>
 #include <float.h>
-#ifdef _WIN32
-#include <windows.h>
-#endif
 
 /** Fixed sizes and bounds of the settings file format. */
 enum {
@@ -177,7 +175,7 @@ bool shimmy_config_save(FILE *file, const ShimmySetting *settings, size_t count)
 }
 
 bool shimmy_config_load_path(const char *path, ShimmySetting *settings, size_t count) {
-    FILE *file = path ? fopen(path, "rb") : NULL;
+    FILE *file = path ? shimmy_runtime_disk()->open_stream(path, "rb") : NULL;
     if (!file) {
         return false;
     }
@@ -194,19 +192,15 @@ bool shimmy_config_save_path(const char *path, const ShimmySetting *settings, si
     if (!shimmy_format(temp, sizeof temp, "%s.tmp", path)) {
         return false;
     }
-    FILE *file = fopen(temp, "wb");
+    FILE *file = shimmy_runtime_disk()->open_stream(temp, "wb");
     if (!file) {
         return false;
     }
     bool ok = shimmy_config_save(file, settings, count);
     ok = fclose(file) == 0 && ok;
     /* One step puts the new file in place, so path holds the old or the new settings at any time. */
-#ifdef _WIN32
-    ok = ok && MoveFileExA(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-#else
-    ok = ok && rename(temp, path) == 0;
-#endif
-    if (!ok && remove(temp) != 0) {
+    ok = ok && shimmy_runtime_disk()->replace(temp, path);
+    if (!ok && !shimmy_runtime_disk()->discard(temp)) {
         (void)fprintf(stderr, "shimmy: cannot remove the unfinished settings file %s\n", temp);
     }
     return ok;

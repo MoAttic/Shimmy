@@ -14,6 +14,7 @@
 #include "shimmy_crash_internal.h"
 #include "shimmy_fs.h"
 #include "shimmy_format.h"
+#include "shimmy_posix.h"
 #include "host/shimmy_host_env.h"
 
 #include <errno.h>
@@ -27,9 +28,6 @@
 #define SHIMMY_HAS_POSIX_SPAWN 1
 #else
 #define SHIMMY_HAS_POSIX_SPAWN 0
-#endif
-#if SHIMMY_HAS_POSIX_SPAWN
-#include <spawn.h>
 #endif
 #include <stdatomic.h>
 #include <stdio.h>
@@ -85,7 +83,6 @@ enum {
     HEX_SHIFT_BITS = 4,
     HEX_LETTER_BASE = 10,
     LOWEST_STACK_ADDRESS = 4096,
-    RECORD_MODE = 0600,
     SIGNAL_EXIT_BASE = 128,
     FD_ARG_BYTES = 16,
     PID_ARG_BYTES = 24,
@@ -288,7 +285,7 @@ static ssize_t read_retry(int fd, char *chunk, size_t cap)
 {
     ssize_t r;
     do {
-        r = read(fd, chunk, cap);
+        r = shimmy_posix()->read_fd(fd, chunk, cap);
     } while (r < 0 && errno == EINTR);
     return r;
 }
@@ -335,7 +332,7 @@ size_t shimmy_crash_collect_modules(ShimmyCrashModule *out_modules, size_t max_m
     if (!out_modules || max_modules == 0) {
         return 0;
     }
-    int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    int fd = shimmy_posix()->open_read("/proc/self/maps");
     if (fd < 0) {
         return 0;
     }
@@ -352,7 +349,7 @@ size_t shimmy_crash_collect_modules(ShimmyCrashModule *out_modules, size_t max_m
     }
     end_module_line(&s);
     shimmy_crash_proc_maps_finish(&s.parser, &s.list);
-    close(fd);
+    shimmy_posix()->close_fd(fd);
     return count;
 }
 
@@ -438,7 +435,7 @@ static bool scan_range(RangeScan *s, const char *chunk, ssize_t n)
  * containing addr, used only if /proc/self/mem cannot be opened. */
 static bool find_readable_range_proc_maps(uint64_t addr, uint64_t *out_start, uint64_t *out_end)
 {
-    int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    int fd = shimmy_posix()->open_read("/proc/self/maps");
     if (fd < 0) {
         return false;
     }
@@ -458,30 +455,25 @@ static bool find_readable_range_proc_maps(uint64_t addr, uint64_t *out_start, ui
         *out_start = s.start;
         *out_end = s.end;
     }
-    close(fd);
+    shimmy_posix()->close_fd(fd);
     return found;
 }
 
 /** Reads the words at the stack pointer through /proc/self/mem, one by one when a block fails. */
 static size_t read_stack_from_mem(int mfd, uint64_t sp, uintptr_t *words)
 {
-    off_t off = (off_t)sp;
-    if (off <= 0 || (uint64_t)off != sp) {
-        return 0;
-    }
-    ssize_t r = pread(mfd, words, SHIMMY_CRASH_MAX_STACK_WORDS * sizeof(uintptr_t), off);
+    const ShimmyPosix *os = shimmy_posix();
+    ShimmyPosixRead block = {words, SHIMMY_CRASH_MAX_STACK_WORDS * sizeof(uintptr_t)};
+    ssize_t r = os->read_at(mfd, block, sp);
     if (r >= (ssize_t)sizeof(uintptr_t)) {
         return (size_t)r / sizeof(uintptr_t);
     }
     size_t got = 0;
     for (size_t i = 0; i < SHIMMY_CRASH_MAX_STACK_WORDS; ++i) {
         uint64_t a = sp + (uint64_t)(i * sizeof(uintptr_t));
-        off_t wi = (off_t)a;
-        if (wi <= 0 || (uint64_t)wi != a) {
-            break;
-        }
         uintptr_t w = 0;
-        if (pread(mfd, &w, sizeof w, wi) != (ssize_t)sizeof w) {
+        ShimmyPosixRead one = {&w, sizeof w};
+        if (os->read_at(mfd, one, a) != (ssize_t)sizeof w) {
             break;
         }
         words[got++] = w;
@@ -523,10 +515,10 @@ static void capture_stack_words_safe(ShimmyCrashCapture *c)
     uintptr_t words[SHIMMY_CRASH_MAX_STACK_WORDS];
     size_t got_words = 0;
 
-    int mfd = open("/proc/self/mem", O_RDONLY | O_CLOEXEC);
+    int mfd = shimmy_posix()->open_read("/proc/self/mem");
     if (mfd >= 0) {
         got_words = read_stack_from_mem(mfd, c->stack_pointer, words);
-        close(mfd);
+        shimmy_posix()->close_fd(mfd);
     } else {
         got_words = read_stack_directly(c->stack_pointer, words);
     }
@@ -637,7 +629,7 @@ static void capture_crash_backtrace_safe(ShimmyCrashCapture *c, uint64_t link_re
 static void drop_alt_stack(void)
 {
     if (g.alt_stack_set) {
-        sigaltstack(&g.old_alt_stack, NULL);
+        shimmy_posix()->set_stack(&g.old_alt_stack, NULL);
         g.alt_stack_set = false;
     }
     free(g.alt_stack_mem);
@@ -659,7 +651,7 @@ static size_t signal_index(int sig)
 static void write_all(int fd, const char *p, size_t n)
 {
     while (n > 0) {
-        ssize_t w = write(fd, p, n);
+        ssize_t w = shimmy_posix()->write_fd(fd, p, n);
         if (w < 0) {
             if (errno == EINTR) {
                 continue;
@@ -711,10 +703,10 @@ static void on_crash(int sig, siginfo_t *si, void *uctx)
     capture_crash_backtrace_safe(c, link_reg);
 
     size_t n = shimmy_crash_compose_record(g.record, sizeof g.record, g.header, g.header_len, c);
-    int fd = open(g.pending_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, RECORD_MODE);
+    int fd = shimmy_posix()->open_record(g.pending_path);
     if (fd >= 0) {
         write_all(fd, g.record, n);
-        close(fd);
+        shimmy_posix()->close_fd(fd);
     }
 
     /* Hand the signal back to whoever owned it before. An ignored fault would spin, so it
@@ -725,19 +717,19 @@ static void on_crash(int sig, siginfo_t *si, void *uctx)
         if (!((unsigned)prev.sa_flags & (unsigned)SA_SIGINFO) && prev.sa_handler == SIG_IGN) {
             prev.sa_handler = SIG_DFL;
         }
-        sigaction(sig, &prev, NULL);
+        shimmy_posix()->set_action(sig, &prev, NULL);
     } else {
         struct sigaction dfl;
         zero_bytes(&dfl, sizeof dfl);
         dfl.sa_handler = SIG_DFL;
-        sigaction(sig, &dfl, NULL);
+        shimmy_posix()->set_action(sig, &dfl, NULL);
     }
     errno = saved_errno;
     /* A fault re-executes the faulting instruction on return. A sent signal (abort, kill) does
      * not repeat, so it is raised again and delivered once this handler returns. */
     bool sent = !si || si->si_code <= 0;
-    if (sent && raise(sig) != 0) {
-        _exit(SIGNAL_EXIT_BASE + sig);
+    if (sent && shimmy_posix()->raise_signal(sig) != 0) {
+        shimmy_posix()->leave(SIGNAL_EXIT_BASE + sig);
     }
 }
 
@@ -763,18 +755,19 @@ static bool spawn_helper(const ShimmyCrashConfig *cfg, char *err, size_t err_cap
         set_err(err, err_cap, "crash: cannot read the executable path for the helper");
         return false;
     }
+    const ShimmyPosix *os = shimmy_posix();
     int fds[2];
-    if (pipe(fds) != 0) {
+    if (os->open_pipe(fds) != 0) {
         set_err(err, err_cap, "crash: cannot create the helper pipe");
         return false;
     }
     /* Both ends close on exec, so no later child of the game holds the game alive for the helper.
-     * The read end moves above the standard descriptors before posix_spawn duplicates it. */
-    int rfd = fcntl(fds[0], F_DUPFD_CLOEXEC, HELPER_FD_MIN);
-    close(fds[0]);
-    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+     * The read end moves above the standard descriptors before the start duplicates it. */
+    int rfd = os->lift_fd(fds[0], HELPER_FD_MIN);
+    os->close_fd(fds[0]);
+    os->close_on_exec(fds[1]);
     if (rfd < 0) {
-        close(fds[1]);
+        os->close_fd(fds[1]);
         set_err(err, err_cap, "crash: cannot prepare the helper pipe");
         return false;
     }
@@ -784,17 +777,14 @@ static bool spawn_helper(const ShimmyCrashConfig *cfg, char *err, size_t err_cap
     shimmy_format_clip(fd_arg, sizeof fd_arg, "%d", helper_fd);
     shimmy_format_clip(pid_arg, sizeof pid_arg, "%" PRIdMAX, (intmax_t)getpid());
 
-    posix_spawn_file_actions_t fa;
-    posix_spawn_file_actions_init(&fa);
-    posix_spawn_file_actions_adddup2(&fa, rfd, helper_fd);
     static char helper_flag[] = SHIMMY_CRASH_HELPER_FLAG;
     char *argv[] = {exe, helper_flag, fd_arg, pid_arg, NULL};
+    ShimmyPosixProgram helper = {exe, argv, rfd, helper_fd};
     pid_t pid = 0;
-    int rc = posix_spawn(&pid, exe, &fa, NULL, argv, shimmy_host_environ());
-    posix_spawn_file_actions_destroy(&fa);
-    close(rfd);
+    int rc = os->spawn(&helper, &pid);
+    os->close_fd(rfd);
     if (rc != 0) {
-        close(fds[1]);
+        os->close_fd(fds[1]);
         shimmy_format_clip(err, err_cap, "crash: cannot start the helper: %s", strerror(rc));
         return false;
     }
@@ -854,7 +844,7 @@ static bool set_up_alt_stack(char *err, size_t err_cap)
         memset(&ss, 0, sizeof ss);
         ss.ss_sp = g.alt_stack_mem;
         ss.ss_size = ALT_STACK_SIZE;
-        ready = sigaltstack(&ss, &g.old_alt_stack) == 0;
+        ready = shimmy_posix()->set_stack(&ss, &g.old_alt_stack) == 0;
     }
     if (!ready) {
         drop_alt_stack();
@@ -874,9 +864,9 @@ static bool install_handlers(char *err, size_t err_cap)
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sigfillset(&sa.sa_mask);
     for (size_t i = 0; i < SIGNAL_COUNT; ++i) {
-        if (sigaction(k_signals[i], &sa, &g.old[i]) != 0) {
+        if (shimmy_posix()->set_action(k_signals[i], &sa, &g.old[i]) != 0) {
             for (size_t j = 0; j < i; ++j) {
-                sigaction(k_signals[j], &g.old[j], NULL);
+                shimmy_posix()->set_action(k_signals[j], &g.old[j], NULL);
             }
             drop_alt_stack();
             set_err(err, err_cap, "crash: cannot install the signal handler");
@@ -937,11 +927,11 @@ void shimmy_crash_uninstall(void)
         return;
     }
     for (size_t i = 0; i < SIGNAL_COUNT; ++i) {
-        sigaction(k_signals[i], &g.old[i], NULL);
+        shimmy_posix()->set_action(k_signals[i], &g.old[i], NULL);
     }
     drop_alt_stack();
     if (g.helper_write_fd >= 0) {
-        close(g.helper_write_fd);
+        shimmy_posix()->close_fd(g.helper_write_fd);
         g.helper_write_fd = -1;
     }
     g.installed = false;
@@ -970,7 +960,7 @@ int shimmy_crash_helper_main(int argc, char **argv, const ShimmyCrashConfig *cfg
     /* The game never writes to the pipe. End of file means the game process is gone. */
     char b;
     for (;;) {
-        ssize_t r = read((int)fd, &b, 1);
+        ssize_t r = shimmy_posix()->read_fd((int)fd, &b, 1);
         if (r == 0) {
             break;
         }
@@ -978,7 +968,7 @@ int shimmy_crash_helper_main(int argc, char **argv, const ShimmyCrashConfig *cfg
             break;
         }
     }
-    close((int)fd);
+    shimmy_posix()->close_fd((int)fd);
     if (!cfg) {
         return 0;
     }

@@ -1,17 +1,15 @@
 /* SPDX-License-Identifier: MIT */
 
+#include "shimmy_pack_run.h"
 #include "shimmy/payload.h"
 #include "shimmy_format.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 /* The size field of a ustar header holds 11 octal digits. */
 #define TAR_SIZE_MAX 077777777777ull
@@ -50,7 +48,6 @@ enum {
     MODE_DATA = 0644
 };
 
-static const unsigned PERMISSION_BITS = 0777u;
 static const unsigned MODE_FIELD_BITS = 07777u;
 
 /** The table size of the CRC. */
@@ -244,48 +241,37 @@ static bool tar_add_bytes(ByteBuf *tar, const char *tar_name, const uint8_t *dat
     return pad == 0 || buf_append_zeros(tar, pad);
 }
 
-/** Appends a regular file from disk under an entry name. */
-static bool tar_add_file(ByteBuf *tar, const char *src_path, const char *tar_name, unsigned override_mode)
+/** Appends a regular file under an entry name, with its own mode unless one is given. */
+static bool tar_add_file(const ShimmyPackFiles *files, ByteBuf *tar, const char *src_path, const char *tar_name,
+                         unsigned override_mode)
 {
-    struct stat st;
-    if (stat(src_path, &st) != 0) {
+    ShimmyPackStat st;
+    if (!files->info(src_path, &st)) {
         (void)fprintf(stderr, "shimmy_pack_run: cannot stat '%s': %s\n", src_path, strerror(errno));
         return false;
     }
-    if (!S_ISREG(st.st_mode)) {
+    if (!st.is_file) {
         (void)fprintf(stderr, "shimmy_pack_run: not a regular file: %s\n", src_path);
         return false;
     }
-
-    FILE *f = fopen(src_path, "rb");
-    if (!f) {
-        (void)fprintf(stderr, "shimmy_pack_run: cannot open '%s': %s\n", src_path, strerror(errno));
-        return false;
-    }
-    size_t sz = (size_t)st.st_size;
+    size_t sz = (size_t)st.size;
     uint8_t *data = sz > 0 ? (uint8_t *)malloc(sz) : NULL;
     if (sz > 0 && !data) {
-        if (fclose(f) != 0) {
-            (void)fprintf(stderr, "shimmy_pack_run: close failed on '%s'\n", src_path);
-        }
         (void)fprintf(stderr, "shimmy_pack_run: out of memory reading '%s'\n", src_path);
         return false;
     }
-    bool whole = sz == 0 || fread(data, 1, sz, f) == sz;
-    if (fclose(f) != 0 || !whole) {
+    if (!files->read(src_path, data, sz)) {
         free(data);
         (void)fprintf(stderr, "shimmy_pack_run: read failed on '%s'\n", src_path);
         return false;
     }
-
-    unsigned mode = override_mode ? override_mode : (unsigned)(st.st_mode & PERMISSION_BITS);
-    bool ok = tar_add_bytes(tar, tar_name, data, sz, mode);
+    bool ok = tar_add_bytes(tar, tar_name, data, sz, override_mode ? override_mode : st.mode);
     free(data);
     return ok;
 }
 
 /** Adds one payload file. Two payloads that name the same file are refused, since the later one would win. */
-static bool add_payload_file(Bundle *b, const char *src_path, const char *entry)
+static bool add_payload_file(const ShimmyPackFiles *files, Bundle *b, const char *src_path, const char *entry)
 {
     for (size_t i = 0; i < b->name_count; ++i) {
         if (strcmp(b->names[i], entry) == 0) {
@@ -304,7 +290,7 @@ static bool add_payload_file(Bundle *b, const char *src_path, const char *entry)
         return false;
     }
     b->names[b->name_count++] = name;
-    return tar_add_file(&b->tar, src_path, entry, 0);
+    return tar_add_file(files, &b->tar, src_path, entry, 0);
 }
 
 /** Joins a folder and a name, refusing a result that does not fit. */
@@ -318,51 +304,75 @@ static bool join_path(char *out, size_t cap, const char *dir, const char *name)
     return false;
 }
 
-/** Orders folder entries by the bytes of their names. */
-static int by_name(const struct dirent **a, const struct dirent **b)
+/** The names of one folder, gathered before they are ordered. */
+typedef struct {
+    char **names;
+    size_t count;
+} Names;
+
+/** Keeps one name of a listing. */
+static bool keep_name(void *ctx, const char *name)
 {
-    return strcmp((*a)->d_name, (*b)->d_name);
+    Names *n = (Names *)ctx;
+    char **grown = (char **)realloc((void *)n->names, (n->count + 1) * sizeof *grown);
+    if (!grown) {
+        return false;
+    }
+    n->names = grown;
+    n->names[n->count] = strdup(name);
+    if (!n->names[n->count]) {
+        return false;
+    }
+    n->count++;
+    return true;
 }
 
-/** Adds a file under entry, or the content of a folder below entry. A folder is read in byte order of its
- * names, so the same tree packs to the same bytes on every disk. */
-static bool add_payload(Bundle *b, const char *src_path, const char *entry)
+/** Orders names by their bytes. */
+static int by_bytes(const void *a, const void *b)
 {
-    struct stat st;
-    if (stat(src_path, &st) != 0) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/** Adds a file under entry, or the content of a folder below entry. A folder is taken in byte order of its
+ * names, so the same tree packs to the same bytes on every disk. */
+static bool add_payload(const ShimmyPackFiles *files, Bundle *b, const char *src_path, const char *entry)
+{
+    ShimmyPackStat st;
+    if (!files->info(src_path, &st)) {
         (void)fprintf(stderr, "shimmy_pack_run: cannot stat payload '%s': %s\n", src_path, strerror(errno));
         return false;
     }
-    if (!S_ISDIR(st.st_mode)) {
-        return add_payload_file(b, src_path, entry);
+    if (!st.is_dir) {
+        return add_payload_file(files, b, src_path, entry);
     }
 
-    struct dirent **list = NULL;
-    int count = scandir(src_path, &list, NULL, by_name);
-    if (count < 0) {
+    Names list = {0};
+    bool ok = files->list(src_path, keep_name, &list);
+    if (!ok) {
         (void)fprintf(stderr, "shimmy_pack_run: cannot read folder '%s': %s\n", src_path, strerror(errno));
-        return false;
     }
-    bool ok = true;
-    for (int i = 0; i < count; ++i) {
-        const char *name = list[i]->d_name;
-        if (ok && strcmp(name, ".") != 0 && strcmp(name, "..") != 0) {
+    if (ok && list.count > 1) {
+        qsort((void *)list.names, list.count, sizeof *list.names, by_bytes);
+    }
+    for (size_t i = 0; i < list.count; ++i) {
+        if (ok) {
             char child[CHILD_PATH_BYTES];
             char child_entry[ENTRY_PATH_BYTES];
-            ok = join_path(child, sizeof child, src_path, name) &&
-                 join_path(child_entry, sizeof child_entry, entry, name) && add_payload(b, child, child_entry);
+            ok = join_path(child, sizeof child, src_path, list.names[i]) &&
+                 join_path(child_entry, sizeof child_entry, entry, list.names[i]) &&
+                 add_payload(files, b, child, child_entry);
         }
-        free(list[i]);
+        free(list.names[i]);
     }
-    free((void *)list);
+    free((void *)list.names);
     return ok;
 }
 
 /** The place of one --payload argument: a folder fills payload/, a file keeps its own name there. */
-static bool payload_entry(const char *src_path, char *out, size_t cap)
+static bool payload_entry(const ShimmyPackFiles *files, const char *src_path, char *out, size_t cap)
 {
-    struct stat st;
-    if (stat(src_path, &st) == 0 && S_ISDIR(st.st_mode)) {
+    ShimmyPackStat st;
+    if (files->info(src_path, &st) && st.is_dir) {
         shimmy_format_clip(out, cap, "payload");
         return true;
     }
@@ -450,7 +460,7 @@ static bool parse_options(int argc, char **argv, Options *o)
 }
 
 /** Packs the installer, the game, the payloads and the manifest into a tar. */
-static bool build_bundle(const Options *o, Bundle *bundle)
+static bool build_bundle(const ShimmyPackFiles *files, const Options *o, Bundle *bundle)
 {
     const char *installer_name = path_basename(o->installer_path);
     const char *game_bin_name = path_basename(o->game_bin_path);
@@ -458,11 +468,12 @@ static bool build_bundle(const Options *o, Bundle *bundle)
     char game_entry[ENTRY_PATH_BYTES];
     bool built = join_path(inst_entry, sizeof inst_entry, "installer", installer_name) &&
                  join_path(game_entry, sizeof game_entry, "game", game_bin_name);
-    built = built && tar_add_file(&bundle->tar, o->installer_path, inst_entry, MODE_PROGRAM) &&
-            tar_add_file(&bundle->tar, o->game_bin_path, game_entry, MODE_PROGRAM);
+    built = built && tar_add_file(files, &bundle->tar, o->installer_path, inst_entry, MODE_PROGRAM) &&
+            tar_add_file(files, &bundle->tar, o->game_bin_path, game_entry, MODE_PROGRAM);
     for (size_t i = 0; built && i < o->payload_count; ++i) {
         char entry[ENTRY_PATH_BYTES];
-        built = payload_entry(o->payloads[i], entry, sizeof entry) && add_payload(bundle, o->payloads[i], entry);
+        built = payload_entry(files, o->payloads[i], entry, sizeof entry) &&
+                add_payload(files, bundle, o->payloads[i], entry);
     }
 
     char manifest[MANIFEST_BYTES];
@@ -524,50 +535,42 @@ static const char RUN_SCRIPT_BODY[] =
     "exit $status\n"
     "__SHIMMY_PAYLOAD_BELOW__\n";
 
-/** Writes the script and the compressed tar behind it, and makes the file a program. */
-static bool write_run(const Options *o, const uint8_t *packed, size_t packed_size)
+/** Room for the lines of the script that the options change. */
+enum { RUN_HEAD_BYTES = 2048 };
+
+/** Writes the script and the compressed tar behind it as one program file. */
+static bool write_run(const ShimmyPackFiles *files, const Options *o, const uint8_t *packed, size_t packed_size)
 {
-    FILE *out = fopen(o->output_path, "wb");
-    if (!out) {
-        (void)fprintf(stderr, "shimmy_pack_run: cannot open output '%s': %s\n", o->output_path, strerror(errno));
-        return false;
-    }
-
-    (void)fprintf(out,
-                  "#!/bin/sh\n"
-                  "# SPDX-License-Identifier: MIT\n"
-                  "# SHIMMY-RUN-INTEGRITY-V1\n"
-                  "set -eu\n"
-                  "SHIMMY_GAME_ID='%s'\n"
-                  "SHIMMY_VERSION='%s'\n"
-                  "SHIMMY_INSTALLER_BIN='%s'\n"
-                  "SHIMMY_GAME_BIN_NAME='%s'\n"
-                  "SHIMMY_PAYLOAD_BYTES=%zu\n"
-                  "SHIMMY_PAYLOAD_CKSUM=%u\n",
-                  o->game_id, o->version, path_basename(o->installer_path), path_basename(o->game_bin_path),
-                  packed_size, posix_cksum(packed, packed_size));
-    (void)fputs(RUN_SCRIPT_BODY, out);
-
-    bool ok = fwrite(packed, 1, packed_size, out) == packed_size && !ferror(out);
-    if (fclose(out) != 0) {
+    char head[RUN_HEAD_BYTES];
+    int n = snprintf(head, sizeof head,
+                     "#!/bin/sh\n"
+                     "# SPDX-License-Identifier: MIT\n"
+                     "# SHIMMY-RUN-INTEGRITY-V1\n"
+                     "set -eu\n"
+                     "SHIMMY_GAME_ID='%s'\n"
+                     "SHIMMY_VERSION='%s'\n"
+                     "SHIMMY_INSTALLER_BIN='%s'\n"
+                     "SHIMMY_GAME_BIN_NAME='%s'\n"
+                     "SHIMMY_PAYLOAD_BYTES=%zu\n"
+                     "SHIMMY_PAYLOAD_CKSUM=%u\n",
+                     o->game_id, o->version, path_basename(o->installer_path), path_basename(o->game_bin_path),
+                     packed_size, posix_cksum(packed, packed_size));
+    ByteBuf run = {0};
+    bool fits = n > 0 && (size_t)n < sizeof head;
+    bool scripted = fits && buf_append(&run, head, (size_t)n) &&
+                    buf_append(&run, RUN_SCRIPT_BODY, sizeof RUN_SCRIPT_BODY - 1);
+    bool ok = scripted && buf_append(&run, packed, packed_size);
+    if (!ok) {
+        (void)fprintf(stderr, "shimmy_pack_run: the bundle of '%s' does not fit\n", o->output_path);
+    } else if (!files->write_program(o->output_path, run.data, run.size)) {
+        (void)fprintf(stderr, "shimmy_pack_run: cannot write '%s': %s\n", o->output_path, strerror(errno));
         ok = false;
     }
-    if (!ok) {
-        (void)fprintf(stderr, "shimmy_pack_run: write failed for '%s'\n", o->output_path);
-        if (remove(o->output_path) != 0) {
-            (void)fprintf(stderr, "shimmy_pack_run: cannot remove '%s': %s\n", o->output_path, strerror(errno));
-        }
-        return false;
-    }
-    if (chmod(o->output_path, MODE_PROGRAM) != 0) {
-        (void)fprintf(stderr, "shimmy_pack_run: chmod failed for '%s': %s\n", o->output_path, strerror(errno));
-        return false;
-    }
-    return true;
+    free(run.data);
+    return ok;
 }
 
-/** Builds the bundle, compresses it and writes the run file. */
-int main(int argc, char **argv)
+int shimmy_pack_run(int argc, char **argv, const ShimmyPackFiles *files)
 {
     Options options = {0};
     if (!parse_options(argc, argv, &options)) {
@@ -582,7 +585,7 @@ int main(int argc, char **argv)
     }
 
     Bundle bundle = {0};
-    if (!build_bundle(&options, &bundle)) {
+    if (!build_bundle(files, &options, &bundle)) {
         bundle_free(&bundle);
         (void)fprintf(stderr, "shimmy_pack_run: no bundle written\n");
         return 1;
@@ -600,7 +603,7 @@ int main(int argc, char **argv)
     }
     (void)fprintf(stderr, "shimmy_pack_run: payload %zu bytes tar, %zu bytes gzip\n", tar_size, packed_size);
 
-    bool written = write_run(&options, packed, packed_size);
+    bool written = write_run(files, &options, packed, packed_size);
     shimmy_payload_free(packed);
     return written ? 0 : 1;
 }

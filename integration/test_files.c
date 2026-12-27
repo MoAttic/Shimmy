@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* The library on the real files of the operating system: the file contract, an executable .desktop
- * file, an uninstall from a relative folder, a started game and on Windows a saved shortcut. */
+ * file, an uninstall from a relative folder and on Windows a saved shortcut. */
 #include "fs_contract.h"
 #include "shimmy/desktop.h"
 #include "shimmy/paths.h"
@@ -15,8 +15,6 @@
 #include <shobjidl.h>
 #else
 #include <sys/stat.h>
-#include <sys/wait.h>
-#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -151,50 +149,6 @@ static void test_desktop_entry_mode(const char *scratch)
     check(stat(path, &st) == 0 && (st.st_mode & 0777) == 0755, "a .desktop file has mode 0755");
 }
 
-/* Launches a real script from a folder holding spaces, an ampersand, an apostrophe and a double
- * quote, named through a quoted Exec value, and proves it ran with zero arguments. */
-static void test_launch_quoted(const char *scratch)
-{
-    static const char text[] = "#!/bin/sh\necho \"argc=$#\" > marker.txt\n";
-    char err[256] = {0};
-    char dir[1024];
-    char script[1024];
-    char marker[1024];
-    join(dir, scratch, "Tom & Jerry's \"Best\" Game");
-    join(script, dir, "run game");
-    join(marker, dir, "marker.txt");
-    check(shimmy_desktop_mkdir_p(dir, err, sizeof err), "create quoted launch dir");
-    check(shimmy_fs_write_executable(script, text, sizeof text - 1, err, sizeof err), "write launch script");
-
-    /* Build the quoted Exec value from the raw path through a validated quoted input. */
-    char exec[2400];
-    char decoded[1200];
-    must_format(exec, sizeof exec, "\"%s/Tom & Jerry's \\\\\"Best\\\\\" Game/run game\"", scratch);
-    check(shimmy_desktop_exec_to_path(exec, decoded, sizeof decoded, err, sizeof err) && strcmp(decoded, script) == 0,
-          "quoted launch Exec decodes to the script path");
-
-    check(!shimmy_desktop_launch_binary("/bin/true --install", dir, err, sizeof err), "launch refuses an argument");
-    check(shimmy_desktop_launch_binary(exec, dir, err, sizeof err), "launch quoted Exec");
-    check(waitpid(-1, NULL, WNOHANG) < 0, "the launch leaves no child to reap");
-    char got[256] = {0};
-    for (int i = 0; i < 500 && strcmp(got, "argc=0\n") != 0; ++i) {
-        static const struct timespec pause = {0, 10000000};
-        nanosleep(&pause, NULL);
-        shimmy_fs_read_text(marker, got, sizeof got);
-    }
-    check(strcmp(got, "argc=0\n") == 0, "launched script ran with zero arguments");
-
-    char missing[1024];
-    char plain[1024];
-    join(missing, dir, "no such game");
-    join(plain, dir, "plain");
-    err[0] = '\0';
-    check(!shimmy_desktop_launch_binary(missing, dir, err, sizeof err) && err[0], "a missing game is reported");
-    check(shimmy_fs_write(plain, "", 0, NULL, 0) && !shimmy_desktop_launch_binary(plain, dir, err, sizeof err),
-          "a file that cannot run is reported");
-    check(!shimmy_desktop_launch_binary(exec, missing, err, sizeof err), "a missing working folder is reported");
-}
-
 #endif
 
 int main(int argc, char **argv)
@@ -214,7 +168,6 @@ int main(int argc, char **argv)
 #else
     fs_contract(scratch, check, make_link);
     test_desktop_entry_mode(scratch);
-    test_launch_quoted(scratch);
 #endif
     test_relative_uninstall(scratch);
     printf("integration_files: %d checks, %d failures\n", g_checks, g_failures);

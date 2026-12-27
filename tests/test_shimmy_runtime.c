@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* The parts of the runtime that need no device: input events and settings in a memory
- * stream. integration/test_runtime.c runs video, audio, gamepads and files on SDL. */
+ * stream. test_shimmy_runtime_devices.c and test_shimmy_runtime_files.c cover the rest. */
 #include "shimmy/runtime.h"
 #include "must_format.h"
 

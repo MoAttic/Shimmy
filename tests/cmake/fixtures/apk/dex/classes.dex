@@ -1,0 +1,1 @@
+A stand-in for the DEX that d8 writes. android_apk_test.cmake points WORK_DIR at its folder.

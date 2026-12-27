@@ -1,9 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-/* Build time packer for compressed payloads.
- *   shimmy_payload pack <in> <out.gz>          compress a file into a deterministic gzip stream
- *   shimmy_payload unpack <in.gz> <out> [max]  verify and inflate it (max bytes, default 2 GiB)
- * The game or installer embeds <out.gz> and calls shimmy_payload_decompress at run time. */
+/* The command line of the payload packer. */
 
+#include "shimmy_payload_cli.h"
 #include "shimmy/payload.h"
 
 #include <ctype.h>
@@ -12,72 +10,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-/** The first read buffer as a shift, the numeric base and the places of the arguments. */
+/** The numeric base and the places of the arguments. */
 enum { DECIMAL_BASE = 10, BASE_ARGC = 4, ARGC_WITH_MAX = 5, OUTPUT_ARG = 3 };
-
-static const unsigned READ_FIRST_BITS = 20u;
 
 /* The largest size unpack writes when the caller names none. */
 static const size_t DEFAULT_MAX_BYTES = 0x7FFFFFFFu;
-
-/** Reads a file of any size into memory the caller frees. */
-static int read_all(const char *path, uint8_t **data, size_t *len)
-{
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        (void)fprintf(stderr, "shimmy_payload: cannot open '%s'\n", path);
-        return 0;
-    }
-    size_t cap = 1u << READ_FIRST_BITS;
-    size_t n = 0;
-    uint8_t *buf = (uint8_t *)malloc(cap);
-    while (buf) {
-        size_t got = fread(buf + n, 1, cap - n, f);
-        n += got;
-        if (n < cap) {
-            break;
-        }
-        cap *= 2u;
-        uint8_t *bigger = (uint8_t *)realloc(buf, cap);
-        if (!bigger) {
-            free(buf);
-            buf = NULL;
-        } else {
-            buf = bigger;
-        }
-    }
-    int bad = ferror(f);
-    bad = fclose(f) != 0 || bad;
-    if (!buf || bad) {
-        free(buf);
-        (void)fprintf(stderr, "shimmy_payload: cannot read '%s'\n", path);
-        return 0;
-    }
-    *data = buf;
-    *len = n;
-    return 1;
-}
-
-/** Writes a file and removes it when the write fails. */
-static int write_all(const char *path, const uint8_t *data, size_t len)
-{
-    FILE *f = fopen(path, "wb");
-    if (!f) {
-        (void)fprintf(stderr, "shimmy_payload: cannot write '%s'\n", path);
-        return 0;
-    }
-    int ok = len == 0 || fwrite(data, 1, len, f) == len;
-    if (fclose(f) != 0) {
-        ok = 0;
-    }
-    if (!ok) {
-        (void)fprintf(stderr, "shimmy_payload: write failed for '%s'\n", path);
-        if (remove(path) != 0) {
-            (void)fprintf(stderr, "shimmy_payload: cannot remove '%s'\n", path);
-        }
-    }
-    return ok;
-}
 
 /** Reads a whole decimal byte count above zero. */
 static int read_max(const char *text, size_t *out)
@@ -96,8 +33,7 @@ static int read_max(const char *text, size_t *out)
     return 1;
 }
 
-/** Packs or unpacks one payload file. */
-int main(int argc, char **argv)
+int shimmy_payload_cli(int argc, char **argv, const ShimmyPayloadFiles *files)
 {
     int pack = argc == BASE_ARGC && strcmp(argv[1], "pack") == 0;
     bool unpack_argc = argc == BASE_ARGC || argc == ARGC_WITH_MAX;
@@ -112,7 +48,7 @@ int main(int argc, char **argv)
     }
     uint8_t *in = NULL;
     size_t in_len = 0;
-    if (!read_all(argv[2], &in, &in_len)) {
+    if (!files->read_all(argv[2], &in, &in_len)) {
         return 1;
     }
     uint8_t *out = NULL;
@@ -128,7 +64,7 @@ int main(int argc, char **argv)
         (void)fprintf(stderr, "shimmy_payload: %s: %s\n", argv[1], shimmy_payload_status_string(st));
         return 1;
     }
-    int ok = write_all(argv[OUTPUT_ARG], out, out_len);
+    int ok = files->write_all(argv[OUTPUT_ARG], out, out_len);
     if (ok && pack) {
         printf("shimmy_payload: %zu bytes -> %zu bytes\n", in_len, out_len);
     }

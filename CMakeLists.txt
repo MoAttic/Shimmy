@@ -54,7 +54,7 @@ if(SHIMMY_BUILD_RUNTIME)
     endif()
     add_library(shimmy_runtime STATIC
         runtime/src/video.c runtime/src/audio.c runtime/src/input.c
-        runtime/src/clock.c runtime/src/files.c runtime/src/config.c
+        runtime/src/clock.c runtime/src/files.c runtime/src/config.c runtime/src/disk.c
         runtime/src/cpu_budget.c runtime/src/host/host_env.c)
     if(UNIX)
         target_link_libraries(shimmy_runtime PUBLIC m)
@@ -86,7 +86,7 @@ include(cmake/ShimmyWebBundle.cmake)
 if(EMSCRIPTEN)
     # Only the runtime and the web bundle exist in a browser. Everything below is a desktop or
     # Android target.
-    add_executable(shimmy_smoke_web integration/web/smoke.c)
+    add_executable(shimmy_smoke_web samples/web_boot/boot_check.c)
     target_link_libraries(shimmy_smoke_web PRIVATE shimmy_runtime)
     shimmy_warnings(shimmy_smoke_web)
     shimmy_add_web_bundle(TARGET shimmy_smoke_web TITLE "Shimmy smoke" INBOX_ACCEPT ".bin")
@@ -100,31 +100,11 @@ if(EMSCRIPTEN)
             set(SHIMMY_NODE "$ENV{EMSDK_NODE}" CACHE FILEPATH "Node.js that runs the web tests")
         endif()
         find_program(SHIMMY_NODE node REQUIRED)
-        find_program(SHIMMY_CHROMIUM NAMES chromium chromium-browser google-chrome REQUIRED)
 
-        foreach(shimmy_node_test shimmy_smoke_node:integration/web/smoke.c test_shimmy_runtime:tests/test_shimmy_runtime.c)
-            string(REPLACE ":" ";" shimmy_node_parts "${shimmy_node_test}")
-            list(GET shimmy_node_parts 0 shimmy_node_name)
-            list(GET shimmy_node_parts 1 shimmy_node_source)
-            add_executable(${shimmy_node_name} ${shimmy_node_source})
-            target_link_libraries(${shimmy_node_name} PRIVATE shimmy_runtime)
-            shimmy_warnings(${shimmy_node_name})
-            set_target_properties(${shimmy_node_name} PROPERTIES SUFFIX ".js")
-            target_link_options(${shimmy_node_name} PRIVATE -sWASMFS=1 -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=0
-                                -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2)
-            add_test(NAME ${shimmy_node_name} COMMAND "${SHIMMY_NODE}" "$<TARGET_FILE:${shimmy_node_name}>")
-        endforeach()
-        set_tests_properties(shimmy_smoke_node PROPERTIES PASS_REGULAR_EXPRESSION "SMOKE PASS")
-
-        # The host module alone and on a fake page. Then the real bundle in a headless browser, for what only a browser
-        # shows: the drawing, the audio unlock and the pointer lock.
+        # The host module alone and on a fake page.
         add_test(NAME test_shimmy_host
                  COMMAND "${SHIMMY_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/test_shimmy_host.mjs"
                          "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/test_shimmy_page.mjs")
-        add_test(NAME integration_web_page
-                 COMMAND "${SHIMMY_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/web/page_test.mjs"
-                         "${SHIMMY_CHROMIUM}" "$<TARGET_FILE_DIR:shimmy_smoke_web>")
-        set_tests_properties(integration_web_page PROPERTIES LABELS integration TIMEOUT 180)
     endif()
     return()
 endif()
@@ -154,7 +134,7 @@ set(SHIMMY_SOURCES
 if(WIN32)
     list(APPEND SHIMMY_SOURCES src/shimmy_crash_win32.c)
 else()
-    list(APPEND SHIMMY_SOURCES src/shimmy_crash_posix.c)
+    list(APPEND SHIMMY_SOURCES src/shimmy_crash_posix.c src/shimmy_posix.c)
 endif()
 
 set(SHIMMY_WIN32_GUI OFF)
@@ -299,14 +279,14 @@ shimmy_warnings(shimmy_release)
 # instead (cmake/ShimmyPayload.cmake), so the target does not get one.
 set(SHIMMY_PAYLOAD_SOURCES src/shimmy_payload.c src/shimmy_payload_pack.c src/shimmy_inflate.c)
 if(NOT CMAKE_CROSSCOMPILING)
-    add_executable(shimmy_payload tools/shimmy_payload.c ${SHIMMY_PAYLOAD_SOURCES})
+    add_executable(shimmy_payload tools/shimmy_payload_main.c tools/shimmy_payload.c ${SHIMMY_PAYLOAD_SOURCES})
     target_include_directories(shimmy_payload PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     shimmy_warnings(shimmy_payload)
 endif()
 include(cmake/ShimmyPayload.cmake)
 
 if(UNIX AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
-    add_executable(shimmy_pack_run tools/shimmy_pack_run.c ${SHIMMY_PAYLOAD_SOURCES})
+    add_executable(shimmy_pack_run tools/shimmy_pack_run_main.c tools/shimmy_pack_run.c ${SHIMMY_PAYLOAD_SOURCES})
     target_include_directories(shimmy_pack_run PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     shimmy_warnings(shimmy_pack_run)
     include(cmake/ShimmyRunBundle.cmake)
@@ -360,6 +340,33 @@ if(BUILD_TESTING)
 
     shimmy_add_c_test(test_shimmy_fs tests/test_shimmy_fs.c)
     shimmy_add_integration_test(integration_files integration/test_files.c "${SHIMMY_TEST_SCRATCH}/files")
+    if(UNIX)
+        # The game start and the crash capture on a fake ShimmyPosix table.
+        shimmy_add_c_test(test_shimmy_launch tests/test_shimmy_launch.c)
+        add_executable(test_shimmy_crash_posix tests/test_shimmy_crash_posix.c)
+        target_link_libraries(test_shimmy_crash_posix PRIVATE shimmy_memfs)
+        shimmy_warnings(test_shimmy_crash_posix)
+        # A process captures one crash, so each case is a run of its own.
+        foreach(shimmy_case install fault null-call abort ignored helper-start modules helper-bundles)
+            add_test(NAME test_shimmy_crash_posix_${shimmy_case} COMMAND test_shimmy_crash_posix ${shimmy_case})
+            shimmy_unit_test(test_shimmy_crash_posix_${shimmy_case})
+        endforeach()
+        # The two packer command lines on files in memory.
+        shimmy_add_c_test(test_shimmy_run_bundle tests/test_shimmy_run_bundle.c)
+        target_sources(test_shimmy_run_bundle PRIVATE tools/shimmy_pack_run.c)
+        target_include_directories(test_shimmy_run_bundle PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools")
+    endif()
+    shimmy_add_c_test(test_shimmy_payload_cli tests/test_shimmy_payload_cli.c)
+    target_sources(test_shimmy_payload_cli PRIVATE tools/shimmy_payload.c)
+    target_include_directories(test_shimmy_payload_cli PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools")
+    if(PROJECT_IS_TOP_LEVEL)
+        # The packaging scripts with stand-ins for every program and file. They run with the build.
+        add_custom_target(shimmy_cmake_unit_tests ALL
+            COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/portable_archive_test.cmake"
+            COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/android_apk_test.cmake"
+            COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/link_checks_test.cmake"
+            VERBATIM)
+    endif()
     shimmy_add_c_test(test_shimmy_version tests/test_shimmy_version.c)
     shimmy_add_c_test(test_shimmy_release tests/test_shimmy_release.c)
     shimmy_add_c_test(test_shimmy_standard tests/test_shimmy_standard.c)
@@ -418,14 +425,6 @@ if(BUILD_TESTING)
     # The same checks on a megabyte and ten times the damaged streams take longer than a unit test may.
     add_test(NAME integration_payload_soak COMMAND test_shimmy_payload 1048576 3000)
     set_tests_properties(integration_payload_soak PROPERTIES LABELS integration)
-    if(TARGET shimmy_payload)
-        # The packer command line round trips a real file, and gzip itself accepts the stream.
-        add_test(NAME test_shimmy_payload_cli COMMAND ${CMAKE_COMMAND}
-            "-DTOOL=$<TARGET_FILE:shimmy_payload>" "-DSAMPLE=${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
-            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/test-scratch/payload-cli"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/shimmy_payload_cli_test.cmake")
-    endif()
-
     # A port shaped consumer project checks SHIMMY_LINUX_DEB_RECOMMENDS in its scope and
     # shimmy_patch_sdl3_wayland on a stand in SDL3 target, then runs the patched lookup.
     if(NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_VERSION VERSION_LESS 3.18)
@@ -452,9 +451,12 @@ if(BUILD_TESTING)
             PASS_REGULAR_EXPRESSION "Wayland[ \n]+scancode[ \n]+lookup[ \n]+changed")
     endif()
     if(UNIX AND CMAKE_NM)
-        add_test(NAME test_shimmy_no_sdl COMMAND ${CMAKE_COMMAND}
-            -DNM=${CMAKE_NM} -DARCHIVE=$<TARGET_FILE:shimmy>
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyCheckNoSDL.cmake")
+        # The core archive names no SDL symbol. The build fails when it does.
+        add_custom_target(shimmy_check_no_sdl ALL
+            COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DARCHIVE=$<TARGET_FILE:shimmy>
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyCheckNoSDL.cmake"
+            VERBATIM)
+        add_dependencies(shimmy_check_no_sdl shimmy)
     endif()
     if(SHIMMY_BUILD_RUNTIME)
         add_executable(test_shimmy_runtime tests/test_shimmy_runtime.c)
@@ -462,15 +464,33 @@ if(BUILD_TESTING)
         shimmy_warnings(test_shimmy_runtime)
         add_test(NAME test_shimmy_runtime COMMAND test_shimmy_runtime)
         shimmy_unit_test(test_shimmy_runtime)
-        add_executable(integration_runtime integration/test_runtime.c)
-        target_link_libraries(integration_runtime PRIVATE shimmy_runtime)
-        shimmy_warnings(integration_runtime)
-        file(MAKE_DIRECTORY "${SHIMMY_TEST_SCRATCH}/runtime")
-        add_test(NAME integration_runtime COMMAND integration_runtime)
-        set_tests_properties(integration_runtime PROPERTIES
-            LABELS integration
-            WORKING_DIRECTORY "${SHIMMY_TEST_SCRATCH}/runtime"
-            ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+    endif()
+    # The devices, files and settings of the runtime on an SDL in the test file and a disk in memory.
+    # They take the headers of SDL3 and link no SDL.
+    if(UNIX AND NOT CMAKE_CROSSCOMPILING)
+        find_path(SHIMMY_SDL3_HEADERS SDL3/SDL_audio.h)
+        if(SHIMMY_SDL3_HEADERS)
+            add_executable(test_shimmy_runtime_devices tests/test_shimmy_runtime_devices.c
+                runtime/src/video.c runtime/src/audio.c runtime/src/input.c runtime/src/clock.c)
+            target_link_libraries(test_shimmy_runtime_devices PRIVATE motech_prompt)
+            # The browser build of the audio output, compiled natively.
+            add_executable(test_shimmy_audio_unlock tests/test_shimmy_audio_unlock.c runtime/src/audio.c)
+            target_compile_definitions(test_shimmy_audio_unlock PRIVATE __EMSCRIPTEN__=1)
+            target_include_directories(test_shimmy_audio_unlock PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/browser_stubs")
+            add_executable(test_shimmy_runtime_files tests/test_shimmy_runtime_files.c
+                runtime/src/files.c runtime/src/config.c runtime/src/disk.c)
+            target_include_directories(test_shimmy_runtime_files PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
+            foreach(shimmy_device_test test_shimmy_runtime_devices test_shimmy_audio_unlock test_shimmy_runtime_files)
+                target_include_directories(${shimmy_device_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
+                    $<TARGET_PROPERTY:motech_prompt,INTERFACE_INCLUDE_DIRECTORIES>)
+                target_include_directories(${shimmy_device_test} SYSTEM PRIVATE "${SHIMMY_SDL3_HEADERS}")
+                shimmy_warnings(${shimmy_device_test})
+                add_test(NAME ${shimmy_device_test} COMMAND ${shimmy_device_test})
+                shimmy_unit_test(${shimmy_device_test})
+            endforeach()
+        else()
+            message(STATUS "No SDL3 headers, so the runtime device and file tests do not run")
+        endif()
     endif()
     # The CPU budget needs no SDL, so its tests compile the source directly without the runtime.
     add_executable(test_shimmy_runtime_cpu tests/test_shimmy_runtime_cpu.c)
@@ -493,14 +513,10 @@ if(BUILD_TESTING)
     set_tests_properties(integration_cpu_probe PROPERTIES LABELS integration)
     shimmy_add_c_test(test_shimmy_paths tests/test_shimmy_paths.c)
     if(UNIX)
-        # The manifest test writes its paths with '/', and the archive test drives a shell.
+        # The manifest test writes its paths with '/'.
         shimmy_add_c_test(test_shimmy_manifest tests/test_shimmy_manifest.c)
-        shimmy_add_integration_test(integration_portable_archive integration/test_portable_archive.c
-            "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyPortableArchive.cmake"
-            "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${SHIMMY_TEST_SCRATCH}/portable-archive")
     endif()
     shimmy_add_c_test(test_shimmy_crash tests/test_shimmy_crash.c)
-    shimmy_add_integration_test(integration_crash integration/test_crash.c "${SHIMMY_TEST_SCRATCH}/crash")
     shimmy_add_c_test(test_shimmy_uninstall tests/test_shimmy_uninstall.c)
     shimmy_add_c_test(test_shimmy_dialog tests/test_shimmy_dialog.c)
     if(SHIMMY_LINUX_GUI)
@@ -513,16 +529,12 @@ if(BUILD_TESTING)
 
         # The core binaries must run on a system with zero X11 libraries installed.
         set(SHIMMY_NO_X11_BINARIES $<TARGET_FILE:integration_linux_session>)
-        add_test(NAME test_shimmy_core_links_no_x11
+        add_custom_target(shimmy_check_no_x11 ALL
             COMMAND ${CMAKE_COMMAND}
                 "-DBINARIES=${SHIMMY_NO_X11_BINARIES}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShimmyCheckNoX11.cmake"
-        )
-    endif()
-
-    if(TARGET shimmy_pack_run)
-        shimmy_add_integration_test(integration_run_bundle integration/test_run_bundle.c
-            $<TARGET_FILE:shimmy_pack_run> "${SHIMMY_TEST_SCRATCH}/run-bundle")
+            VERBATIM)
+        add_dependencies(shimmy_check_no_x11 integration_linux_session)
     endif()
 
     if(SHIMMY_BUILD_ANDROID_TESTS AND NOT CMAKE_CROSSCOMPILING)
@@ -562,23 +574,6 @@ if(BUILD_TESTING)
                     -cp "${SHIMMY_ANDROID_CLASSES_DIR}" ShimmyAndroidTests
             )
 
-            # Full packaging through cmake/ShimmyAndroidApk.cmake when an Android SDK is present.
-            set(SHIMMY_TEST_ANDROID_SDK "$ENV{ANDROID_HOME}")
-            if(SHIMMY_TEST_ANDROID_SDK STREQUAL "")
-                set(SHIMMY_TEST_ANDROID_SDK "$ENV{ANDROID_SDK_ROOT}")
-            endif()
-            file(GLOB SHIMMY_TEST_AAPT2 "${SHIMMY_TEST_ANDROID_SDK}/build-tools/*/aapt2")
-            if(NOT SHIMMY_TEST_ANDROID_SDK STREQUAL ""
-               AND EXISTS "${SHIMMY_TEST_ANDROID_SDK}/platforms/android-35/android.jar" AND SHIMMY_TEST_AAPT2)
-                add_test(
-                    NAME test_shimmy_android_apk
-                    COMMAND ${CMAKE_COMMAND} "-DANDROID_SDK=${SHIMMY_TEST_ANDROID_SDK}"
-                        "-DWORK=${SHIMMY_TEST_SCRATCH}/android-apk"
-                        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/android/shimmy_android_apk_test.cmake"
-                )
-            else()
-                message(STATUS "No Android SDK with android-35 and aapt2, so test_shimmy_android_apk does not run")
-            endif()
         else()
             message(STATUS "No javac and java, so the Android tests do not run")
         endif()

@@ -15,7 +15,7 @@
       - name: Install Linux dependencies
         run: |
           apt-get install -y --no-install-recommends cmake make gcc libc6-dev pkgconf libwayland-dev libwayland-bin \
-            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev
+            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev libsdl3-dev
       - name: Configure, build, and test with sanitizers
         run: |
           cmake --preset sanitize

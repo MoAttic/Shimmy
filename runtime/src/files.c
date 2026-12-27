@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "shimmy/runtime/files.h"
+#include "disk.h"
 
 #include <errno.h>
 #include <string.h>
@@ -8,13 +9,9 @@
 #include <windows.h>
 #include <fcntl.h>
 #include <io.h>
-#else
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 #endif
 
-/** Mode of a new folder and size of the inbox path. */
+/** Mode of a new folder in the browser storage and size of the inbox path. */
 enum { FOLDER_MODE = 0777, INBOX_PATH_BYTES = 512 };
 
 /** Accepts only relative names whose parts no platform rewrites. */
@@ -72,13 +69,14 @@ static FILE *read_layer(const char *root, const char *name) {
 #else
 /** Opens a regular file under a root without following a symlink. */
 static FILE *read_layer(const char *root, const char *name) {
-    int fd = open(root, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    const ShimmyRuntimeDisk *disk = shimmy_runtime_disk();
+    int fd = disk->open_root(root);
     if (fd < 0) {
         return NULL;
     }
     char *copy = strdup(name);
     if (!copy) {
-        close(fd);
+        disk->close_fd(fd);
         return NULL;
     }
     char *part = copy;
@@ -87,9 +85,8 @@ static FILE *read_layer(const char *root, const char *name) {
         if (slash) {
             *slash = 0;
         }
-        int child = openat(
-            fd, part, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | (slash ? O_DIRECTORY : 0));
-        close(fd);
+        int child = disk->open_below(fd, part, slash != NULL);
+        disk->close_fd(fd);
         fd = child;
         if (!slash) {
             break;
@@ -100,13 +97,9 @@ static FILE *read_layer(const char *root, const char *name) {
     if (fd < 0) {
         return NULL;
     }
-    struct stat st;
-    FILE *file = NULL;
-    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
-        file = fdopen(fd, "rb");
-    }
+    FILE *file = disk->is_file(fd) ? disk->stream_of(fd) : NULL;
     if (!file) {
-        close(fd);
+        disk->close_fd(fd);
     }
     return file;
 }
@@ -119,11 +112,7 @@ static bool make_folder(const char *path) {
     DWORD flags = GetFileAttributesA(path);
     return flags != INVALID_FILE_ATTRIBUTES && (flags & FILE_ATTRIBUTE_DIRECTORY);
 #else
-    if (mkdir(path, FOLDER_MODE) == 0) {
-        return true;
-    }
-    struct stat st;
-    return errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+    return shimmy_runtime_disk()->make_folder(path);
 #endif
 }
 

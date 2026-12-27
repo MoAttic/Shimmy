@@ -1,6 +1,6 @@
 # ci-blocks: generator Shimmy ci/render@1cdf3e0db304  assembly ci/Assembly@fdac21faac2d
-# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@567e0f19c881 Sanitize@5800b255990d Android@1b6d95842042 Wasm@0731b22b5874
-# ci-blocks: body sha256 600bb5fbb99c  edit ci/Assembly or the block, never this file
+# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@f6dd23be4b36 Sanitize@7e980eb05620 Android@1b6d95842042 Wasm@ac5a81862097
+# ci-blocks: body sha256 da583f3b1477  edit ci/Assembly or the block, never this file
 name: CI
 
 on:
@@ -104,7 +104,7 @@ jobs:
       - name: Install Linux and MinGW dependencies
         run: |
           apt-get install -y --no-install-recommends cmake make gcc libc6-dev pkgconf libwayland-dev libwayland-bin \
-            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev \
+            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev libsdl3-dev \
             gcc-mingw-w64-x86-64
       - name: Configure, build, and test Linux
         run: |
@@ -130,7 +130,7 @@ jobs:
       - name: Install Linux dependencies
         run: |
           apt-get install -y --no-install-recommends cmake make gcc libc6-dev pkgconf libwayland-dev libwayland-bin \
-            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev
+            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev libsdl3-dev
       - name: Configure, build, and test with sanitizers
         run: |
           cmake --preset sanitize
@@ -207,7 +207,7 @@ jobs:
           git -C "$RUNNER_TEMP/emsdk" checkout 99c1928d46a29232be300eb18ebe8b3a8069b414
           "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
           "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
-      - name: Build the WebAssembly runtime and bundle, test them under node and headless Chromium
+      - name: Build the WebAssembly runtime and bundle, test the page host under node
         shell: bash
         run: |
           . "$RUNNER_TEMP/emsdk/emsdk_env.sh"
