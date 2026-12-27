@@ -177,12 +177,18 @@ static void put_octal_field(uint8_t *field, unsigned value)
     shimmy_format_clip((char *)field, TAR_ID_BYTES, "%07o", value);
 }
 
+/** Copies the bytes of a name into a header field, which ends in a NUL only when the name leaves room. */
+static void put_bytes(uint8_t *field, const char *text, size_t len)
+{
+    memcpy(field, text, len);
+}
+
 /** Puts an entry name into a header, split into prefix and name when it is long. */
 static bool put_name(uint8_t *hdr, const char *tar_name)
 {
     size_t name_len = strlen(tar_name);
     if (name_len <= TAR_NAME_BYTES) {
-        memcpy(hdr, tar_name, name_len);
+        put_bytes(hdr, tar_name, name_len);
         return true;
     }
     const char *split = strrchr(tar_name, '/');
