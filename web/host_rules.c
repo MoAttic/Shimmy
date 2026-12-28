@@ -206,8 +206,14 @@ static const uint32_t UTF8_NAMES = 0x0800;
 static const double BYTES_MAX = 0xf0000000;
 static const size_t FILES_MAX = 0xfffe;
 
-/** How a DOS date packs its parts. Years count from 1980 and struct tm counts from 1900. */
-enum { HOUR_SHIFT = 11, MINUTE_SHIFT = 5, YEAR_SHIFT = 9, MONTH_SHIFT = 5, DOS_YEAR = 80, BYTE_BITS = 8 };
+/** How a DOS date packs its parts. */
+static const unsigned HOUR_SHIFT = 11;
+static const unsigned MINUTE_SHIFT = 5;
+static const unsigned YEAR_SHIFT = 9;
+static const unsigned MONTH_SHIFT = 5;
+
+/** DOS years count from 1980 and struct tm counts from 1900. */
+enum { DOS_YEAR = 80, BYTE_BITS = 8 };
 
 /** Writes the low bytes of a value, lowest first. Answers the place after them. */
 static uint8_t *put(uint8_t *at, size_t bytes, uint32_t value)
