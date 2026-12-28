@@ -104,7 +104,8 @@ if(EMSCRIPTEN)
         shimmy_warnings(test_web_host)
         set_target_properties(test_web_host PROPERTIES
             SUFFIX ".html" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/web/test_web_host")
-        target_link_options(test_web_host PRIVATE --emrun -sEXIT_RUNTIME=1 -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1)
+        target_link_options(test_web_host PRIVATE --emrun -sEXIT_RUNTIME=1 -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1
+            "-sEXPORTED_FUNCTIONS=['_main','_malloc']")
         add_dependencies(test_web_host shimmy_web_host)
         add_custom_command(TARGET test_web_host POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:shimmy_web_host>"

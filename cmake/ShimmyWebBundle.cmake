@@ -44,7 +44,8 @@ function(shimmy_web_host_target)
         -sEXPORT_NAME=mountShimmy
         -sSINGLE_FILE=1
         -sFILESYSTEM=0
-        -sALLOW_MEMORY_GROWTH=1)
+        -sALLOW_MEMORY_GROWTH=1
+        "-sEXPORTED_FUNCTIONS=['_main','_malloc']")
 endfunction()
 
 function(shimmy_add_web_bundle)

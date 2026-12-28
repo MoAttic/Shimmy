@@ -639,7 +639,7 @@ static void catch_zip(void *ctx, JsRef args, JsRef error)
     (void)ctx;
     (void)error;
     js_async(js_item(args, 0), "arrayBuffer", JS_NO_ARGS, (JsThen){on_zip, NULL});
-    js_return(js_text("about:blank#saves"));
+    js_return(js_text("data:,"));
 }
 
 static bool fill_inbox(void)
@@ -931,5 +931,5 @@ static void start(void *ctx, JsRef value, JsRef error)
 int main(void)
 {
     js_enter((JsThen){start, NULL});
-    return 0;
+    emscripten_exit_with_live_runtime(); /* The cases run in timers and end the program themselves. */
 }
