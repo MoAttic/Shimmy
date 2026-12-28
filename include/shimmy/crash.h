@@ -34,10 +34,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #define SHIMMY_CRASH_RECORD_FORMAT "shimmy-crash-1"
 #define SHIMMY_CRASH_HELPER_FLAG "--shimmy-crash-helper"
 #define SHIMMY_CRASH_PENDING_PREFIX "pending-"
@@ -235,9 +231,5 @@ size_t shimmy_crash_capture_backtrace(uint64_t *out_addrs, size_t max_frames);
 /** Collects the current process's loaded executable and shared library modules on demand.
  * Returns the number of modules written into out_modules. */
 size_t shimmy_crash_collect_modules(ShimmyCrashModule *out_modules, size_t max_modules);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

@@ -23,10 +23,6 @@
 #include <jni.h>
 #endif
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** What the call that opens the picker did. */
 typedef enum {
     SHIMMY_PICK_FILE_OPENED,
@@ -54,10 +50,6 @@ ShimmyPickFileOpen shimmy_android_pick_file_open(JavaVM *vm, jobject activity, c
 
 /** Answers where the last pick stands. */
 ShimmyPickFileState shimmy_android_pick_file_state(JavaVM *vm, jobject activity);
-#endif
-
-#ifdef __cplusplus
-}
 #endif
 
 #endif

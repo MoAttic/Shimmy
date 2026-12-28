@@ -23,10 +23,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #define SHIMMY_PORTABLE_MARKER "portable.txt"
 #define SHIMMY_PORTABLE_USER_DIR "user"
 #define SHIMMY_CRASH_DIR_NAME "crashes"
@@ -135,9 +131,5 @@ bool shimmy_paths_ensure(const ShimmyPaths *paths, char *err, size_t err_cap);
 
 /** Writes the portable.txt marker into dir. The wizard calls this for Portable installs. */
 bool shimmy_paths_write_portable_marker(const char *dir, char *err, size_t err_cap);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

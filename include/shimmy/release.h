@@ -26,10 +26,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The platform a release file is built for. */
 typedef enum {
     SHIMMY_REL_WINDOWS = 0,
@@ -228,9 +224,5 @@ const char *shimmy_scan_error_text(ShimmyScanError error);
  * pipe or control character. Returns 0 when any input is refused, and sets error when it is not NULL. */
 size_t shimmy_scan_table(const ShimmyScanFile *files, size_t count, const char *badge_url, char *out, size_t cap,
                          ShimmyScanError *error, size_t *bad_index);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

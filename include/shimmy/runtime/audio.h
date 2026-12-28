@@ -5,9 +5,6 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <SDL3/SDL.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
 /** Playback state of the one output stream a game writes to. */
 typedef struct {
     SDL_AudioSpec spec;
@@ -29,7 +26,4 @@ bool shimmy_audio_volume(ShimmyAudio *audio, float gain);
 bool shimmy_audio_event(ShimmyAudio *audio, const SDL_Event *event);
 /** Releases the output stream and any gesture listeners. */
 void shimmy_audio_close(ShimmyAudio *audio);
-#ifdef __cplusplus
-}
-#endif
 #endif

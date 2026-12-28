@@ -12,7 +12,6 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <pthread.h>
 #include <spawn.h>
 #include <stdint.h>
@@ -363,8 +362,9 @@ static void finish_work(DialogSession *s)
 }
 
 /** Empties the notification pipe and takes a finished worker. */
-static void drain(DialogSession *s)
+static void drain(void *ctx)
 {
+    DialogSession *s = (DialogSession *)ctx;
     uint8_t buf[DRAIN_BYTES];
     while (read(s->pipefd[0], buf, sizeof buf) > 0) {
     }
@@ -377,39 +377,11 @@ static void drain(DialogSession *s)
     s->dirty = true;
 }
 
-/** Tells whether the display connection failed with nothing left to read. */
-static bool hung_up(short revents)
-{
-    bool failed = ((unsigned)revents & ((unsigned)POLLERR | (unsigned)POLLHUP)) != 0;
-    bool readable = ((unsigned)revents & (unsigned)POLLIN) != 0;
-    return failed && !readable;
-}
-
-/** Blocks on the backend and the pipe. False when the display is lost. */
+/** Blocks until something happens. Answers false when the display is lost. */
 static bool wait_and_dispatch(DialogSession *s)
 {
-    ShimmyLinuxWait w = s->be->prepare_wait(s->win);
-    if (w == SHIMMY_WAIT_ERROR) {
-        return false;
-    }
-    struct pollfd fds[2];
-    fds[0].fd = s->be->wait_fd(s->win);
-    fds[0].events = POLLIN;
-    fds[0].revents = 0;
-    fds[1].fd = s->pipefd[0];
-    fds[1].events = POLLIN;
-    fds[1].revents = 0;
-    int rc = poll(fds, 2, (w == SHIMMY_WAIT_READY) ? 0 : -1);
-    if (rc < 0 && errno != EINTR) {
-        return false;
-    }
-    if (rc > 0 && ((unsigned)fds[1].revents & (unsigned)POLLIN)) {
-        drain(s);
-    }
-    if (rc > 0 && hung_up(fds[0].revents)) {
-        return false;
-    }
-    return s->be->dispatch(s->win);
+    ShimmyLinuxWaiter waiter = {s->be, s->win, s->pipefd[0], drain, s};
+    return shimmy_linux_wait_and_dispatch(&waiter);
 }
 
 /** Joins the worker and releases everything the session owns. */

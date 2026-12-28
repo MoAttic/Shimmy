@@ -6,7 +6,9 @@
 #include "shimmy_linux_internal.h"
 #include "shimmy_format.h"
 
+#include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -28,6 +30,37 @@ bool shimmy_linux_notify_pipe(int fds[2])
         }
     }
     return true;
+}
+
+/** Tells whether the display connection failed with nothing left to read. */
+static bool hung_up(short revents)
+{
+    bool failed = ((unsigned)revents & ((unsigned)POLLERR | (unsigned)POLLHUP)) != 0;
+    bool readable = ((unsigned)revents & (unsigned)POLLIN) != 0;
+    return failed && !readable;
+}
+
+bool shimmy_linux_wait_and_dispatch(const ShimmyLinuxWaiter *waiter)
+{
+    ShimmyLinuxWait wait = waiter->be->prepare_wait(waiter->win);
+    if (wait == SHIMMY_WAIT_ERROR) {
+        return false;
+    }
+    struct pollfd fds[2] = {
+        {.fd = waiter->be->wait_fd(waiter->win), .events = POLLIN, .revents = 0},
+        {.fd = waiter->notify_fd, .events = POLLIN, .revents = 0},
+    };
+    int ready = poll(fds, 2, wait == SHIMMY_WAIT_READY ? 0 : -1);
+    if (ready < 0 && errno != EINTR) {
+        return false;
+    }
+    if (ready > 0 && ((unsigned)fds[1].revents & (unsigned)POLLIN)) {
+        waiter->notified(waiter->ctx);
+    }
+    if (ready > 0 && hung_up(fds[0].revents)) {
+        return false;
+    }
+    return waiter->be->dispatch(waiter->win);
 }
 
 /** Appends one line to the collected causes. */

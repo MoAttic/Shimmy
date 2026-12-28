@@ -17,7 +17,6 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -560,8 +559,9 @@ static void worker_finish(Session *s)
 }
 
 /** Empties the notification pipe and applies what the threads reported. */
-static void drain_notifications(Session *s)
+static void drain_notifications(void *ctx)
 {
+    Session *s = (Session *)ctx;
     uint8_t drain[DRAIN_BYTES];
     while (read(s->pipefd[0], drain, sizeof drain) > 0) {
     }
@@ -883,39 +883,11 @@ static bool render_and_present(Session *s)
     return s->be->present(s->win, s->rgba, s->width, s->height);
 }
 
-/** Tells whether the display connection failed with nothing left to read. */
-static bool hung_up(short revents)
-{
-    bool failed = ((unsigned)revents & ((unsigned)POLLERR | (unsigned)POLLHUP)) != 0;
-    bool readable = ((unsigned)revents & (unsigned)POLLIN) != 0;
-    return failed && !readable;
-}
-
-/** Blocks on the backend fd and the notification pipe. Answers false when the display is lost. */
+/** Blocks until something happens. Answers false when the display is lost. */
 static bool wait_and_dispatch(Session *s)
 {
-    ShimmyLinuxWait w = s->be->prepare_wait(s->win);
-    if (w == SHIMMY_WAIT_ERROR) {
-        return false;
-    }
-    struct pollfd fds[2];
-    fds[0].fd = s->be->wait_fd(s->win);
-    fds[0].events = POLLIN;
-    fds[0].revents = 0;
-    fds[1].fd = s->pipefd[0];
-    fds[1].events = POLLIN;
-    fds[1].revents = 0;
-    int rc = poll(fds, 2, (w == SHIMMY_WAIT_READY) ? 0 : -1);
-    if (rc < 0 && errno != EINTR) {
-        return false;
-    }
-    if (rc > 0 && ((unsigned)fds[1].revents & (unsigned)POLLIN)) {
-        drain_notifications(s);
-    }
-    if (rc > 0 && hung_up(fds[0].revents)) {
-        return false;
-    }
-    return s->be->dispatch(s->win);
+    ShimmyLinuxWaiter waiter = {s->be, s->win, s->pipefd[0], drain_notifications, s};
+    return shimmy_linux_wait_and_dispatch(&waiter);
 }
 
 /** Joins the threads and releases everything the session owns. */

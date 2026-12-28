@@ -6,10 +6,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* Support page the Ko-fi badge opens on the installer Finish screen and the uninstaller completion
  * screen when a descriptor names none. */
 #define SHIMMY_DEFAULT_SUPPORT_URL "https://ko-fi.com/moalawi"
@@ -131,9 +127,5 @@ int shimmy_run_gui(const ShimmyGameDescriptor *desc);
  * shimmy_uninstall_main with --uninstall implied when absent. Anything else runs shimmy_run_gui.
  * Answers the process exit code. A build without a desktop GUI answers 1 for the GUI route. */
 int shimmy_installer_main(const ShimmyGameDescriptor *desc, int argc, char **argv);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

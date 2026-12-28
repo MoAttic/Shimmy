@@ -5,9 +5,6 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /** Reads the monotonic clock in nanoseconds. */
 uint64_t shimmy_clock_now(void);
 /** Sleeps until the deadline. In a browser the frame callback is paced by the display, so this returns at once. */
@@ -19,7 +16,4 @@ typedef bool (*ShimmyFrame)(void *arg, uint64_t now_ns);
  * emscripten_set_main_loop_arg and never returns to the caller (the browser owns the loop).
  * Elsewhere it loops in place and the frame paces itself with shimmy_clock_sleep. */
 void shimmy_clock_run(ShimmyFrame frame, void *arg);
-#ifdef __cplusplus
-}
-#endif
 #endif

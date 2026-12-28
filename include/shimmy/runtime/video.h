@@ -5,9 +5,6 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <SDL3/SDL.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
 /** Opens a software window. Destroy with SDL_DestroyWindow. Free the mode list with SDL_free.
  * A null fullscreen mode selects the desktop resolution. */
 SDL_Window *shimmy_video_open(const char *title, int w, int h);
@@ -44,7 +41,4 @@ bool shimmy_video_fullscreen(SDL_Window *window, bool enable, const SDL_DisplayM
 bool shimmy_video_resize(SDL_Window *window, int w, int h);
 /** Scales a frame onto the window surface and shows it. */
 bool shimmy_video_present(SDL_Window *window, SDL_Surface *frame);
-#ifdef __cplusplus
-}
-#endif
 #endif

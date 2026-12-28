@@ -5,9 +5,6 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /* Trusted directory roots. Search mods in order, then user, then base.
  * Names use forward slashes. The caller closes a successful read. */
 /** Layered directory roots that a named file is looked up in. */
@@ -36,7 +33,4 @@ typedef void (*ShimmyFileReady)(void *arg, const char *path, uint64_t size);
 void shimmy_files_on_upload(ShimmyFileReady ready, void *arg);
 /** The page host calls this when it finished a file. A host may call it to simulate one. */
 void shimmy_files_upload_done(const char *path, uint64_t size);
-#ifdef __cplusplus
-}
-#endif
 #endif

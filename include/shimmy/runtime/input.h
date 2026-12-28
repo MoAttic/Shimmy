@@ -5,10 +5,6 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <SDL3/SDL.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-/* The MoTech header declares no linkage of its own, so it is read inside this block. */
 #include "motech/controller_types.h"
 
 /** A finger on the screen. x and y run from 0 to 1 across the window. */
@@ -56,7 +52,4 @@ bool shimmy_input_capture(SDL_Window *window, bool enable);
 void shimmy_input_take_motion(ShimmyInput *input, float *dx, float *dy);
 /** Closes the pad and clears the input state. */
 void shimmy_input_close(ShimmyInput *input);
-#ifdef __cplusplus
-}
-#endif
 #endif

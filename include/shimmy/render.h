@@ -14,10 +14,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #define SHIMMY_DEFAULT_WIDTH 860
 #define SHIMMY_DEFAULT_HEIGHT 560
 #define SHIMMY_MAX_HIT_REGIONS 24
@@ -164,9 +160,5 @@ bool shimmy_draw_brand_icon(ShimmyRenderContext *ctx,
  * rect is x, y, SHIMMY_SUPPORT_BADGE_W, SHIMMY_SUPPORT_BADGE_H. Answers false when it did not
  * decode and nothing was drawn. */
 bool shimmy_draw_support_badge(uint8_t *rgba, int buf_w, int buf_h, int x, int y, bool hovered);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

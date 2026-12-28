@@ -8,10 +8,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** Returns true if rel_path matches any entry in preserved_paths (exact or prefix match). */
 bool shimmy_path_is_preserved(const char *rel_path,
                               const char *const *preserved_paths,
@@ -193,9 +189,5 @@ bool shimmy_write_rgba_png(const char *path,
                            int height,
                            char *err,
                            size_t err_cap);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

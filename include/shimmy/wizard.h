@@ -7,10 +7,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #define SHIMMY_PATH_MAX 1024
 #define SHIMMY_WIZARD_VERSION_MAX 128
 #define SHIMMY_WIZARD_STAGE_MAX 256
@@ -103,9 +99,5 @@ typedef bool (*ShimmyOpenUrlFn)(const char *url, void *ctx);
 /** Opens the support link through open_url when the current screen shows one.
  * Answers false when no link shows or open_url fails. */
 bool shimmy_wizard_open_support_link(const ShimmyWizardState *state, ShimmyOpenUrlFn open_url, void *ctx);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

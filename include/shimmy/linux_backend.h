@@ -15,10 +15,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The kind of one window event. */
 typedef enum {
     SHIMMY_LEV_CLOSE = 1,          /* The user asked to close the window. */
@@ -141,9 +137,5 @@ int shimmy_linux_session_run(const ShimmyGameDescriptor *desc,
                              bool *opened,
                              char *err,
                              size_t err_cap);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

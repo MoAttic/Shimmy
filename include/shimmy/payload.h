@@ -11,10 +11,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The outcome of packing or unpacking a payload. */
 typedef enum {
     SHIMMY_PAYLOAD_OK = 0,
@@ -55,9 +51,5 @@ void shimmy_payload_free(void *p);
  * not null. Returns false on invalid, truncated or oversized data. */
 bool shimmy_inflate_raw(const uint8_t *src, size_t len, size_t *consumed, uint8_t *out, size_t out_cap,
                         size_t *out_len);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

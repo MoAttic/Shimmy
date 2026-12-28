@@ -34,6 +34,14 @@ How a port keeps its release files small.
   RPi. Video, audio, joystick, gamepad, haptic, `HIDAPI`, Wayland, X11, Pulse, `ALSA`, `WASAPI`,
   DirectSound, XInput, Vulkan and OpenGL stay. `KEEP SDL_GPU` leaves one option as the cache has it.
 
+## Build cache
+
+- `cmake/ShimmyBuildCache.cmake` links the release programs of a Clang build through ThinLTO with `ld.lld`.
+- The ThinLTO cache lies in `SHIMMY_THINLTO_CACHE_DIR` and stays under 2 GiB. `SHIMMY_THINLTO_JOBS` caps its threads.
+- A port turns it on with `SHIMMY_THIN_LTO` and calls `shimmy_thin_lto(<target>...)` on its own targets.
+- The MoTech libraries build with `-fno-lto` and without precompiled headers.
+- Only the first configure of a MoTech pin needs the network.
+
 ## Android APK
 
 - Every ELF native library is stripped with `llvm-strip --strip-unneeded` before it joins the APK.

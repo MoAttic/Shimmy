@@ -70,4 +70,17 @@ bool shimmy_linux_write_pipe(int fd, const char *text, size_t size, int timeout_
 /** Opens a pipe whose ends never block and close on exec, the way a window loop is woken. */
 bool shimmy_linux_notify_pipe(int fds[2]);
 
+/** What one blocking wait of a window loop reads: the backend, its window and the notification pipe. */
+typedef struct {
+    const ShimmyLinuxBackend *be;
+    ShimmyLinuxWindow *win;
+    int notify_fd;
+    void (*notified)(void *ctx); /* Empties the pipe and takes what the threads reported. */
+    void *ctx;
+} ShimmyLinuxWaiter;
+
+/** Blocks on the backend and the pipe, then delivers what arrived. Answers false when the display is
+ * lost. */
+bool shimmy_linux_wait_and_dispatch(const ShimmyLinuxWaiter *waiter);
+
 #endif

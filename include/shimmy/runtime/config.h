@@ -5,9 +5,6 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /** Value kind of one setting in the schema. */
 typedef enum { SHIMMY_BOOL, SHIMMY_INT, SHIMMY_FLOAT, SHIMMY_STRING } ShimmyType;
 
@@ -40,7 +37,4 @@ bool shimmy_config_save(FILE *file, const ShimmySetting *settings, size_t count)
 bool shimmy_config_load_path(const char *path, ShimmySetting *settings, size_t count);
 /** Saves the settings to a file through a temporary file. */
 bool shimmy_config_save_path(const char *path, const ShimmySetting *settings, size_t count);
-#ifdef __cplusplus
-}
-#endif
 #endif

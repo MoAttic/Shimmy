@@ -30,10 +30,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #define SHIMMY_UNINSTALL_MAX_ITEMS 48
 #define SHIMMY_UNINSTALL_MAX_PRESERVED 32
 #define SHIMMY_UNINSTALL_PRESERVED_PATH_MAX 256
@@ -136,9 +132,5 @@ int shimmy_uninstall_main(const ShimmyGameDescriptor *desc, int argc, char **arg
 
 /* Shows the uninstall dialog for an already resolved install. Answers 0 on success or cancel. */
 int shimmy_uninstall_run_gui(const ShimmyGameDescriptor *desc, const ShimmyPaths *paths);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

@@ -17,10 +17,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #define SHIMMY_DIALOG_MAX_BUTTONS 4
 #define SHIMMY_DIALOG_MAX_CHOICES 3
 #define SHIMMY_DIALOG_BODY_LINE_H 16
@@ -143,9 +139,5 @@ ShimmyDialogHit shimmy_dialog_hit_test(const ShimmyDialogLayout *layout, int x, 
 
 /** Counts the lines of a body text. */
 int shimmy_dialog_count_lines(const char *text);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

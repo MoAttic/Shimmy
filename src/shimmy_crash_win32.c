@@ -24,13 +24,16 @@
 #include <windows.h>
 #include <tlhelp32.h>
 
+#include <inttypes.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define WIN_SIGABRT 22
+/** No stack lies under this address. */
+enum { LOWEST_STACK = 4096 };
 
+/** The capture of this process. The filter runs without the heap, so its buffers stand here. */
 static struct {
     bool installed;
     bool in_helper;
@@ -46,12 +49,14 @@ static struct {
 
 static volatile LONG g_busy;
 
+/** Writes the cause of a failure. */
 static void set_err(char *err, size_t cap, const char *msg)
 {
     if (err && cap)
         shimmy_format_clip(err, cap, "%s", msg);
 }
 
+/** Answers the time in seconds since 1970. */
 static int64_t unix_now(void)
 {
     FILETIME ft;
@@ -62,6 +67,7 @@ static int64_t unix_now(void)
     return (int64_t)((u.QuadPart - 116444736000000000ULL) / 10000000ULL);
 }
 
+/** Adds one register to the capture. */
 static void add_reg(ShimmyCrashCapture *c, const char *name, uint64_t value)
 {
     if (c->register_count >= SHIMMY_CRASH_MAX_REGISTERS || !name)
@@ -76,6 +82,7 @@ static void add_reg(ShimmyCrashCapture *c, const char *name, uint64_t value)
     r->value = value;
 }
 
+/** Adds one frame. The same address twice in a row is one frame. */
 static void append_bt_frame(ShimmyCrashCapture *c, uint64_t addr)
 {
     if (c->backtrace_count >= SHIMMY_CRASH_MAX_BACKTRACE)
@@ -133,6 +140,7 @@ size_t shimmy_crash_capture_backtrace(uint64_t *out_addrs, size_t max_frames)
     return count;
 }
 
+/** Copies the processor registers of a context. */
 static void capture_registers_from_context(const CONTEXT *ctx, ShimmyCrashCapture *c)
 {
     if (!ctx)
@@ -203,9 +211,10 @@ static void capture_registers_from_context(const CONTEXT *ctx, ShimmyCrashCaptur
 #endif
 }
 
+/** Reads the words at the top of the stack. */
 static void capture_stack_words_win32(ShimmyCrashCapture *c)
 {
-    if (!c->has_stack_pointer || c->stack_pointer < 4096u)
+    if (!c->has_stack_pointer || c->stack_pointer < LOWEST_STACK)
         return;
     uintptr_t words[SHIMMY_CRASH_MAX_STACK_WORDS];
     size_t got_words = 0;
@@ -232,68 +241,106 @@ static void capture_stack_words_win32(ShimmyCrashCapture *c)
     }
 }
 
-static void capture_backtrace_from_context_win32(const CONTEXT *orig_ctx, ShimmyCrashCapture *c)
-{
-    if (orig_ctx) {
 #if defined(_M_X64) || defined(__x86_64__)
-        CONTEXT ctx = *orig_ctx;
-        HANDLE self = GetCurrentProcess();
-        for (size_t i = 0; i < SHIMMY_CRASH_MAX_BACKTRACE; ++i) {
-            append_bt_frame(c, (uint64_t)ctx.Rip);
-            DWORD64 img_base = 0;
-            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &img_base, NULL);
-            if (fn) {
-                PVOID handler_data = NULL;
-                DWORD64 establisher = 0;
-                RtlVirtualUnwind(UNW_FLAG_NHANDLER, img_base, ctx.Rip, fn, &ctx, &handler_data, &establisher, NULL);
-            } else {
-                /* Leaf function or NULL function pointer jump (RIP=0): pop return address from [RSP]. */
-                DWORD64 ret_addr = 0;
-                SIZE_T got = 0;
-                if (ctx.Rsp < 4096u ||
-                    !ReadProcessMemory(self, (LPCVOID)(uintptr_t)ctx.Rsp, &ret_addr, sizeof ret_addr, &got) ||
-                    got != sizeof ret_addr || ret_addr == 0) {
-                    break;
-                }
-                ctx.Rip = ret_addr;
-                ctx.Rsp += 8;
-            }
-            if (ctx.Rip == 0)
-                break;
-        }
-#elif defined(_M_ARM64) || defined(__aarch64__)
-        CONTEXT ctx = *orig_ctx;
-        for (size_t i = 0; i < SHIMMY_CRASH_MAX_BACKTRACE; ++i) {
-            append_bt_frame(c, (uint64_t)ctx.Pc);
-            ULONG_PTR img_base = 0;
-            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Pc, &img_base, NULL);
-            if (fn) {
-                PVOID handler_data = NULL;
-                ULONG_PTR establisher = 0;
-                RtlVirtualUnwind(UNW_FLAG_NHANDLER, img_base, ctx.Pc, fn, &ctx, &handler_data, &establisher, NULL);
-            } else {
-                if (ctx.Lr == 0 || ctx.Lr == ctx.Pc)
-                    break;
-                ctx.Pc = ctx.Lr;
-                ctx.Lr = 0;
-            }
-            if (ctx.Pc == 0)
-                break;
-        }
-#else
-        if (c->has_program_counter)
-            append_bt_frame(c, c->program_counter);
-#endif
+/** Pops the return address of a leaf function, or of a jump through a NULL function pointer. */
+static bool pop_return_address(CONTEXT *ctx)
+{
+    DWORD64 target = 0;
+    SIZE_T got = 0;
+    if (ctx->Rsp < LOWEST_STACK) {
+        return false;
     }
+    BOOL read = ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(uintptr_t)ctx->Rsp, &target, sizeof target, &got);
+    if (!read || got != sizeof target) {
+        return false;
+    }
+    ctx->Rip = target;
+    ctx->Rsp += sizeof target;
+    return true;
+}
 
-    if (c->backtrace_count <= 1) {
-        uint64_t raw[SHIMMY_CRASH_MAX_BACKTRACE];
-        size_t n = shimmy_crash_capture_backtrace(raw, SHIMMY_CRASH_MAX_BACKTRACE);
-        for (size_t i = 0; i < n && c->backtrace_count < SHIMMY_CRASH_MAX_BACKTRACE; ++i)
-            append_bt_frame(c, raw[i]);
+/** Steps from a frame to its caller. Answers false at the end of the stack. */
+static bool unwind_frame(CONTEXT *ctx)
+{
+    DWORD64 image = 0;
+    PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx->Rip, &image, NULL);
+    if (fn) {
+        PVOID handler_data = NULL;
+        DWORD64 establisher = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx->Rip, fn, ctx, &handler_data, &establisher, NULL);
+    } else if (!pop_return_address(ctx)) {
+        return false;
+    }
+    return ctx->Rip != 0;
+}
+
+/** Walks the stack from a processor context. */
+static void walk_stack(const CONTEXT *from, ShimmyCrashCapture *c)
+{
+    CONTEXT ctx = *from;
+    size_t frames = 0;
+    do {
+        append_bt_frame(c, (uint64_t)ctx.Rip);
+    } while (++frames < SHIMMY_CRASH_MAX_BACKTRACE && unwind_frame(&ctx));
+}
+#elif defined(_M_ARM64) || defined(__aarch64__)
+/** Steps from a frame to its caller. Answers false at the end of the stack. */
+static bool unwind_frame(CONTEXT *ctx)
+{
+    ULONG_PTR image = 0;
+    PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx->Pc, &image, NULL);
+    if (fn) {
+        PVOID handler_data = NULL;
+        ULONG_PTR establisher = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx->Pc, fn, ctx, &handler_data, &establisher, NULL);
+    } else {
+        if (ctx->Lr == ctx->Pc) {
+            return false;
+        }
+        ctx->Pc = ctx->Lr;
+        ctx->Lr = 0;
+    }
+    return ctx->Pc != 0;
+}
+
+/** Walks the stack from a processor context. */
+static void walk_stack(const CONTEXT *from, ShimmyCrashCapture *c)
+{
+    CONTEXT ctx = *from;
+    size_t frames = 0;
+    do {
+        append_bt_frame(c, (uint64_t)ctx.Pc);
+    } while (++frames < SHIMMY_CRASH_MAX_BACKTRACE && unwind_frame(&ctx));
+}
+#else
+/** Keeps the one address that is known. This processor has no table to unwind with. */
+static void walk_stack(const CONTEXT *from, ShimmyCrashCapture *c)
+{
+    (void)from;
+    if (c->has_program_counter) {
+        append_bt_frame(c, c->program_counter);
+    }
+}
+#endif
+
+/** Fills the backtrace from a processor context, or from the caller when that gives no more than one
+ * frame. */
+static void capture_backtrace_from_context_win32(const CONTEXT *from, ShimmyCrashCapture *c)
+{
+    if (from) {
+        walk_stack(from, c);
+    }
+    if (c->backtrace_count > 1) {
+        return;
+    }
+    uint64_t raw[SHIMMY_CRASH_MAX_BACKTRACE];
+    size_t count = shimmy_crash_capture_backtrace(raw, SHIMMY_CRASH_MAX_BACKTRACE);
+    for (size_t i = 0; i < count; ++i) {
+        append_bt_frame(c, raw[i]);
     }
 }
 
+/** Writes the record file with calls that need no heap. */
 static void write_record(const ShimmyCrashCapture *c)
 {
     size_t n = shimmy_crash_compose_record(g.record, sizeof g.record, g.header, g.header_len, c);
@@ -305,6 +352,7 @@ static void write_record(const ShimmyCrashCapture *c)
     CloseHandle(h);
 }
 
+/** Records an exception that nothing handled. */
 static LONG WINAPI on_exception(EXCEPTION_POINTERS *ep)
 {
     if (InterlockedExchange(&g_busy, 1) != 0) {
@@ -344,6 +392,7 @@ static LONG WINAPI on_exception(EXCEPTION_POINTERS *ep)
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+/** Records an abort. */
 static void on_abort(int sig)
 {
     if (InterlockedExchange(&g_busy, 1) == 0) {
@@ -360,6 +409,7 @@ static void on_abort(int sig)
     /* Returning lets the CRT finish abort() with its own exit code. */
 }
 
+/** Names the system and its processor. */
 static void os_text(char *os, size_t os_cap, char *arch, size_t arch_cap)
 {
     shimmy_format_clip(os, os_cap, "Windows");
@@ -373,8 +423,8 @@ static void os_text(char *os, size_t os_cap, char *arch, size_t arch_cap)
         memset(&v, 0, sizeof v);
         v.dwOSVersionInfoSize = sizeof v;
         if (fn && fn(&v) == 0)
-            shimmy_format_clip(os, os_cap, "Windows %lu.%lu.%lu", (unsigned long)v.dwMajorVersion,
-                               (unsigned long)v.dwMinorVersion, (unsigned long)v.dwBuildNumber);
+            shimmy_format_clip(os, os_cap, "Windows %" PRIu32 ".%" PRIu32 ".%" PRIu32, (uint32_t)v.dwMajorVersion,
+                               (uint32_t)v.dwMinorVersion, (uint32_t)v.dwBuildNumber);
     }
     SYSTEM_INFO si;
     GetNativeSystemInfo(&si);
@@ -397,6 +447,7 @@ static void os_text(char *os, size_t os_cap, char *arch, size_t arch_cap)
     shimmy_format_clip(arch, arch_cap, "%s", a);
 }
 
+/** Starts the program that shows the report once this one is gone. */
 static bool spawn_helper(char *err, size_t err_cap)
 {
     wchar_t exe[SHIMMY_CRASH_PATH_MAX];
@@ -424,8 +475,8 @@ static bool spawn_helper(char *err, size_t err_cap)
     UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &self, sizeof self, NULL, NULL);
 
     wchar_t cmd[SHIMMY_CRASH_PATH_MAX + 128];
-    _snwprintf(cmd, sizeof cmd / sizeof cmd[0], L"\"%ls\" " L"--shimmy-crash-helper" L" %llu %lu", exe,
-               (unsigned long long)(uintptr_t)self, (unsigned long)GetCurrentProcessId());
+    _snwprintf(cmd, sizeof cmd / sizeof cmd[0], L"\"%ls\" " L"--shimmy-crash-helper" L" %llu %u", exe,
+               (unsigned long long)(uintptr_t)self, (unsigned)GetCurrentProcessId());
     cmd[sizeof cmd / sizeof cmd[0] - 1] = L'\0';
 
     STARTUPINFOEXW si;
@@ -465,8 +516,8 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
     if (!shimmy_desktop_mkdir_p(cfg->crash_dir, err, err_cap))
         return false;
     char name[64];
-    shimmy_format_clip(name, sizeof name, SHIMMY_CRASH_PENDING_PREFIX "%lu" SHIMMY_CRASH_PENDING_SUFFIX,
-                       (unsigned long)GetCurrentProcessId());
+    shimmy_format_clip(name, sizeof name, SHIMMY_CRASH_PENDING_PREFIX "%" PRIu32 SHIMMY_CRASH_PENDING_SUFFIX,
+                       (uint32_t)GetCurrentProcessId());
     if (!shimmy_fs_join(g.pending_path, sizeof g.pending_path, cfg->crash_dir, name) ||
         MultiByteToWideChar(CP_UTF8, 0, g.pending_path, -1, g.pending_path_w, SHIMMY_CRASH_PATH_MAX) <= 0) {
         set_err(err, err_cap, "crash: crash folder path is too long");

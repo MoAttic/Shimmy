@@ -21,6 +21,7 @@ Source: [architecture.d2](diagrams/architecture.d2)
 ## Port boundary
 
 - A port reaches the kit through its adapter.
+- The public headers are plain C23. A C++ port MUST include them inside `extern "C" { }`.
 - The port finds, checks and prepares its own game data. The kit MUST NOT read or unpack it.
 - A port repository MUST NOT hold Java, JavaScript or `HTML`. The kit owns those files.
 

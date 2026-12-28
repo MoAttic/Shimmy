@@ -17,6 +17,8 @@ shimmy_lean_global()
 if(NOT WIN32 AND NOT EMSCRIPTEN)
     include(cmake/ShimmyMoTech.cmake)
 endif()
+# Release programs link through ThinLTO with a bounded cache. Fetched libraries stay out of it.
+include(cmake/ShimmyBuildCache.cmake)
 function(shimmy_warnings target)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src")
     if(BUILD_TESTING)
@@ -146,7 +148,8 @@ elseif(SHIMMY_BUILD_GUI AND UNIX AND NOT APPLE)
 endif()
 
 if(SHIMMY_WIN32_GUI)
-    list(APPEND SHIMMY_SOURCES src/shimmy_win32.c src/shimmy_win32_dialog.c)
+    list(APPEND SHIMMY_SOURCES src/shimmy_win32.c src/shimmy_win32_dialog.c
+        src/shimmy_win32_window.c src/shimmy_win32_badge.c)
 elseif(SHIMMY_LINUX_GUI)
     # Native Wayland runs first. X11 loads libX11.so.6 with dlopen only when Wayland fails, so the
     # Xlib headers are needed to build and no X11 library is linked. FreeType draws the text.
@@ -231,6 +234,7 @@ if(SHIMMY_WIN32_GUI OR SHIMMY_LINUX_GUI)
 endif()
 
 shimmy_warnings(shimmy)
+shimmy_thin_lto(shimmy)
 
 if(WIN32)
     # Windows 10 APIs: process handle lists for the crash helper and thread stack guarantees.
@@ -282,10 +286,12 @@ include(cmake/ShimmySDL3Wayland.cmake)
 add_library(shimmy_standard STATIC src/shimmy_standard.c src/shimmy_standard_text.c src/shimmy_standard_ui.c)
 target_link_libraries(shimmy_standard PUBLIC shimmy)
 shimmy_warnings(shimmy_standard)
+shimmy_thin_lto(shimmy_standard)
 
 add_executable(shimmy_release tools/shimmy_release.c)
 target_link_libraries(shimmy_release PRIVATE shimmy_standard)
 shimmy_warnings(shimmy_release)
+shimmy_thin_lto(shimmy_release)
 
 # The payload packer runs on the build machine. A cross build compiles it with the host compiler
 # instead (cmake/ShimmyPayload.cmake), so the target does not get one.
@@ -294,6 +300,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(shimmy_payload tools/shimmy_payload_main.c tools/shimmy_payload.c ${SHIMMY_PAYLOAD_SOURCES})
     target_include_directories(shimmy_payload PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     shimmy_warnings(shimmy_payload)
+    shimmy_thin_lto(shimmy_payload)
 endif()
 include(cmake/ShimmyPayload.cmake)
 
@@ -301,6 +308,7 @@ if(UNIX AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
     add_executable(shimmy_pack_run tools/shimmy_pack_run_main.c tools/shimmy_pack_run.c ${SHIMMY_PAYLOAD_SOURCES})
     target_include_directories(shimmy_pack_run PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     shimmy_warnings(shimmy_pack_run)
+    shimmy_thin_lto(shimmy_pack_run)
     include(cmake/ShimmyRunBundle.cmake)
 endif()
 
@@ -383,8 +391,8 @@ if(BUILD_TESTING)
     shimmy_add_c_test(test_shimmy_version tests/test_shimmy_version.c)
     shimmy_add_c_test(test_shimmy_pick_file tests/test_shimmy_pick_file.c)
     target_link_libraries(test_shimmy_pick_file PRIVATE shimmy_pick_file)
-    # A C++ game calls the picker through the public header. The Android declarations link against a C
-    # fake, so a name without C linkage fails the build. A cross build and a build inside a game leave it
+    # A C++ game reads the public headers inside extern "C" and calls the picker. The Android
+    # declarations link against a C fake, so a name without C linkage fails the build. A cross build and a build inside a game leave it
     # out, so neither needs a C++ compiler.
     if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_CROSSCOMPILING)
         enable_language(CXX)

@@ -21,10 +21,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #define SHIMMY_MANIFEST_FILE "install-manifest.json"
 #define SHIMMY_MANIFEST_FORMAT 2
 #define SHIMMY_MANIFEST_ID_MAX 128
@@ -63,9 +59,5 @@ char *shimmy_manifest_to_json(const ShimmyManifest *m, size_t *out_len);
 
 /** Replaces the program file list. Entries are copied, sorted and de-duplicated. */
 bool shimmy_manifest_set_binary_files(ShimmyManifest *m, const char *const *files, size_t count);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

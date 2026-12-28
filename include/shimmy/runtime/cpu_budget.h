@@ -15,10 +15,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* Effective CPU count at or below which hardware is treated as low-end / constrained. */
 #define SHIMMY_RUNTIME_LOW_END_CPU_THRESHOLD 2.0
 
@@ -110,9 +106,5 @@ int shimmy_runtime_apply_low_end_env_hints_with(const ShimmyCpuBudget *budget,
                                                 ShimmyRuntimeEnvGetFn get_fn,
                                                 ShimmyRuntimeEnvSetFn set_fn,
                                                 void *userdata);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif
