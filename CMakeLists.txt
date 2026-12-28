@@ -377,6 +377,7 @@ if(BUILD_TESTING)
             COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/portable_archive_test.cmake"
             COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/android_apk_test.cmake"
             COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/link_checks_test.cmake"
+            COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/build_needs_test.cmake"
             VERBATIM)
     endif()
     shimmy_add_c_test(test_shimmy_version tests/test_shimmy_version.c)

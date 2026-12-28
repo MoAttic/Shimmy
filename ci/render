@@ -236,6 +236,10 @@ FILENAME == "ci/requirements.txt" {
     if (carrier($3) == "") { badline("unknown LLVM tool " $3); next }
     count++; roles[count] = $1; packages[count] = carrier($3)
     known[$1] = 1
+  } else if ($2 == "module") {
+    # A build machine is chosen by these, so no block installs them.
+    if ($1 != "linux") { badline("a module is a need of the linux role, got " $1); next }
+    if ($3 !~ /^[A-Za-z0-9][A-Za-z0-9._+-]*$/) { badline("bad module name " $3); next }
   } else if ($2 == "toolchain" || $2 == "dep") {
     commit = $3
     sub(/^.*@/, "", commit)

@@ -1,6 +1,6 @@
 # Every package, toolchain pin and source pin the CI jobs need, one entry per line: role kind item.
-# kind is apt (a Debian 13 package), llvm (a tool or runtime of the pinned LLVM), toolchain (name=version) or
-# dep (name=repository@commit). Each block of ci/blocks names its roles in a "# requires:" line, and
+# kind is apt (a Debian 13 package), llvm (a tool or runtime of the pinned LLVM), toolchain (name=version),
+# dep (name=repository@commit) or module (a pkg-config module the linux build needs). Each block of ci/blocks names its roles in a "# requires:" line, and
 # sh ci/render --check compares the packages it installs with this file.
 # Tools of Essential packages (tar, gzip, findutils) are part of every Debian system and are not listed.
 
@@ -24,6 +24,15 @@ linux apt libx11-dev
 linux apt libfreetype-dev
 linux apt libfontconfig-dev
 linux apt libsdl3-dev # headers for the runtime device tests
+# The pkg-config modules CMakeLists.txt asks for. A build is placed only on a machine that holds them all.
+linux module wayland-client
+linux module wayland-cursor
+linux module xkbcommon
+linux module wayland-protocols
+linux module freetype2
+linux module fontconfig
+linux module x11
+linux module dbus-1
 
 # The Windows x86_64 cross build of cmake/Toolchain-mingw64.cmake.
 mingw64 apt cmake
