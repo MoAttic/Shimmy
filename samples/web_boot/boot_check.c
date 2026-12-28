@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* The boot check of the web bundle. CI starts it in a headless browser through emrun, which reports
- * the exit code: 0 when a file persists, a window, audio and gamepads open and five frames draw.
+ * the exit code: 0 when a file persists, a window and audio open and five frames draw.
  * It needs a cross-origin isolated page with OPFS, so it runs in a browser only. */
 #include "shimmy/runtime.h"
 
@@ -30,7 +30,6 @@ enum { FRAMES = 5, UPLOAD_BYTES = 12 };
 static struct {
     SDL_Window *window;
     ShimmyAudio audio;
-    ShimmyInput input;
     uint64_t last_ns;
     int frames;
     int uploads;
@@ -69,9 +68,9 @@ static void storage(void) {
     expect(game.uploads == 1, "the upload reaches the game");
 }
 
-/* The window, its 4:3 viewport, audio and input open. */
+/* The window, its 4:3 viewport and audio open. */
 static void devices(void) {
-    expect(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD), "SDL starts");
+    expect(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO), "SDL starts");
     ShimmyVideoApi api = shimmy_video_best_api();
     game.window = shimmy_video_open_api("Shimmy boot check", 640, 480, api);
     expect(game.window != NULL, "the window opens");
@@ -86,7 +85,6 @@ static void devices(void) {
            "the viewport is answered");
     expect(view.x * 2 + view.w <= width + 1 && view.y * 2 + view.h <= height + 1, "the viewport fits the window");
     expect(shimmy_audio_open(&game.audio, (SDL_AudioSpec){SDL_AUDIO_F32, 2, 48000}), "audio opens");
-    shimmy_input_open(&game.input);
 }
 
 /* A dark border with the logical 4:3 area in coral. */

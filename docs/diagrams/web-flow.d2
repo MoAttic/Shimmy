@@ -17,10 +17,8 @@ game: Game on the Shimmy runtime {
   loop: Frame callback
   video: Canvas in device pixels
   audio: Audio after first gesture
-  input: Pointer Lock, gamepad, touch
   loop -> video
   loop -> audio
-  loop -> input
 }
 
 page -> host.check: mountShimmy

@@ -10,9 +10,8 @@ Source: [architecture.d2](diagrams/architecture.d2)
 
 - The installer and uninstaller serve Windows and Linux. See [InstallersAndPortable](InstallersAndPortable).
 - The crash reporter shows a native dialog on Windows and Linux, an Activity on Android and a card in the browser.
-- The shared runtime covers video, audio, input, clock and the persistent folder on SDL3.
-- The runtime reads each open pad from the MoTech controller table, which sets its prompt family and confirm button.
-- Settings and the lookup of mod files belong to MoTech, which a game links beside the runtime.
+- The shared runtime covers video, audio, clock and the persistent folder on SDL3.
+- Input, settings and the lookup of mod files belong to MoTech, which a game links beside the runtime.
 - Android packaging builds the APK with the kit's own Activities.
 - An Android game asks the player for a file through `shimmy/pick_file.h` and the `shimmy_pick_file` library. The kit copies the bytes to a path under the app's `filesDir` and does not read them.
 - The web bundle carries the page and its host module. See [Browser](Browser).

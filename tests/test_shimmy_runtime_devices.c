@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: MIT */
-/* Video, audio, gamepads and the clock of the runtime on an SDL that lives in this file: the test
+/* Video, audio and the clock of the runtime on an SDL that lives in this file: the test
  * links no SDL, so no window, device or driver is opened. */
 #include "shimmy/runtime/audio.h"
 #include "shimmy/runtime/clock.h"
-#include "shimmy/runtime/input.h"
 #include "shimmy/runtime/video.h"
 
 #include <stdio.h>
@@ -18,9 +17,7 @@
         }                                                                                          \
     } while (0)
 
-enum { PADS = 4 };
-
-/* One device of each kind: the window, the output stream and the pads that are plugged in. */
+/* One device of each kind: the window and the output stream. */
 static struct {
     int window_w;
     int window_h;
@@ -30,38 +27,22 @@ static struct {
     int blits;
     int updates;
     char title[64];
-    bool relative_mouse;
     bool no_audio_device;
     int streams_opened;
     int streams_destroyed;
     float gain;
     int resumes;
     int bytes_written;
-    struct {
-        SDL_JoystickID id;
-        SDL_GamepadType type;
-        Uint16 vendor;
-        Uint16 product;
-        bool unplugged;
-    } pads[PADS];
-    int pads_closed;
     Uint64 now;
     Uint64 delayed;
-    /* The lists SDL handed out, and how many came back. */
+    /* The list SDL handed out, and whether it came back. */
     SDL_DisplayMode *modes[1];
-    SDL_JoystickID pad_list[PADS + 1];
-    int lists_out;
-    int lists_back;
+    bool modes_out;
 } k;
 
 static int g_window;
 static SDL_Surface g_surface;
 static int g_stream;
-
-static int pad_index(const SDL_Gamepad *pad)
-{
-    return (int)((const char *)pad - (const char *)k.pads) / (int)sizeof k.pads[0];
-}
 
 bool SDL_SetError(const char *fmt, ...)
 {
@@ -82,7 +63,9 @@ void SDL_LogError(int category, const char *fmt, ...)
 
 void SDL_free(void *mem)
 {
-    k.lists_back += mem == (void *)k.modes || mem == (void *)k.pad_list;
+    if (mem == (void *)k.modes) {
+        k.modes_out = false;
+    }
 }
 
 int SDL_abs(int x)
@@ -154,7 +137,7 @@ SDL_DisplayMode **SDL_GetFullscreenDisplayModes(SDL_DisplayID display, int *coun
 {
     (void)display;
     *count = 0;
-    k.lists_out++;
+    k.modes_out = true;
     return k.modes;
 }
 
@@ -209,13 +192,6 @@ bool SDL_UpdateWindowSurface(SDL_Window *window)
     return true;
 }
 
-bool SDL_SetWindowRelativeMouseMode(SDL_Window *window, bool enabled)
-{
-    (void)window;
-    k.relative_mouse = enabled;
-    return true;
-}
-
 SDL_AudioStream *SDL_OpenAudioDeviceStream(SDL_AudioDeviceID device, const SDL_AudioSpec *spec,
                                            SDL_AudioStreamCallback callback, void *userdata)
 {
@@ -264,55 +240,6 @@ bool SDL_PutAudioStreamData(SDL_AudioStream *stream, const void *buf, int len)
     return true;
 }
 
-SDL_JoystickID *SDL_GetGamepads(int *count)
-{
-    *count = 0;
-    for (int i = 0; i < PADS; ++i) {
-        if (k.pads[i].id && !k.pads[i].unplugged) {
-            k.pad_list[(*count)++] = k.pads[i].id;
-        }
-    }
-    k.pad_list[*count] = 0;
-    k.lists_out++;
-    return k.pad_list;
-}
-
-SDL_Gamepad *SDL_OpenGamepad(SDL_JoystickID id)
-{
-    for (int i = 0; i < PADS; ++i) {
-        if (k.pads[i].id == id) {
-            return (SDL_Gamepad *)&k.pads[i];
-        }
-    }
-    return NULL;
-}
-
-void SDL_CloseGamepad(SDL_Gamepad *pad)
-{
-    (void)pad;
-    k.pads_closed++;
-}
-
-SDL_GamepadType SDL_GetGamepadType(SDL_Gamepad *pad)
-{
-    return k.pads[pad_index(pad)].type;
-}
-
-Uint16 SDL_GetGamepadVendor(SDL_Gamepad *pad)
-{
-    return k.pads[pad_index(pad)].vendor;
-}
-
-Uint16 SDL_GetGamepadProduct(SDL_Gamepad *pad)
-{
-    return k.pads[pad_index(pad)].product;
-}
-
-SDL_JoystickID SDL_GetGamepadID(SDL_Gamepad *pad)
-{
-    return k.pads[pad_index(pad)].id;
-}
-
 Uint64 SDL_GetTicksNS(void)
 {
     return k.now;
@@ -337,7 +264,9 @@ static void video(void)
     CHECK(!k.opengl && k.gl_attributes == 0);
     int count = -1;
     SDL_DisplayMode **modes = shimmy_video_modes(w, &count);
-    CHECK(modes == k.modes && count == 0);
+    CHECK(modes == k.modes && count == 0 && k.modes_out);
+    SDL_free((void *)modes);
+    CHECK(!k.modes_out);
     CHECK(shimmy_video_fullscreen(w, true, NULL) && k.fullscreen);
     CHECK(shimmy_video_fullscreen(w, false, NULL) && !k.fullscreen);
     CHECK(shimmy_video_resize(w, 160, 120) && k.window_w == 160 && k.window_h == 120);
@@ -386,63 +315,6 @@ static void audio(void)
     CHECK(!shimmy_audio_open(&output, spec));
 }
 
-static void plug(int slot, SDL_JoystickID id, SDL_GamepadType type, Uint16 vendor, Uint16 product)
-{
-    k.pads[slot].id = id;
-    k.pads[slot].type = type;
-    k.pads[slot].vendor = vendor;
-    k.pads[slot].product = product;
-}
-
-static void input(void)
-{
-    reset();
-    ShimmyInput in;
-    shimmy_input_open(&in);
-    CHECK(!in.pad);
-    ShimmyBinding jump = {SDL_SCANCODE_SPACE, SDL_BUTTON_LEFT, SDL_GAMEPAD_BUTTON_SOUTH};
-    plug(0, 11, SDL_GAMEPAD_TYPE_XBOXONE, 0x045e, 0x0b12);
-    SDL_Event e = {0};
-    e.type = SDL_EVENT_GAMEPAD_ADDED;
-    e.gdevice.which = 11;
-    shimmy_input_event(&in, &e);
-    CHECK(in.pad);
-    e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-    e.gbutton.which = 11;
-    e.gbutton.button = (Uint8)jump.button;
-    shimmy_input_event(&in, &e);
-    CHECK(shimmy_input_down(&in, jump) && in.prompt != MOTECH_PROMPT_KEYBOARD);
-    k.pads[0].unplugged = true;
-    e.type = SDL_EVENT_GAMEPAD_REMOVED;
-    e.gdevice.which = 11;
-    shimmy_input_event(&in, &e);
-    CHECK(!in.pad && k.pads_closed == 1);
-    CHECK(!shimmy_input_down(&in, jump) && in.prompt == MOTECH_PROMPT_KEYBOARD);
-    CHECK(k.lists_out == k.lists_back);
-    CHECK(shimmy_input_capture(NULL, true) && k.relative_mouse);
-    shimmy_input_close(&in);
-}
-
-/* A pad with the identity of a real one reads its family and confirm button from the controller
- * table. */
-static void identity(SDL_GamepadType type, Uint16 vendor, Uint16 product, MoTechPromptFamily family,
-                     SDL_GamepadButton confirm, SDL_GamepadButton cancel)
-{
-    reset();
-    plug(0, 3, type, vendor, product);
-    ShimmyInput in;
-    shimmy_input_open(&in);
-    CHECK(in.pad && in.controller.family == family);
-    MoTechSeatSemantic meaning = MOTECH_SEAT_ACTION;
-    CHECK(shimmy_input_meaning(&in, confirm, &meaning) && meaning == MOTECH_SEAT_CONFIRM);
-    CHECK(shimmy_input_meaning(&in, cancel, &meaning) && meaning == MOTECH_SEAT_CANCEL);
-    CHECK(!shimmy_input_meaning(&in, SDL_GAMEPAD_BUTTON_START, &meaning));
-    CHECK(!shimmy_input_meaning(&in, SDL_GAMEPAD_BUTTON_INVALID, &meaning));
-    CHECK(meaning == MOTECH_SEAT_CANCEL);
-    shimmy_input_close(&in);
-    CHECK(k.pads_closed == 1);
-}
-
 static int g_frames;
 
 static bool three_frames(void *arg, uint64_t now_ns)
@@ -471,13 +343,6 @@ int main(void)
     video();
     viewport();
     audio();
-    input();
-    identity(SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO, 0x057e, 0x2009, MOTECH_PROMPT_NINTENDO, SDL_GAMEPAD_BUTTON_EAST,
-             SDL_GAMEPAD_BUTTON_SOUTH);
-    identity(SDL_GAMEPAD_TYPE_XBOXONE, 0x045e, 0x0b12, MOTECH_PROMPT_XBOX, SDL_GAMEPAD_BUTTON_SOUTH,
-             SDL_GAMEPAD_BUTTON_EAST);
-    identity(SDL_GAMEPAD_TYPE_PS5, 0x054c, 0x0ce6, MOTECH_PROMPT_PLAYSTATION, SDL_GAMEPAD_BUTTON_SOUTH,
-             SDL_GAMEPAD_BUTTON_EAST);
     timing();
     return 0;
 }

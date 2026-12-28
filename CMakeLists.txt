@@ -55,7 +55,7 @@ if(SHIMMY_BUILD_RUNTIME)
         find_package(SDL3 REQUIRED)
     endif()
     add_library(shimmy_runtime STATIC
-        runtime/src/video.c runtime/src/audio.c runtime/src/input.c
+        runtime/src/video.c runtime/src/audio.c
         runtime/src/clock.c runtime/src/files.c runtime/src/disk.c
         runtime/src/cpu_budget.c runtime/src/host/host_env.c)
     if(UNIX)
@@ -72,9 +72,6 @@ if(SHIMMY_BUILD_RUNTIME)
     else()
         target_link_libraries(shimmy_runtime PUBLIC SDL3::SDL3-static)
     endif()
-    # The controller table comes from MoTech.
-    include(cmake/ShimmyMoTech.cmake)
-    target_link_libraries(shimmy_runtime PUBLIC motech_prompt)
     target_compile_features(shimmy_runtime PUBLIC c_std_23)
     shimmy_warnings(shimmy_runtime)
 endif()
@@ -511,21 +508,13 @@ if(BUILD_TESTING)
             VERBATIM)
         add_dependencies(shimmy_check_no_sdl shimmy)
     endif()
-    if(SHIMMY_BUILD_RUNTIME)
-        add_executable(test_shimmy_runtime tests/test_shimmy_runtime.c)
-        target_link_libraries(test_shimmy_runtime PRIVATE shimmy_runtime)
-        shimmy_warnings(test_shimmy_runtime)
-        add_test(NAME test_shimmy_runtime COMMAND test_shimmy_runtime)
-        shimmy_unit_test(test_shimmy_runtime)
-    endif()
     # The devices and the persistent folder of the runtime on an SDL in the test file and a disk in memory.
     # They take the headers of SDL3 and link no SDL.
     if(UNIX AND NOT CMAKE_CROSSCOMPILING)
         find_path(SHIMMY_SDL3_HEADERS SDL3/SDL_audio.h)
         if(SHIMMY_SDL3_HEADERS)
             add_executable(test_shimmy_runtime_devices tests/test_shimmy_runtime_devices.c
-                runtime/src/video.c runtime/src/audio.c runtime/src/input.c runtime/src/clock.c)
-            target_link_libraries(test_shimmy_runtime_devices PRIVATE motech_prompt)
+                runtime/src/video.c runtime/src/audio.c runtime/src/clock.c)
             # The browser build of the audio output, compiled natively.
             add_executable(test_shimmy_audio_unlock tests/test_shimmy_audio_unlock.c runtime/src/audio.c)
             target_compile_definitions(test_shimmy_audio_unlock PRIVATE __EMSCRIPTEN__=1)
@@ -534,8 +523,7 @@ if(BUILD_TESTING)
                 runtime/src/files.c runtime/src/disk.c)
             target_include_directories(test_shimmy_runtime_files PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
             foreach(shimmy_device_test test_shimmy_runtime_devices test_shimmy_audio_unlock test_shimmy_runtime_files)
-                target_include_directories(${shimmy_device_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
-                    $<TARGET_PROPERTY:motech_prompt,INTERFACE_INCLUDE_DIRECTORIES>)
+                target_include_directories(${shimmy_device_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
                 target_include_directories(${shimmy_device_test} SYSTEM PRIVATE "${SHIMMY_SDL3_HEADERS}")
                 shimmy_warnings(${shimmy_device_test})
                 add_test(NAME ${shimmy_device_test} COMMAND ${shimmy_device_test})
