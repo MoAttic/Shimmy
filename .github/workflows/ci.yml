@@ -1,6 +1,6 @@
 # ci-blocks: generator Shimmy ci/render@569b9b96b0c4  assembly ci/Assembly@fdac21faac2d
-# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@f3d8a6da6b06 Sanitize@2a50ecb8701c Android@3eb30408c46e Wasm@ac5a81862097
-# ci-blocks: body sha256 dba35cd36263  edit ci/Assembly or the block, never this file
+# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@f3d8a6da6b06 Sanitize@2a50ecb8701c Android@3eb30408c46e Wasm@ec8e491b2219
+# ci-blocks: body sha256 74c89ddf7aea  edit ci/Assembly or the block, never this file
 name: CI
 
 on:
@@ -207,17 +207,19 @@ jobs:
           git -C "$RUNNER_TEMP/emsdk" checkout 99c1928d46a29232be300eb18ebe8b3a8069b414
           "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
           "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
-      - name: Build the WebAssembly runtime and bundle, test the page host under node
+      - name: Build the WebAssembly runtime, the page host and the bundle
         shell: bash
         run: |
           . "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           cmake --preset wasm
           cmake --build --preset wasm --parallel
           ctest --preset wasm
-      - name: Boot the web bundle in headless Chromium
+      - name: Test the page host and boot the web bundle in headless Chromium
         shell: bash
         run: |
           . "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-          emrun --browser chromium --kill-exit --timeout 120 --timeout-returncode 1 \
-            --browser-args="--headless=new --no-sandbox --disable-dev-shm-usage --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist" \
-            build-wasm/web/shimmy_smoke_web/index.html
+          for page in test_web_host/test_web_host.html shimmy_smoke_web/index.html; do
+            emrun --browser chromium --kill-exit --timeout 120 --timeout-returncode 1 \
+              --browser-args="--headless=new --no-sandbox --disable-dev-shm-usage --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist" \
+              "build-wasm/web/$page"
+          done

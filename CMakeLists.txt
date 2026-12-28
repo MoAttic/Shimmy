@@ -97,16 +97,24 @@ if(EMSCRIPTEN)
 
     include(CTest)
     if(BUILD_TESTING)
-        # The Emscripten SDK brings its own node.
-        if(DEFINED ENV{EMSDK_NODE})
-            set(SHIMMY_NODE "$ENV{EMSDK_NODE}" CACHE FILEPATH "Node.js that runs the web tests")
-        endif()
-        find_program(SHIMMY_NODE node REQUIRED)
-
-        # The host module alone and on a fake page.
-        add_test(NAME test_shimmy_host
-                 COMMAND "${SHIMMY_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/test_shimmy_host.mjs"
-                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/test_shimmy_page.mjs")
+        # The host module on a real page with a stand-in game. The browser runs it, through emrun.
+        shimmy_web_host_target()
+        add_executable(test_web_host integration/test_web_host.c web/js.c)
+        target_include_directories(test_web_host PRIVATE web)
+        shimmy_warnings(test_web_host)
+        set_target_properties(test_web_host PROPERTIES
+            SUFFIX ".html" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/web/test_web_host")
+        target_link_options(test_web_host PRIVATE --emrun -sEXIT_RUNTIME=1 -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1)
+        add_dependencies(test_web_host shimmy_web_host)
+        add_custom_command(TARGET test_web_host POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:shimmy_web_host>"
+                "$<TARGET_FILE_DIR:test_web_host>/shimmy-host.mjs"
+            VERBATIM)
+        # The rules of the host that need no page, in the node of the Emscripten SDK.
+        add_executable(test_shimmy_web_host_rules tests/test_shimmy_web_host_rules.c web/host_rules.c)
+        target_include_directories(test_shimmy_web_host_rules PRIVATE web)
+        shimmy_warnings(test_shimmy_web_host_rules)
+        add_test(NAME test_shimmy_web_host_rules COMMAND test_shimmy_web_host_rules)
     endif()
     return()
 endif()
@@ -389,6 +397,10 @@ if(BUILD_TESTING)
             VERBATIM)
     endif()
     shimmy_add_c_test(test_shimmy_version tests/test_shimmy_version.c)
+    # The rules of the browser host that need no page are plain C, so every build tests them.
+    shimmy_add_c_test(test_shimmy_web_host_rules tests/test_shimmy_web_host_rules.c)
+    target_sources(test_shimmy_web_host_rules PRIVATE web/host_rules.c)
+    target_include_directories(test_shimmy_web_host_rules PRIVATE web)
     shimmy_add_c_test(test_shimmy_pick_file tests/test_shimmy_pick_file.c)
     target_link_libraries(test_shimmy_pick_file PRIVATE shimmy_pick_file)
     # A C++ game reads the public headers inside extern "C" and calls the picker. The Android

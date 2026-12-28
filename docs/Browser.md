@@ -8,7 +8,8 @@ The kit builds a port to WebAssembly and runs it in a page of its own or inside 
 
 Source: [web-flow.d2](diagrams/web-flow.d2)
 
-- The page host is one ES module, `cmake/web/shimmy-host.mjs`. It checks the page, opens the graphics and starts the game.
+- The page host is a C23 program in `web/`. Emscripten builds it into one ES module, `shimmy-host.mjs`.
+- It checks the page, opens the graphics and starts the game. `web/js.c` is the only file that holds JavaScript.
 - The game runs as a frame callback on `emscripten_set_main_loop_arg`.
 - `WASMFS` on `OPFS` keeps settings and dropped files between visits.
 
@@ -20,6 +21,7 @@ Activate the Emscripten SDK first. It sets `EMSDK`, which the preset reads. The 
 cmake --preset wasm
 cmake --build --preset wasm --parallel
 ctest --preset wasm
+emrun --browser chromium --kill-exit build-wasm/web/test_web_host/test_web_host.html
 ```
 
 ## Bundle
@@ -42,15 +44,19 @@ shimmy_add_web_bundle(TARGET game TITLE "Game" INBOX_ACCEPT ".sav,.zip")
 Another page imports the same host and names a container that has a size.
 
 ```js
-import { mountShimmy } from "./game/shimmy-host.mjs";
-const host = await mountShimmy(document.querySelector("#game"), { module: "./game/game.mjs", title: "Game" });
+import mountShimmy from "./game/shimmy-host.mjs";
+const host = await mountShimmy({
+  container: document.querySelector("#game"),
+  options: { module: "./game/game.mjs", title: "Game" },
+});
+await host.started;
 ```
 
 - `graphics` and `requestDevice` choose the graphics API and open the WebGPU device.
 - `inbox` takes `accept` and `chunkBytes` and turns the drop zone on.
 - `keyboard` is `canvas`, so keys reach the game after a click on it. The bundled page uses `page`.
 - `host.addFiles` puts files into the inbox and `host.exportSaves` downloads the saves.
-- The promise rejects when the page cannot run the game. The container shows the reason.
+- `host.started` rejects when the page cannot run the game. The container shows the reason.
 - A game runs until its page goes away.
 
 ## Runtime

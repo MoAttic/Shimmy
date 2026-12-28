@@ -11,4 +11,4 @@ jobs=${JOBS:-$(getconf _NPROCESSORS_ONLN)}
 CC=clang-23 CXX=clang++-23 cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build "$build" --parallel "$jobs"
 ctest --test-dir "$build" --output-on-failure --no-tests=error
-run-clang-tidy-23 -p "$build" -j "$jobs" -quiet "$PWD/(src|tools|tests|integration)/"
+run-clang-tidy-23 -p "$build" -j "$jobs" -quiet "$PWD/(src|tools|web|tests|integration)/"

@@ -9,14 +9,18 @@
 </head>
 <body>
 <script type="module">
-import { mountShimmy } from "./shimmy-host.mjs";
-await mountShimmy(document.body, {
-  module: "./@WB_TARGET@.mjs",
-  title: document.title,
-  graphics: @SHIMMY_WEB_GRAPHICS@,
-  inbox: @SHIMMY_WEB_INBOX@,
-  keyboard: "page",
+import mountShimmy from "./shimmy-host.mjs";
+const host = await mountShimmy({
+  container: document.body,
+  options: {
+    module: "./@WB_TARGET@.mjs",
+    title: document.title,
+    graphics: @SHIMMY_WEB_GRAPHICS@,
+    inbox: @SHIMMY_WEB_INBOX@,
+    keyboard: "page",
+  },
 });
+await host.started;
 </script>
 </body>
 </html>

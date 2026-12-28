@@ -16,7 +16,7 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
 WarningsAsErrors: '*'
-HeaderFilterRegex: '/(include/shimmy|src|runtime|tests|integration|tools)/[^/]*$'
+HeaderFilterRegex: '/(include/shimmy|src|runtime|web|tests|integration|tools)/[^/]*$'
 CheckOptions:
   # A positive literal such as the 16 in "x << 16" cannot set the sign bit by itself.
   # Signed variables and enums are still reported.
