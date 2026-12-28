@@ -3,19 +3,6 @@
 #define SHIMMY_RUNTIME_FILES_H
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
-
-/* Trusted directory roots. Search mods in order, then user, then base.
- * Names use forward slashes. The caller closes a successful read. */
-/** Layered directory roots that a named file is looked up in. */
-typedef struct {
-    const char *base, *user;
-    const char *const *mods;
-    size_t count;
-} ShimmyFiles;
-
-/** Opens a named file from the first layer that holds it. */
-FILE *shimmy_files_open(const ShimmyFiles *files, const char *name);
 
 /** Persistent storage. Call once before the first read or write under mount_path.
  * In a browser this mounts a WASMFS OPFS backend there, so files survive a reload, and it fails

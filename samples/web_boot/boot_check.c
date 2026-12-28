@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* The boot check of the web bundle. CI starts it in a headless browser through emrun, which reports
- * the exit code: 0 when settings persist, a window, audio and gamepads open and five frames draw.
+ * the exit code: 0 when a file persists, a window, audio and gamepads open and five frames draw.
  * It needs a cross-origin isolated page with OPFS, so it runs in a browser only. */
 #include "shimmy/runtime.h"
 
@@ -44,12 +44,14 @@ static void expect(bool held, const char *what) {
     }
 }
 
-/* A setting saved under path loads back. */
-static void settings_survive(const char *path) {
-    ShimmySetting settings[] = {{"count", SHIMMY_INT, {.integer = 7}}};
-    expect(shimmy_config_save_path(path, settings, 1), "the settings save");
-    settings[0].value.integer = 0;
-    expect(shimmy_config_load_path(path, settings, 1) && settings[0].value.integer == 7, "the settings load back");
+/* A file written under path reads back. */
+static void file_survives(const char *path) {
+    char text[UPLOAD_BYTES + 1] = {0};
+    FILE *file = fopen(path, "wb");
+    expect(file && fwrite("hello world\n", 1, UPLOAD_BYTES, file) == UPLOAD_BYTES && !fclose(file), "a file is written");
+    file = fopen(path, "rb");
+    expect(file && fread(text, 1, UPLOAD_BYTES, file) == UPLOAD_BYTES && !fclose(file), "the file is read");
+    expect(strcmp(text, "hello world\n") == 0, "the file holds what was written");
 }
 
 static void count_upload(void *arg, const char *path, uint64_t size) {
@@ -57,13 +59,11 @@ static void count_upload(void *arg, const char *path, uint64_t size) {
     game.uploads += size == UPLOAD_BYTES && strncmp(path, "/persist/inbox/", 15) == 0;
 }
 
-/* The browser storage mounts, keeps settings and hands a finished upload to the game. */
+/* The browser storage mounts, keeps files and hands a finished upload to the game. */
 static void storage(void) {
     expect(shimmy_files_persist_mount("/persist"), "the browser storage mounts");
-    settings_survive("/persist/settings");
-    FILE *file = fopen("/persist/inbox/sample.bin", "wb");
-    expect(file && fwrite("hello world\n", 1, UPLOAD_BYTES, file) == UPLOAD_BYTES && !fclose(file),
-           "an inbox file is written");
+    file_survives("/persist/settings");
+    file_survives("/persist/inbox/sample.bin");
     shimmy_files_on_upload(count_upload, NULL);
     shimmy_files_upload_done("/persist/inbox/sample.bin", UPLOAD_BYTES);
     expect(game.uploads == 1, "the upload reaches the game");
@@ -123,7 +123,7 @@ static bool frame(void *arg, uint64_t now_ns) {
 }
 
 int main(void) {
-    settings_survive("/settings");
+    file_survives("/settings");
     storage();
     devices();
     shimmy_clock_run(frame, NULL);

@@ -13,7 +13,6 @@ extern "C" {
 #include "shimmy/release.h"
 #include "shimmy/render.h"
 #include "shimmy/runtime/clock.h"
-#include "shimmy/runtime/config.h"
 #include "shimmy/runtime/cpu_budget.h"
 #include "shimmy/runtime/files.h"
 #include "shimmy/shimmy.h"

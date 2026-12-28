@@ -2,119 +2,10 @@
 #include "shimmy/runtime/files.h"
 #include "disk.h"
 
-#include <errno.h>
-#include <string.h>
-#include <stdlib.h>
-#ifdef _WIN32
-#include <windows.h>
-#include <fcntl.h>
-#include <io.h>
-#endif
+#include <stdio.h>
 
 /** Mode of a new folder in the browser storage and size of the inbox path. */
 enum { FOLDER_MODE = 0777, INBOX_PATH_BYTES = 512 };
-
-/** Accepts only relative names whose parts no platform rewrites. */
-static bool valid(const char *name) {
-    if (!name || strpbrk(name, "\\:")) {
-        return false;
-    }
-    while (true) {
-        size_t n = strcspn(name, "/");
-        if (!n || name[n - 1] == '.' || name[n - 1] == ' ') {
-            return false;
-        }
-        if (!name[n]) {
-            return true;
-        }
-        name += n + 1;
-    }
-}
-#ifdef _WIN32
-/** Opens a regular file under a root without following a reparse point.
- * Roots must remain stable during lookup. Reject junctions and symlinks. */
-static FILE *read_layer(const char *root, const char *name) {
-    char path[MAX_PATH];
-    int n = snprintf(path, sizeof path, "%s/%s", root, name);
-    if (n < 0 || (size_t)n >= sizeof path)
-        return NULL;
-    char *p = path + strlen(root) + 1;
-    while ((p = strchr(p, '/')) != NULL) {
-        *p = 0;
-        DWORD flags = GetFileAttributesA(path);
-        if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT))
-            return NULL;
-        *p++ = '/';
-    }
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                           FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-    if (h == INVALID_HANDLE_VALUE)
-        return NULL;
-    BY_HANDLE_FILE_INFORMATION info;
-    if (GetFileType(h) != FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info) ||
-        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
-        CloseHandle(h);
-        return NULL;
-    }
-    int fd = _open_osfhandle((intptr_t)h, _O_RDONLY | _O_BINARY);
-    if (fd < 0) {
-        CloseHandle(h);
-        return NULL;
-    }
-    FILE *file = _fdopen(fd, "rb");
-    if (!file)
-        _close(fd);
-    return file;
-}
-#else
-/** Opens a regular file under a root without following a symlink. */
-static FILE *read_layer(const char *root, const char *name) {
-    const ShimmyRuntimeDisk *disk = shimmy_runtime_disk();
-    int fd = disk->open_root(root);
-    if (fd < 0) {
-        return NULL;
-    }
-    char *copy = strdup(name);
-    if (!copy) {
-        disk->close_fd(fd);
-        return NULL;
-    }
-    char *part = copy;
-    while (fd >= 0) {
-        char *slash = strchr(part, '/');
-        if (slash) {
-            *slash = 0;
-        }
-        int child = disk->open_below(fd, part, slash != NULL);
-        disk->close_fd(fd);
-        fd = child;
-        if (!slash) {
-            break;
-        }
-        part = slash + 1;
-    }
-    free(copy);
-    if (fd < 0) {
-        return NULL;
-    }
-    FILE *file = disk->is_file(fd) ? disk->stream_of(fd) : NULL;
-    if (!file) {
-        disk->close_fd(fd);
-    }
-    return file;
-}
-#endif
-/** Creates a folder, or accepts the one that is there. A file of that name is a failure. */
-static bool make_folder(const char *path) {
-#ifdef _WIN32
-    if (CreateDirectoryA(path, NULL))
-        return true;
-    DWORD flags = GetFileAttributesA(path);
-    return flags != INVALID_FILE_ATTRIBUTES && (flags & FILE_ATTRIBUTE_DIRECTORY);
-#else
-    return shimmy_runtime_disk()->make_folder(path);
-#endif
-}
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -156,9 +47,9 @@ bool shimmy_files_persist_mount(const char *mount_path) {
     backend_t opfs = shimmy_js_opfs_ready() ? wasmfs_create_opfs_backend() : NULL;
     bool mounted = opfs && wasmfs_create_directory(mount_path, FOLDER_MODE, opfs) == 0;
 #else
-    bool mounted = make_folder(mount_path);
+    bool mounted = shimmy_runtime_disk()->make_folder(mount_path);
 #endif
-    if (!mounted || !make_folder(inbox)) {
+    if (!mounted || !shimmy_runtime_disk()->make_folder(inbox)) {
         return false;
     }
 #ifdef __EMSCRIPTEN__
@@ -197,27 +88,4 @@ void shimmy_files_upload_done(const char *path, uint64_t size) {
     if (upload_ready) {
         upload_ready(upload_arg, path, size);
     }
-}
-
-FILE *shimmy_files_open(const ShimmyFiles *files, const char *name) {
-    if (!files || !valid(name)) {
-        return NULL;
-    }
-    if (files->count && !files->mods) {
-        return NULL;
-    }
-    for (size_t i = 0; i < files->count; i++) {
-        if (!files->mods[i] || !*files->mods[i]) {
-            continue;
-        }
-        FILE *file = read_layer(files->mods[i], name);
-        if (file) {
-            return file;
-        }
-    }
-    FILE *file = files->user && *files->user ? read_layer(files->user, name) : NULL;
-    if (!file && files->base && *files->base) {
-        file = read_layer(files->base, name);
-    }
-    return file;
 }

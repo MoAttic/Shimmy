@@ -1,13 +1,9 @@
 /* SPDX-License-Identifier: MIT */
-/* The parts of the runtime that need no device: input events and settings in a memory
- * stream. test_shimmy_runtime_devices.c and test_shimmy_runtime_files.c cover the rest. */
+/* The part of the runtime that needs no device: input events. test_shimmy_runtime_devices.c and test_shimmy_runtime_files.c cover the rest. */
 #include "shimmy/runtime.h"
-#include "must_format.h"
 
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 #define CHECK(expr)                                                                                \
     do {                                                                                           \
@@ -91,49 +87,9 @@ static void touches(void) {
     CHECK(in.touch_count == 0);
 }
 
-#if !defined(_WIN32)
-static bool load(const char *text, ShimmySetting *settings, size_t count) {
-    char copy[256];
-    must_format(copy, sizeof copy, "%s", text);
-    FILE *f = fmemopen(copy, strlen(copy), "r");
-    CHECK(f);
-    bool ok = shimmy_config_load(f, settings, count);
-    must_close(f);
-    return ok;
-}
-
-static void config(void) {
-    ShimmySetting s[] = {{"enabled", SHIMMY_BOOL, {.boolean = true}},
-                         {"count", SHIMMY_INT, {.integer = -12}},
-                         {"gain", SHIMMY_FLOAT, {.number = .375f}},
-                         {"name", SHIMMY_STRING, {.string = "A = B"}}};
-    char text[256] = {0};
-    FILE *f = fmemopen(text, sizeof text, "w");
-    CHECK(f && shimmy_config_save(f, s, 4));
-    must_close(f);
-    CHECK(!strcmp(text, "enabled=true\ncount=-12\ngain=0.375\nname=A = B\n"));
-    for (int i = 0; i < 4; i++) {
-        memset(&s[i].value, 0, sizeof s[i].value);
-    }
-    CHECK(load(text, s, 4));
-    CHECK(s[0].value.boolean && s[1].value.integer == -12 && s[2].value.number == .375f &&
-          !strcmp(s[3].value.string, "A = B"));
-    CHECK(!load("enabled=false\ncount=12x\n", s, 4) && s[0].value.boolean);
-    CHECK(load("unknown=1\n\ncount=3", s, 4) && s[1].value.integer == 3);
-
-    f = fmemopen(text, sizeof text, "w");
-    s[2].value.number = INFINITY;
-    CHECK(f && !shimmy_config_save(f, s, 4));
-    must_close(f);
-}
-#endif
-
 int main(void) {
     input();
     motion();
     touches();
-#if !defined(_WIN32)
-    config();
-#endif
     return 0;
 }
