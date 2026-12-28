@@ -324,9 +324,13 @@ static int64_t system_size(const char *path)
 /** Moves to where the last cap bytes of a file begin. */
 static bool seek_tail(FILE *f, size_t cap)
 {
-    long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
-    long skip = size > 0 && (uint64_t)size > cap ? size - (long)cap : 0;
-    return size >= 0 && fseek(f, skip, SEEK_SET) == 0;
+    int64_t size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    if (size < 0 || cap > INT32_MAX) {
+        return false;
+    }
+    /* Counted back from the end: fseek takes a 32 bit offset on some targets. */
+    int32_t back = (int32_t)(size < (int64_t)cap ? size : (int64_t)cap);
+    return fseek(f, -back, SEEK_END) == 0;
 }
 
 /** Reads up to cap bytes, the first ones or with tail the last ones. Answers the count or -1. */
