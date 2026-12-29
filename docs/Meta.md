@@ -42,51 +42,10 @@ This page defines how to write and maintain pages in `docs/`. The key words MUST
 - `Home.md` MUST be a clean guide breakdown with one link per topic page.
 - `Home.md` MUST NOT have a Scope heading or a Rules heading.
 - `Home.md` MUST link `Meta`.
-- The block between the `cakeunbake:modules` markers of `Home.md` and `_Sidebar.md` is generated. It MUST NOT be edited by hand.
 
-## Docblock tags
+## Code pages
 
-The code is the source of every module fact. A docblock is a `/** ... */` block that ends directly above its symbol.
-
-- `@module` names what the unit is for. The block documents no symbol.
-- `@behavior` states what a symbol does as seen from outside. Every public function and struct MUST have one.
-- `@invariant` states what always holds around the symbol.
-- `@bug` records a bug of the original game. The index is `OriginalBugs`.
-- `@hazard` records a pointer or memory hazard. The index is `PointerHazards`.
-- `@param`, `@return` and `@note` follow the javadoc rule of the linter.
-
-Public means a non static function definition, and a struct or union defined in a header. A tag text MAY continue on the next lines.
-
-```c
-/**
- * @module Fixed step clock of the engine.
- */
-
-/**
- * Advances the clock.
- * @behavior Runs as many fixed ticks as fit in dt.
- * @invariant The tick count never decreases.
- * @hazard The count wraps at 2 to the power 64.
- */
-```
-
-## Nested layout
-
-- `cakeunbake spec` writes one page per module under `docs/Modules/`.
-- A module is every unit that shares a folder and a stem. `actor.h` and `actor.c` make one module.
-- Each source folder becomes one nested PascalCase folder. The root folders `src`, `source`, `include` and `inc` are dropped.
-- The page basename is the PascalCase of the whole path.
-- The folders `lib`, `sdk` and `Sdk` feed no module.
-- A generated page starts with a marker comment. It MUST NOT be edited by hand.
-- `OriginalBugs.md` and `PointerHazards.md` list every `@bug` and `@hazard` tag with a link to its symbol.
-
-## Spec check parity gate
-
-- `cakeunbake spec --check` writes nothing. It fails when a generated file is missing, stale, left over or untracked.
-- `cakeunbake check` runs the same gate beside the wiki rules and the `@behavior` coverage.
-- A commit MUST NOT land while either command exits non zero.
-- Generated files MUST be committed with the code that changed them.
-- A hand written fact MUST NOT repeat what a docblock already states.
+- Decomp docblock tags and generated pages: [CakeUnbake Code Sourced Handbook](https://github.com/MoAttic/CakeUnbake/blob/main/docs/CodeSourcedHandbook.md).
 
 ## Bounds
 

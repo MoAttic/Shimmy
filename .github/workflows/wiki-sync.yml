@@ -1,6 +1,6 @@
 # ci-blocks: generator Shimmy ci/render@569b9b96b0c4  assembly ci/Assembly@fdac21faac2d
-# ci-blocks: blocks WikiHead@53bd8fbbc72b WikiSync@ca66045ae6e1
-# ci-blocks: body sha256 393b2ad70ccb  edit ci/Assembly or the block, never this file
+# ci-blocks: blocks WikiHead@53bd8fbbc72b WikiSync@7170315a7f41
+# ci-blocks: body sha256 3c4f30f34fc4  edit ci/Assembly or the block, never this file
 name: Wiki Sync
 
 # Mirrors the tracked docs/ folder to the GitHub Wiki. No other repository is
@@ -43,8 +43,8 @@ jobs:
           wiki="${RUNNER_TEMP}/wiki"
           rm -rf "$wiki"
           if ! git clone --depth 1 "$wiki_url" "$wiki"; then
-            echo "::notice::The GitHub Wiki has no first page yet. Create one page in the Wiki tab of ${GITHUB_REPOSITORY}, then run this workflow again."
-            exit 0
+            echo "::error::Cannot clone the GitHub Wiki. A wiki with no first page does not exist: create one page in the Wiki tab of ${GITHUB_REPOSITORY}, then run this workflow again."
+            exit 1
           fi
           find "$wiki" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
           cp -R "${GITHUB_WORKSPACE}/docs/." "$wiki/"
