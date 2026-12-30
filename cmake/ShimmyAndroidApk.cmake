@@ -15,10 +15,10 @@
 #   shimmy_android_apk(
 #     WORK_DIR <dir>  OUTPUT <game.apk>
 #     VERSION_NAME 1.2.0  VERSION_CODE 12
-#     GAME_ID dutyfree2000  TITLE DutyFree2000  PACKAGE_ID org.dutyfree2000
+#     GAME_ID quillmoor  TITLE Quillmoor  PACKAGE_ID org.quillmoor
 #     [ACCENT_RGB 0x2563EB] [ICON_PNG <png>] [ISSUE_URL <url>] [CAPTURE_STDERR_LOG]
 #     GAME_ACTIVITY NATIVE|SDL  GAME_NATIVE_LIBS [<abi>=]<libgame.so> ...
-#     [GAME_NATIVE_LIBRARY dutyfree2000]        # required for NATIVE, the android.app.lib_name
+#     [GAME_NATIVE_LIBRARY quillmoor]               # required for NATIVE, the android.app.lib_name
 #     [SDL_JAVA_DIR <SDL3>/android-project/app/src/main/java]   # required for SDL
 #     [GAME_ASSET_DIRS <prefix>=<dir> ...] [GAME_ASSETS <name>=<file> ...]
 #     [GAME_FEATURES_XML "<uses-feature .../>"]

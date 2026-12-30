@@ -11,7 +11,7 @@ if(NOT WORK OR NOT ANDROID_SDK)
 endif()
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}/libs" "${WORK}/docs" "${WORK}/out")
-foreach(lib libdutyfree2000 libSDL3 libmain)
+foreach(lib libquillmoor libSDL3 libmain)
     file(WRITE "${WORK}/libs/${lib}.so" "${lib} stand-in\n")
 endforeach()
 file(WRITE "${WORK}/docs/readme.txt" "controls\n")
@@ -66,13 +66,13 @@ endfunction()
 
 # NativeActivity port with a launcher icon, signed with the test key.
 shimmy_android_apk(
-    WORK_DIR "${WORK}/df" OUTPUT "${WORK}/out/DutyFree2000.apk"
+    WORK_DIR "${WORK}/qm" OUTPUT "${WORK}/out/Quillmoor.apk"
     ANDROID_SDK "${ANDROID_SDK}"
     VERSION_NAME 1.4.0 VERSION_CODE 14
-    GAME_ID dutyfree2000 TITLE DutyFree2000 PACKAGE_ID org.dutyfree2000
+    GAME_ID quillmoor TITLE Quillmoor PACKAGE_ID org.quillmoor
     ICON_PNG "${icon}"
-    ISSUE_URL "https://example.org/dutyfree2000/issues/new"
-    GAME_ACTIVITY NATIVE GAME_NATIVE_LIBRARY dutyfree2000 GAME_NATIVE_LIBS "${WORK}/libs/libdutyfree2000.so"
+    ISSUE_URL "https://example.org/quillmoor/issues/new"
+    GAME_ACTIVITY NATIVE GAME_NATIVE_LIBRARY quillmoor GAME_NATIVE_LIBS "${WORK}/libs/libquillmoor.so"
     CAPTURE_STDERR_LOG
     TEST_KEY)
 
@@ -87,10 +87,10 @@ execute_process(COMMAND "${keytool}" -genkeypair -keystore "${WORK}/release.p12"
     -dname "CN=Release Test" RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
 expect("keytool made a release keystore" rc EQUAL 0)
 shimmy_android_apk(
-    WORK_DIR "${WORK}/mw" OUTPUT "${WORK}/out/MonkeyWars.apk"
+    WORK_DIR "${WORK}/bb" OUTPUT "${WORK}/out/Brindlebox.apk"
     ANDROID_SDK "${ANDROID_SDK}"
     VERSION_NAME 2.0.0 VERSION_CODE 20
-    GAME_ID monkeywars TITLE MonkeyWars PACKAGE_ID org.monkeywars.game
+    GAME_ID brindlebox TITLE Brindlebox PACKAGE_ID org.brindlebox.game
     ACCENT_RGB 0xC76B12
     GAME_ACTIVITY SDL SDL_JAVA_DIR "${SHIMMY}/android/tests/stubs/sdl"
     GAME_NATIVE_LIBS "arm64-v8a=${WORK}/libs/libSDL3.so" "arm64-v8a=${WORK}/libs/libmain.so"
@@ -99,12 +99,12 @@ shimmy_android_apk(
     GAME_FEATURES_XML "<uses-feature android:glEsVersion=\"0x00030000\" android:required=\"true\" />"
     KEYSTORE "${WORK}/release.p12" KEYSTORE_PASSWORD_ENV SHIMMY_TEST_STOREPASS KEY_ALIAS release)
 
-foreach(port df mw)
+foreach(port qm bb)
     set(x "${WORK}/x/${port}")
-    if(port STREQUAL "df")
-        set(apk "${WORK}/out/DutyFree2000.apk")
+    if(port STREQUAL "qm")
+        set(apk "${WORK}/out/Quillmoor.apk")
     else()
-        set(apk "${WORK}/out/MonkeyWars.apk")
+        set(apk "${WORK}/out/Brindlebox.apk")
     endif()
     file(ARCHIVE_EXTRACT INPUT "${apk}" DESTINATION "${x}/apk")
     file(GLOB nested LIST_DIRECTORIES false "${x}/apk/assets/*.apk")
@@ -133,36 +133,36 @@ foreach(port df mw)
     endforeach()
 endforeach()
 
-set(df "${WORK}/x/df")
-set(mw "${WORK}/x/mw")
-set(dfp "${df}/apk/assets/shimmy-game.properties")
-set(mwp "${mw}/apk/assets/shimmy-game.properties")
-expect_contains("${dfp}" "gameId=dutyfree2000" "df: props")
-expect_contains("${dfp}" "captureStderrLog=true" "df: stderr capture")
-expect_contains("${dfp}" "targetActivityClass=io.shimmy.installer.ShimmyNativeGameActivity" "df: native target")
-expect("df: launcher icon resource ships" EXISTS "${df}/apk/res/mipmap-xxxhdpi-v4/ic_launcher.png")
-expect("df: the game library ships" EXISTS "${df}/apk/lib/arm64-v8a/libdutyfree2000.so")
-expect_contains("${df}/manifest.txt" "android.app.lib_name" "df: NativeActivity names its library")
-expect_contains("${df}/manifest.txt" "io.shimmy.installer.ShimmyNativeGameActivity" "df: native Activity")
-dex_has("${df}/apk/classes.dex" "Lio/shimmy/installer/ShimmyNativeGameActivity;" df_native)
-dex_has("${df}/apk/classes.dex" "Lio/shimmy/installer/ShimmySdlGameActivity;" df_sdl)
-expect("df: DEX holds the native Activity and no SDL Activity" df_native AND NOT df_sdl)
+set(qm "${WORK}/x/qm")
+set(bb "${WORK}/x/bb")
+set(qmp "${qm}/apk/assets/shimmy-game.properties")
+set(bbp "${bb}/apk/assets/shimmy-game.properties")
+expect_contains("${qmp}" "gameId=quillmoor" "qm: props")
+expect_contains("${qmp}" "captureStderrLog=true" "qm: stderr capture")
+expect_contains("${qmp}" "targetActivityClass=io.shimmy.installer.ShimmyNativeGameActivity" "qm: native target")
+expect("qm: launcher icon resource ships" EXISTS "${qm}/apk/res/mipmap-xxxhdpi-v4/ic_launcher.png")
+expect("qm: the game library ships" EXISTS "${qm}/apk/lib/arm64-v8a/libquillmoor.so")
+expect_contains("${qm}/manifest.txt" "android.app.lib_name" "qm: NativeActivity names its library")
+expect_contains("${qm}/manifest.txt" "io.shimmy.installer.ShimmyNativeGameActivity" "qm: native Activity")
+dex_has("${qm}/apk/classes.dex" "Lio/shimmy/installer/ShimmyNativeGameActivity;" qm_native)
+dex_has("${qm}/apk/classes.dex" "Lio/shimmy/installer/ShimmySdlGameActivity;" qm_sdl)
+expect("qm: DEX holds the native Activity and no SDL Activity" qm_native AND NOT qm_sdl)
 
-expect_contains("${mwp}" "accentRgb=0xC76B12" "mw: accent")
-expect("mw: a port with no icon ships no icon resource" NOT EXISTS "${mw}/apk/res")
-expect_contains("${mwp}" "targetActivityClass=io.shimmy.installer.ShimmySdlGameActivity" "mw: SDL target")
-expect_contains("${mw}/manifest.txt" "io.shimmy.installer.ShimmySdlGameActivity" "mw: SDL Activity")
-expect_contains("${mw}/manifest.txt" "glEsVersion" "mw: GLES feature")
-expect_lacks("${mw}/manifest.txt" "android.app.lib_name" "mw: no NativeActivity library")
-expect("mw: SDL libraries and extra assets ship across both ABIs"
-    EXISTS "${mw}/apk/lib/arm64-v8a/libSDL3.so"
-    AND EXISTS "${mw}/apk/lib/arm64-v8a/libmain.so"
-    AND EXISTS "${mw}/apk/lib/x86_64/libSDL3.so"
-    AND EXISTS "${mw}/apk/lib/x86_64/libmain.so"
-    AND EXISTS "${mw}/apk/assets/docs/readme.txt")
-dex_has("${mw}/apk/classes.dex" "Lio/shimmy/installer/ShimmySdlGameActivity;" mw_sdl)
-dex_has("${mw}/apk/classes.dex" "Lorg/libsdl/app/SDLActivity;" mw_sdl_base)
-expect("mw: DEX holds the SDL Activity and SDL3 Java" mw_sdl AND mw_sdl_base)
+expect_contains("${bbp}" "accentRgb=0xC76B12" "bb: accent")
+expect("bb: a port with no icon ships no icon resource" NOT EXISTS "${bb}/apk/res")
+expect_contains("${bbp}" "targetActivityClass=io.shimmy.installer.ShimmySdlGameActivity" "bb: SDL target")
+expect_contains("${bb}/manifest.txt" "io.shimmy.installer.ShimmySdlGameActivity" "bb: SDL Activity")
+expect_contains("${bb}/manifest.txt" "glEsVersion" "bb: GLES feature")
+expect_lacks("${bb}/manifest.txt" "android.app.lib_name" "bb: no NativeActivity library")
+expect("bb: SDL libraries and extra assets ship across both ABIs"
+    EXISTS "${bb}/apk/lib/arm64-v8a/libSDL3.so"
+    AND EXISTS "${bb}/apk/lib/arm64-v8a/libmain.so"
+    AND EXISTS "${bb}/apk/lib/x86_64/libSDL3.so"
+    AND EXISTS "${bb}/apk/lib/x86_64/libmain.so"
+    AND EXISTS "${bb}/apk/assets/docs/readme.txt")
+dex_has("${bb}/apk/classes.dex" "Lio/shimmy/installer/ShimmySdlGameActivity;" bb_sdl)
+dex_has("${bb}/apk/classes.dex" "Lorg/libsdl/app/SDLActivity;" bb_sdl_base)
+expect("bb: DEX holds the SDL Activity and SDL3 Java" bb_sdl AND bb_sdl_base)
 
 # Refusals name the field.
 foreach(gone "EXTRACTOR_LIBRARY;x" "MEDIA_LABEL;x" "DATA_DIR;x")

@@ -40,24 +40,24 @@ function(package)
     forget()
     set_property(GLOBAL PROPERTY MANIFEST "")
     shimmy_android_apk(WORK_DIR "${work}" OUTPUT /out/game.apk VERSION_NAME 1.4.0 VERSION_CODE 14
-        GAME_ID dutyfree2000 TITLE "Duty & <Free>" PACKAGE_ID org.dutyfree2000 ${ARGN})
+        GAME_ID quillmoor TITLE "Duty & <Free>" PACKAGE_ID org.quillmoor ${ARGN})
 endfunction()
 
-package(GAME_ACTIVITY NATIVE GAME_NATIVE_LIBRARY dutyfree2000 GAME_NATIVE_LIBS /libs/libdutyfree2000.so
+package(GAME_ACTIVITY NATIVE GAME_NATIVE_LIBRARY quillmoor GAME_NATIVE_LIBS /libs/libquillmoor.so
     CAPTURE_STDERR_LOG TEST_KEY ICON_PNG /icon.png)
 expect_nothing_refused("a NativeActivity port packages")
-foreach(line "gameId=dutyfree2000\n" "captureStderrLog=true\n" "accentRgb=0x2563EB\n"
+foreach(line "gameId=quillmoor\n" "captureStderrLog=true\n" "accentRgb=0x2563EB\n"
              "targetActivityClass=io.shimmy.installer.ShimmyNativeGameActivity\n")
     expect_in("WROTE_shimmy-game.properties" "${line}" "the config holds ${line}")
 endforeach()
 foreach(key extractorLibrary mediaLabel mediaExtensions multiMedia dataDir dataMarkerFile packSchemaVersion issueUrl)
     expect_not_in("WROTE_shimmy-game.properties" "${key}" "the config holds no ${key}")
 endforeach()
-expect_in(MANIFEST "package=org.dutyfree2000 title=Duty &amp; &lt;Free> code=14 version=1.4.0 min=26" "the manifest values")
-expect_in(MANIFEST "android:name=\"android.app.lib_name\" android:value=\"dutyfree2000\"" "a NativeActivity names its library")
+expect_in(MANIFEST "package=org.quillmoor title=Duty &amp; &lt;Free> code=14 version=1.4.0 min=26" "the manifest values")
+expect_in(MANIFEST "android:name=\"android.app.lib_name\" android:value=\"quillmoor\"" "a NativeActivity names its library")
 expect_in(MANIFEST "icon=android:icon=\"@mipmap/ic_launcher\" extract=false" "the icon ships and the libraries stay in the APK")
-expect_in(RAN "--lib arm64-v8a=/libs/libdutyfree2000.so --native-libs stored" "the game library is stored")
-expect_in(RAN "--entry classes.dex --entry assets/shimmy-game.properties --entry lib/arm64-v8a/libdutyfree2000.so"
+expect_in(RAN "--lib arm64-v8a=/libs/libquillmoor.so --native-libs stored" "the game library is stored")
+expect_in(RAN "--entry classes.dex --entry assets/shimmy-game.properties --entry lib/arm64-v8a/libquillmoor.so"
           "the APK is checked for its entries")
 expect_in(RAN "keytool -genkeypair" "a test key is made")
 expect_in(RAN "--ks-pass env:SHIMMY_APK_TEST_KEY_PASS --ks-key-alias test" "the APK is signed with the test key")

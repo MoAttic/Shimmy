@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: MIT
 # MoTech at one pinned commit, for the lint profile that the host builds take. No Shimmy library links it.
-# A game that already defines motech_prompt before Shimmy keeps its own MoTech, and
+# A game that already defines motech_contracts before Shimmy keeps its own MoTech, and
 # FETCHCONTENT_SOURCE_DIR_MOTECH names a local checkout for an offline build.
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/ShimmyBuildCache.cmake")
-if(NOT TARGET motech_prompt)
+if(NOT TARGET motech_contracts)
     include(FetchContent)
-    set(shimmy_motech_pin fe45912e08da3e8a160b0fde3f92299f28e15c0b)
+    set(shimmy_motech_pin d647687ae7ee9e2e5b7baeefb9fd210e510cf88e)
     set(MOTECH_BUILD_TESTS OFF)
     FetchContent_Declare(motech
         GIT_REPOSITORY https://github.com/MoAttic/MoTech.git
@@ -30,5 +30,5 @@ if(NOT TARGET motech_prompt)
     endif()
     shimmy_third_party_no_lto("${motech_SOURCE_DIR}")
 endif()
-get_target_property(shimmy_motech_dir motech_prompt SOURCE_DIR)
+get_target_property(shimmy_motech_dir motech_contracts SOURCE_DIR)
 include("${shimmy_motech_dir}/cmake/MoTechSafety.cmake")

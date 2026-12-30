@@ -111,18 +111,18 @@ public final class ShimmyAndroidTests {
 
     // ---- Declarative config ----
 
-    private static final String DUTYFREE_PROPS = String.join("\n",
+    private static final String QUILLMOOR_PROPS = String.join("\n",
         "# native port",
-        "gameId=dutyfree2000",
-        "title=DutyFree2000",
+        "gameId=quillmoor",
+        "title=Quillmoor",
         "accentRgb=#2563EB",
-        "issueUrl=https://example.org/dutyfree2000/issues/new",
+        "issueUrl=https://example.org/quillmoor/issues/new",
         "captureStderrLog=true",
         "");
 
-    private static final String MONKEYWARS_PROPS = String.join("\n",
-        "gameId=monkeywars",
-        "title=MonkeyWars",
+    private static final String BRINDLEBOX_PROPS = String.join("\n",
+        "gameId=brindlebox",
+        "title=Brindlebox",
         "accentRgb=0xC76B12",
         "targetActivityClass=io.shimmy.installer.ShimmySdlGameActivity",
         "");
@@ -132,10 +132,10 @@ public final class ShimmyAndroidTests {
     }
 
     private static void testConfigNativePort() throws IOException {
-        ShimmyGameConfig c = config(DUTYFREE_PROPS);
-        check(c.getGameId().equals("dutyfree2000") && c.getTitle().equals("DutyFree2000"), "props ids");
+        ShimmyGameConfig c = config(QUILLMOOR_PROPS);
+        check(c.getGameId().equals("quillmoor") && c.getTitle().equals("Quillmoor"), "props ids");
         check(c.getAccentRgb() == 0x2563EB && c.getAccentArgb() == 0xFF2563EB, "props #RRGGBB accent");
-        check(c.getIssueUrl().equals("https://example.org/dutyfree2000/issues/new"), "props issue url");
+        check(c.getIssueUrl().equals("https://example.org/quillmoor/issues/new"), "props issue url");
         check(c.isCaptureStderrLog(), "captureStderrLog=true");
         check(c.getTargetActivityClass().equals(ShimmyGameConfig.DEFAULT_TARGET_ACTIVITY)
                   && c.getTargetActivityClass().equals("io.shimmy.installer.ShimmyNativeGameActivity"),
@@ -143,7 +143,7 @@ public final class ShimmyAndroidTests {
     }
 
     private static void testConfigSdlPort() throws IOException {
-        ShimmyGameConfig c = config(MONKEYWARS_PROPS);
+        ShimmyGameConfig c = config(BRINDLEBOX_PROPS);
         check(c.getAccentRgb() == 0xC76B12, "0x accent");
         check(c.getIssueUrl() == null, "an absent key is null");
         check(!c.isCaptureStderrLog(), "captureStderrLog defaults to false");
@@ -151,13 +151,13 @@ public final class ShimmyAndroidTests {
     }
 
     private static void testConfigRefusals() {
-        check(refusesIo(() -> config(MONKEYWARS_PROPS.replace("accentRgb=0xC76B12", "accentRgb=orange")),
+        check(refusesIo(() -> config(BRINDLEBOX_PROPS.replace("accentRgb=0xC76B12", "accentRgb=orange")),
                   "accentRgb"), "a malformed accent names accentRgb");
-        check(refusesIo(() -> config(MONKEYWARS_PROPS.replace("gameId=monkeywars", "")), "gameId"),
+        check(refusesIo(() -> config(BRINDLEBOX_PROPS.replace("gameId=brindlebox", "")), "gameId"),
               "a missing gameId is named");
-        check(refusesIo(() -> config(MONKEYWARS_PROPS.replace("io.shimmy.installer.ShimmySdlGameActivity", "Game")),
+        check(refusesIo(() -> config(BRINDLEBOX_PROPS.replace("io.shimmy.installer.ShimmySdlGameActivity", "Game")),
                   "targetActivityClass"), "a target must be fully qualified");
-        check(refusesIo(() -> config(MONKEYWARS_PROPS + "captureStderrLog=sure\n"), "captureStderrLog"),
+        check(refusesIo(() -> config(BRINDLEBOX_PROPS + "captureStderrLog=sure\n"), "captureStderrLog"),
               "a malformed capture flag is named");
         check(refusesIo(() -> ShimmyGameConfig.fromProperties(null), "null"), "a null stream is refused");
     }
@@ -207,9 +207,9 @@ public final class ShimmyAndroidTests {
 
     private static void testConfigFromAssets() {
         Map<String, String> assets = new LinkedHashMap<>();
-        assets.put(ShimmyGameConfig.PROPERTIES_ASSET, MONKEYWARS_PROPS);
-        android.content.Context ctx = fakeContext(assets, "org.monkeywars.game", "3.1.0");
-        check(ShimmyGameConfig.fromAssets(ctx).getGameId().equals("monkeywars"), "fromAssets reads the asset");
+        assets.put(ShimmyGameConfig.PROPERTIES_ASSET, BRINDLEBOX_PROPS);
+        android.content.Context ctx = fakeContext(assets, "org.brindlebox.game", "3.1.0");
+        check(ShimmyGameConfig.fromAssets(ctx).getGameId().equals("brindlebox"), "fromAssets reads the asset");
         check(ShimmyGameConfig.versionName(ctx).equals("3.1.0"), "versionName of the running game");
         check(ShimmyGameConfig.versionName(fakeContext(assets, "org.x", null)).equals("0"),
               "a package with no versionName reads 0");

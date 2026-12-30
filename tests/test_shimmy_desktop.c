@@ -65,15 +65,15 @@ static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *png,
 {
     char err[256] = {0};
 
-    check(shimmy_desktop_path_is_png("C:/Games/monkeywars/monkeywars.png"), ".png path is PNG");
+    check(shimmy_desktop_path_is_png("C:/Games/brindlebox/brindlebox.png"), ".png path is PNG");
     check(shimmy_desktop_path_is_png("C:\\Games\\MW\\ICON.PNG"), ".PNG path is PNG in any case");
-    check(!shimmy_desktop_path_is_png("C:/Games/monkeywars/monkeywars.ico"), ".ico path is not PNG");
+    check(!shimmy_desktop_path_is_png("C:/Games/brindlebox/brindlebox.ico"), ".ico path is not PNG");
     check(!shimmy_desktop_path_is_png("png"), "bare png word is not a PNG path");
     check(!shimmy_desktop_path_is_png(NULL), "NULL is not a PNG path");
 
-    const char *bin = "C:/Games/monkeywars/monkeywars.exe";
+    const char *bin = "C:/Games/brindlebox/brindlebox.exe";
     int index = -1;
-    const char *loc = shimmy_desktop_windows_icon_location("C:/Games/monkeywars/monkeywars.png", bin, &index);
+    const char *loc = shimmy_desktop_windows_icon_location("C:/Games/brindlebox/brindlebox.png", bin, &index);
     check(loc == bin && index == 0, "PNG icon falls back to binary resource 0");
     index = -1;
     loc = shimmy_desktop_windows_icon_location("", bin, &index);
@@ -82,13 +82,13 @@ static void test_windows_shortcut_icon(const char *tmp_root, const uint8_t *png,
     loc = shimmy_desktop_windows_icon_location(NULL, bin, &index);
     check(loc == bin && index == 0, "NULL icon falls back to binary resource 0");
     index = -1;
-    const char *ico = "C:/Games/monkeywars/monkeywars.ico";
+    const char *ico = "C:/Games/brindlebox/brindlebox.ico";
     loc = shimmy_desktop_windows_icon_location(ico, bin, &index);
     check(loc == ico && index == 0, ".ico icon is kept");
 
     char slashed[64];
-    check(shimmy_desktop_windows_backslashes("C:/Games/monkeywars/monkeywars.ico", slashed, sizeof slashed) &&
-              strcmp(slashed, "C:\\Games\\monkeywars\\monkeywars.ico") == 0,
+    check(shimmy_desktop_windows_backslashes("C:/Games/brindlebox/brindlebox.ico", slashed, sizeof slashed) &&
+              strcmp(slashed, "C:\\Games\\brindlebox\\brindlebox.ico") == 0,
           "forward slashes become backslashes");
     check(shimmy_desktop_windows_backslashes("C:\\Games/mw\\mw.ico", slashed, sizeof slashed) &&
               strcmp(slashed, "C:\\Games\\mw\\mw.ico") == 0,

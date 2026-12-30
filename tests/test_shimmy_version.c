@@ -101,8 +101,8 @@ int main(void)
     check(strcmp(shimmy_display_title(&td), "Game") == 0, "untitled descriptor shows Game");
     td.title = "";
     check(strcmp(shimmy_display_title(&td), "Game") == 0, "empty title shows Game");
-    td.title = "MonkeyWars";
-    check(strcmp(shimmy_display_title(&td), "MonkeyWars") == 0, "the game title shows");
+    td.title = "Brindlebox";
+    check(strcmp(shimmy_display_title(&td), "Brindlebox") == 0, "the game title shows");
 
     /* Support link: the descriptor override wins, NULL or empty falls back to the default page. */
     check(strcmp(SHIMMY_DEFAULT_SUPPORT_URL, "https://ko-fi.com/moalawi") == 0, "default support page is ko-fi");

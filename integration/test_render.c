@@ -75,8 +75,8 @@ int main(void)
             }
         }
         check(partial, "glyph edges are anti-aliased");
-        int plain = shimmy_draw_text(ctx, rgba, w, h, 10, 90, 20, 0x000000u, "Pokemon", 0);
-        int accented = shimmy_draw_text(ctx, rgba, w, h, 10, 90, 20, 0x000000u, "Pok\xC3\xA9mon", 0);
+        int plain = shimmy_draw_text(ctx, rgba, w, h, 10, 90, 20, 0x000000u, "Velmor", 0);
+        int accented = shimmy_draw_text(ctx, rgba, w, h, 10, 90, 20, 0x000000u, "V\xC3\xA9lmor", 0);
         check(plain > 0 && accented == plain, "an accented letter is one character");
         int one_bad = shimmy_draw_text(ctx, rgba, w, h, 10, 90, 20, 0x000000u, "\xEF\xBF\xBD", 0);
         check(shimmy_draw_text(ctx, rgba, w, h, 10, 90, 20, 0x000000u, "\xC3", 0) == one_bad &&

@@ -268,9 +268,9 @@ static void test_diagnostics_helpers(void)
 
     /* 3. /proc/self/maps parser (Linux & Android). */
     static const char k_maps[] =
-        "55a1b2000000-55a1b2002000 r--p 00000000 08:01 1001 /games/example/monkeywars\n"
-        "55a1b2002000-55a1b2040000 r-xp 00002000 08:01 1001 /games/example/monkeywars\n"
-        "55a1b2040000-55a1b2050000 rw-p 00040000 08:01 1001 /games/example/monkeywars\n"
+        "55a1b2000000-55a1b2002000 r--p 00000000 08:01 1001 /games/example/brindlebox\n"
+        "55a1b2002000-55a1b2040000 r-xp 00002000 08:01 1001 /games/example/brindlebox\n"
+        "55a1b2040000-55a1b2050000 rw-p 00040000 08:01 1001 /games/example/brindlebox\n"
         "7f0000000000-7f0000100000 r--p 00000000 08:01 2002 /games/example/assets.pak\n"
         "7f1000000000-7f1000028000 r--p 00000000 08:01 3003 /usr/lib/x86_64-linux-gnu/libc.so.6\n"
         "7f1000028000-7f10001b0000 r-xp 00028000 08:01 3003 /usr/lib/x86_64-linux-gnu/libc.so.6\n"
@@ -280,7 +280,7 @@ static void test_diagnostics_helpers(void)
     ShimmyCrashModule parsed_mods[8];
     size_t mc = shimmy_crash_parse_proc_maps(k_maps, parsed_mods, 8);
     check(mc == 3, "maps parser extracts executable, libc, and vdso while skipping data files and stack");
-    check(strcmp(parsed_mods[0].name, "monkeywars") == 0 && parsed_mods[0].base == 0x55a1b2000000ULL &&
+    check(strcmp(parsed_mods[0].name, "brindlebox") == 0 && parsed_mods[0].base == 0x55a1b2000000ULL &&
               parsed_mods[0].size == 0x50000ULL,
           "maps parser merges contiguous ELF segments from offset 0");
     check(strcmp(parsed_mods[1].name, "libc.so.6") == 0 && parsed_mods[1].base == 0x7f1000000000ULL &&
