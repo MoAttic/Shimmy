@@ -633,7 +633,7 @@ static void start_repeat(ShimmyLinuxWindow *w, uint32_t keycode)
     memset(&ts, 0, sizeof ts);
     ts.it_value.tv_sec = delay_ms / MS_PER_SECOND;
     /* Neither count of nanoseconds passes one second, so both fit the 32-bit fields of a 32-bit system. */
-    int32_t delay_rest_ms = delay_ms % MS_PER_SECOND;
+    long delay_rest_ms = delay_ms % MS_PER_SECOND;
     ts.it_value.tv_nsec = delay_rest_ms * NS_PER_MS;
     int32_t interval_ns = NS_PER_SECOND / w->repeat_rate;
     ts.it_interval.tv_sec = interval_ns / NS_PER_SECOND;
