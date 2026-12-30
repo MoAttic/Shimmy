@@ -5,6 +5,7 @@
 # requires: base wasm
   wasm:
     name: WebAssembly build and boot check
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     timeout-minutes: 30

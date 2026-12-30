@@ -1,6 +1,6 @@
 # ci-blocks: generator Shimmy ci/render@569b9b96b0c4  assembly ci/Assembly@fdac21faac2d
-# ci-blocks: blocks CiHead@5c944636de1c Commits@ed6f92e91d0e Hygiene@b1051ead9867 LinuxMinGw@f3d8a6da6b06 Sanitize@2a50ecb8701c Android@3eb30408c46e Wasm@ec8e491b2219
-# ci-blocks: body sha256 74c89ddf7aea  edit ci/Assembly or the block, never this file
+# ci-blocks: blocks CiHead@5c944636de1c Commits@b7d74b893271 Hygiene@4a0a71c9eb1c LinuxMinGw@76d8296689ab Sanitize@23ff20db98d7 Android@52edc863a272 Wasm@28280a53f62b
+# ci-blocks: body sha256 51c66d90196c  edit ci/Assembly or the block, never this file
 name: CI
 
 on:
@@ -14,6 +14,7 @@ permissions:
 jobs:
   commits:
     name: Commit message format
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     timeout-minutes: 5
@@ -61,6 +62,7 @@ jobs:
           done < <(git rev-list --no-merges "${range[@]}")
   hygiene:
     name: Rendered workflow provenance
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     steps:
@@ -91,6 +93,7 @@ jobs:
         run: sh ci/render --check
   linux:
     name: Linux build and MinGW cross build
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     steps:
@@ -117,6 +120,7 @@ jobs:
           cmake --build build-mingw --parallel
   sanitize:
     name: Linux tests under sanitizers
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     steps:
@@ -138,6 +142,7 @@ jobs:
           ctest --preset sanitize
   android:
     name: Android build checks
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     steps:
@@ -187,6 +192,7 @@ jobs:
           ctest --test-dir build-jvm -R test_shimmy_android_jvm --output-on-failure
   wasm:
     name: WebAssembly build and boot check
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     timeout-minutes: 30
