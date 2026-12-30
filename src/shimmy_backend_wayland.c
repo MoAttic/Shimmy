@@ -199,7 +199,7 @@ static void buffer_release(void *data, struct wl_buffer *buffer)
     }
 }
 
-static const struct wl_buffer_listener buffer_listener = {buffer_release};
+static const struct wl_buffer_listener buffer_listener = {.release = buffer_release};
 
 /** Makes the shared memory buffers of the window. */
 static bool create_buffers(ShimmyLinuxWindow *w, char *err, size_t err_cap)
@@ -243,7 +243,7 @@ static void wm_base_ping(void *data, struct xdg_wm_base *base, uint32_t serial)
     xdg_wm_base_pong(base, serial);
 }
 
-static const struct xdg_wm_base_listener wm_base_listener = {wm_base_ping};
+static const struct xdg_wm_base_listener wm_base_listener = {.ping = wm_base_ping};
 
 /** Accepts a configure and asks for a frame. */
 static void xdg_surface_configure(void *data, struct xdg_surface *xs, uint32_t serial)
@@ -254,7 +254,7 @@ static void xdg_surface_configure(void *data, struct xdg_surface *xs, uint32_t s
     emit_simple(w, SHIMMY_LEV_EXPOSE);
 }
 
-static const struct xdg_surface_listener xdg_surface_listener = {xdg_surface_configure};
+static const struct xdg_surface_listener xdg_surface_listener = {.configure = xdg_surface_configure};
 
 /** Ignores a size suggestion, since the window has a fixed size. */
 static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t width, int32_t height,
@@ -292,10 +292,10 @@ static void toplevel_wm_capabilities(void *data, struct xdg_toplevel *t, struct 
 }
 
 static const struct xdg_toplevel_listener toplevel_listener = {
-    toplevel_configure,
-    toplevel_close,
-    toplevel_configure_bounds,
-    toplevel_wm_capabilities,
+    .configure = toplevel_configure,
+    .close = toplevel_close,
+    .configure_bounds = toplevel_configure_bounds,
+    .wm_capabilities = toplevel_wm_capabilities,
 };
 
 /** Keeps the handle that names this window to the portal. */
@@ -309,7 +309,7 @@ static void exported_handle(void *data, struct zxdg_exported_v2 *exported, const
     }
 }
 
-static const struct zxdg_exported_v2_listener exported_listener = {exported_handle};
+static const struct zxdg_exported_v2_listener exported_listener = {.handle = exported_handle};
 
 /* ---- pointer ---- */
 
@@ -495,17 +495,17 @@ static void pointer_axis_relative_direction(void *data, struct wl_pointer *p, ui
 }
 
 static const struct wl_pointer_listener pointer_listener = {
-    pointer_enter,
-    pointer_leave,
-    pointer_motion,
-    pointer_button,
-    pointer_axis,
-    pointer_frame,
-    pointer_axis_source,
-    pointer_axis_stop,
-    pointer_axis_discrete,
-    pointer_axis_value120,
-    pointer_axis_relative_direction,
+    .enter = pointer_enter,
+    .leave = pointer_leave,
+    .motion = pointer_motion,
+    .button = pointer_button,
+    .axis = pointer_axis,
+    .frame = pointer_frame,
+    .axis_source = pointer_axis_source,
+    .axis_stop = pointer_axis_stop,
+    .axis_discrete = pointer_axis_discrete,
+    .axis_value120 = pointer_axis_value120,
+    .axis_relative_direction = pointer_axis_relative_direction,
 };
 
 /* ---- keyboard ---- */
@@ -683,12 +683,12 @@ static void keyboard_repeat_info(void *data, struct wl_keyboard *k, int32_t rate
 }
 
 static const struct wl_keyboard_listener keyboard_listener = {
-    keyboard_keymap,
-    keyboard_enter,
-    keyboard_leave,
-    keyboard_key,
-    keyboard_modifiers,
-    keyboard_repeat_info,
+    .keymap = keyboard_keymap,
+    .enter = keyboard_enter,
+    .leave = keyboard_leave,
+    .key = keyboard_key,
+    .modifiers = keyboard_modifiers,
+    .repeat_info = keyboard_repeat_info,
 };
 
 /* ---- seat and registry ---- */
@@ -724,7 +724,7 @@ static void seat_name(void *data, struct wl_seat *seat, const char *name)
     (void)name;
 }
 
-static const struct wl_seat_listener seat_listener = {seat_capabilities, seat_name};
+static const struct wl_seat_listener seat_listener = {.capabilities = seat_capabilities, .name = seat_name};
 
 /** Answers the smaller number. */
 static uint32_t min_u32(uint32_t a, uint32_t b)
@@ -780,7 +780,10 @@ static void registry_global_remove(void *data, struct wl_registry *reg, uint32_t
     (void)name;
 }
 
-static const struct wl_registry_listener registry_listener = {registry_global, registry_global_remove};
+static const struct wl_registry_listener registry_listener = {
+    .global = registry_global,
+    .global_remove = registry_global_remove,
+};
 
 /* ---- clipboard ---- */
 
@@ -918,7 +921,12 @@ static void source_action(void *data, struct wl_data_source *s, uint32_t action)
 }
 
 static const struct wl_data_source_listener source_listener = {
-    source_target, source_send, source_cancelled, source_dnd_drop_performed, source_dnd_finished, source_action,
+    .target = source_target,
+    .send = source_send,
+    .cancelled = source_cancelled,
+    .dnd_drop_performed = source_dnd_drop_performed,
+    .dnd_finished = source_dnd_finished,
+    .action = source_action,
 };
 
 /** The dialog never reads the clipboard or accepts drops, so every incoming offer is released. */
@@ -979,7 +987,12 @@ static void device_selection(void *data, struct wl_data_device *d, struct wl_dat
 }
 
 static const struct wl_data_device_listener device_listener = {
-    device_data_offer, device_enter, device_leave, device_motion, device_drop, device_selection,
+    .data_offer = device_data_offer,
+    .enter = device_enter,
+    .leave = device_leave,
+    .motion = device_motion,
+    .drop = device_drop,
+    .selection = device_selection,
 };
 
 /** Offers text as the clipboard selection. */
