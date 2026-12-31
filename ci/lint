@@ -1,0 +1,13 @@
+#!/bin/sh
+# The lint of this repository, which Tree Send runs in place of ci/build. Its one argument lists the changed paths, or is -
+# for all files; every check here reads the whole tree either way.
+# It parses every tracked shell script, the only check this tree has that compiles nothing.
+set -eu
+cd "$(dirname -- "$0")/.."
+git ls-files | while IFS= read -r file; do
+    [ -f "$file" ] || continue
+    case $(head -n 1 "$file" 2>/dev/null | tr -d '\000') in
+        '#!'*bash*) bash -n "$file" ;;
+        '#!'*'/sh'* | '#!'*' sh'*) sh -n "$file" ;;
+    esac
+done
