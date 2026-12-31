@@ -4,6 +4,8 @@
 # It parses every tracked shell script, the only check this tree has that compiles nothing.
 set -eu
 cd "$(dirname -- "$0")/.."
+# A git that refuses this tree lists no file, so ask it once first: nothing checked is never a pass.
+git rev-parse --verify -q HEAD >/dev/null
 git ls-files | while IFS= read -r file; do
     [ -f "$file" ] || continue
     case $(head -n 1 "$file" 2>/dev/null | tr -d '\000') in
