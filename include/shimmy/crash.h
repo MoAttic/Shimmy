@@ -10,6 +10,8 @@
  *  - POSIX: the signal handler calls only async-signal-safe functions (open, write, close,
  *    clock_gettime, sigaction, raise). It never forks, execs, allocates, locks or shows UI.
  *    It restores the previous handler and re-raises, so cores and debuggers still work.
+ *    A Clang bounds trap raises SIGTRAP on ARM64 and SIGILL on x86, and both are captured.
+ *    An attached debugger gets each signal before the handler does.
  *  - Windows: the unhandled exception filter writes the record with CreateFileW and WriteFile
  *    and never shows a dialog or waits. abort() is captured through a SIGABRT handler.
  *

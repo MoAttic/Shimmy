@@ -376,7 +376,7 @@ if(BUILD_TESTING)
         target_link_libraries(test_shimmy_crash_posix PRIVATE shimmy_memfs)
         shimmy_warnings(test_shimmy_crash_posix)
         # A process captures one crash, so each case is a run of its own.
-        foreach(shimmy_case install fault null-call abort ignored helper-start modules helper-bundles)
+        foreach(shimmy_case install fault null-call abort trap ignored helper-start modules helper-bundles)
             add_test(NAME test_shimmy_crash_posix_${shimmy_case} COMMAND test_shimmy_crash_posix ${shimmy_case})
             shimmy_unit_test(test_shimmy_crash_posix_${shimmy_case})
         endforeach()
@@ -570,6 +570,11 @@ if(BUILD_TESTING)
     if(UNIX)
         # The manifest test writes its paths with '/'.
         shimmy_add_c_test(test_shimmy_manifest tests/test_shimmy_manifest.c)
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Real traps in a child process, alone and under a tracer the way a debugger holds it.
+        shimmy_add_integration_test(integration_crash_trap integration/test_crash_trap.c
+            "${SHIMMY_TEST_SCRATCH}/crash-trap")
     endif()
     shimmy_add_c_test(test_shimmy_crash tests/test_shimmy_crash.c)
     shimmy_add_c_test(test_shimmy_uninstall tests/test_shimmy_uninstall.c)

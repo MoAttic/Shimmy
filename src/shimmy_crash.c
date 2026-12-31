@@ -23,6 +23,7 @@
 /** Linux and Windows CRT numbers for the signals Shimmy captures. */
 enum {
     SIGNAL_ILL = 4,
+    SIGNAL_TRAP = 5,
     SIGNAL_ABRT = 6,
     SIGNAL_BUS = 7,
     SIGNAL_FPE = 8,
@@ -92,6 +93,8 @@ const char *shimmy_crash_signal_name(int sig)
     switch (sig) {
     case SIGNAL_ILL:
         return "SIGILL";
+    case SIGNAL_TRAP:
+        return "SIGTRAP";
     case SIGNAL_ABRT:
         return "SIGABRT";
     case SIGNAL_FPE:

@@ -108,6 +108,7 @@ static void test_names(void)
 {
     check(strcmp(shimmy_crash_signal_name(11), "SIGSEGV") == 0, "SIGSEGV name");
     check(strcmp(shimmy_crash_signal_name(6), "SIGABRT") == 0, "SIGABRT name");
+    check(strcmp(shimmy_crash_signal_name(5), "SIGTRAP") == 0, "SIGTRAP name");
     check(strcmp(shimmy_crash_signal_name(999), "UNKNOWN") == 0, "unknown signal");
     check(strcmp(shimmy_crash_exception_name(0xC0000005u), "EXCEPTION_ACCESS_VIOLATION") == 0, "access violation");
     check(strcmp(shimmy_crash_exception_name(0xC00000FDu), "EXCEPTION_STACK_OVERFLOW") == 0, "stack overflow");

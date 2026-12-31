@@ -94,7 +94,7 @@ enum {
     HELPER_USAGE_EXIT = 2
 };
 
-static const int k_signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+static const int k_signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP};
 #define SIGNAL_COUNT (sizeof k_signals / sizeof k_signals[0])
 
 /** Everything the handler needs, set up while the process is healthy. */
@@ -137,6 +137,8 @@ static const char *signal_name_safe(int sig)
         return "SIGFPE";
     case SIGABRT:
         return "SIGABRT";
+    case SIGTRAP:
+        return "SIGTRAP";
     default:
         return "UNKNOWN";
     }
@@ -672,6 +674,20 @@ static void zero_bytes(void *ptr, size_t n)
     }
 }
 
+/** Tells whether returning from the handler runs the faulting instruction again. A sent signal
+ * (abort, kill) does not repeat, and neither does the x86 breakpoint, which stops past itself. */
+static bool fault_repeats(int sig, const siginfo_t *si)
+{
+#if defined(__x86_64__) || defined(__i386__)
+    if (sig == SIGTRAP) {
+        return false;
+    }
+#else
+    (void)sig;
+#endif
+    return si && si->si_code > 0;
+}
+
 /** Writes the record of a crash and hands the signal back. */
 static void on_crash(int sig, siginfo_t *si, void *uctx)
 {
@@ -725,10 +741,8 @@ static void on_crash(int sig, siginfo_t *si, void *uctx)
         shimmy_posix()->set_action(sig, &dfl, NULL);
     }
     errno = saved_errno;
-    /* A fault re-executes the faulting instruction on return. A sent signal (abort, kill) does
-     * not repeat, so it is raised again and delivered once this handler returns. */
-    bool sent = !si || si->si_code <= 0;
-    if (sent && shimmy_posix()->raise_signal(sig) != 0) {
+    /* What does not repeat is raised again and delivered once this handler returns. */
+    if (!fault_repeats(sig, si) && shimmy_posix()->raise_signal(sig) != 0) {
         shimmy_posix()->leave(SIGNAL_EXIT_BASE + sig);
     }
 }

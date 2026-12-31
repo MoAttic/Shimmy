@@ -23,8 +23,8 @@ static const char k_maps[] =
     "00400000-00500000 r-xp 00000000 08:01 1 /games/example/game\n"
     "7f0000000000-7f0000100000 r-xp 00000000 08:01 2 /usr/lib/libc.so.6\n";
 
-static const int k_captured[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
-enum { CAPTURED = 5 };
+static const int k_captured[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP};
+enum { CAPTURED = 6 };
 
 static struct {
     struct sigaction actions[SIGNALS];
@@ -329,6 +329,28 @@ static void test_abort(void)
           "the record names a sent SIGABRT");
 }
 
+/* A bounds trap on ARM64 runs its instruction again, so the earlier action meets it there. An x86
+ * breakpoint stops past itself, so it is raised again. The earlier action stands for whatever took
+ * SIGTRAP before the game, such as an in-process debugging tool. */
+static void test_trap(void)
+{
+    reset();
+    k.actions[SIGTRAP].sa_handler = previous_abort;
+    check(install(SHIMMY_CRASH_PRESENT_NEXT_START), "the capture installs");
+    deliver(SIGTRAP, TRAP_BRKPT, 0x401500);
+#if defined(__x86_64__) || defined(__i386__)
+    check(k.raised == SIGTRAP, "an x86 breakpoint is raised again");
+#else
+    check(k.raised == 0, "the trap instruction repeats on its own");
+#endif
+    check(k.actions[SIGTRAP].sa_handler == previous_abort, "the previous SIGTRAP handler is put back");
+    ShimmyCrashBundle b;
+    check(collect(&b) == 1 && b.record.signal == SIGTRAP, "the record names SIGTRAP");
+    char report[32768];
+    check(shimmy_fs_read_text(b.report_path, report, sizeof report) > 0 && strstr(report, "Signal: SIGTRAP (5)") != NULL,
+          "the report the dialog shows names SIGTRAP");
+}
+
 static void test_ignored_fault(void)
 {
     reset();
@@ -440,6 +462,7 @@ int main(int argc, char **argv)
         {"null-call", test_null_call},     {"abort", test_abort},
         {"ignored", test_ignored_fault},   {"helper-start", test_helper_start},
         {"modules", test_modules},         {"helper-bundles", test_helper_bundles},
+        {"trap", test_trap},
     };
     const char *wanted = argc > 1 ? argv[1] : "";
     shimmy_posix_use(&k_kernel);
