@@ -19,7 +19,10 @@
 #       Shimmy game uses: video, audio, joystick and gamepad, haptic, HIDAPI, the Wayland, X11, Pulse,
 #       ALSA, WASAPI, DirectSound, XInput, Vulkan and OpenGL paths all stay. It switches off the
 #       camera, sensors, tray, dialogs, power info, GPU API, test library, tests, install rules and
-#       the OSS, SNDIO, JACK and OpenVR back ends. KEEP names options to leave as the cache has them.
+#       the OSS, SNDIO, JACK and OpenVR back ends. It switches on PipeWire and the PulseAudio
+#       fallback, both loaded at run time, so the game has no hard dependency on either. SDL3 builds
+#       the PipeWire back end only where libpipewire-0.3-dev is installed for the target
+#       architecture (x86_64, i386 or arm64). KEEP names options to leave as the cache has them.
 
 include_guard(GLOBAL)
 
@@ -85,6 +88,11 @@ function(shimmy_configure_lean_sdl3)
     foreach(opt IN LISTS off)
         if(NOT opt IN_LIST L_KEEP)
             set(${opt} OFF CACHE BOOL "Shimmy lean SDL3: ${opt} is unused" FORCE)
+        endif()
+    endforeach()
+    foreach(opt SDL_PIPEWIRE SDL_PIPEWIRE_SHARED SDL_PULSEAUDIO SDL_PULSEAUDIO_SHARED)
+        if(NOT opt IN_LIST L_KEEP)
+            set(${opt} ON CACHE BOOL "Shimmy lean SDL3: ${opt} is a run time audio back end" FORCE)
         endif()
     endforeach()
     # SDL3 builds a static library here: one runtime per game, linked into its executable.

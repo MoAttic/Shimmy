@@ -33,6 +33,10 @@ How a port keeps its release files small.
   dialog, power, GPU API, test library, tests, install rules, OSS, `SNDIO`, `JACK`, OpenVR, Vivante and
   RPi. Video, audio, joystick, gamepad, haptic, `HIDAPI`, Wayland, X11, Pulse, `ALSA`, `WASAPI`,
   DirectSound, XInput, Vulkan and OpenGL stay. `KEEP SDL_GPU` leaves one option as the cache has it.
+- The same call switches on PipeWire and the PulseAudio fallback, both loaded at run time, so a game
+  has no hard dependency on either. SDL3 builds the PipeWire back end only where
+  `libpipewire-0.3-dev` is installed for the target architecture (x86_64, i386 or arm64), so a game
+  lists that package in its own build requirements.
 
 ## Build cache
 

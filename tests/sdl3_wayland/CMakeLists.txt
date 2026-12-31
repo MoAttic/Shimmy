@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 # A port shaped consumer of Shimmy, built by test_shimmy_sdl3_wayland through ctest --build-and-test.
 # It adds Shimmy with FetchContent_MakeAvailable as a port does, then checks what the port sees:
-# SHIMMY_LINUX_DEB_RECOMMENDS in its own scope, and shimmy_patch_sdl3_wayland on a stand in SDL3
-# target built from sdl/, which keeps the pinned SDL3 lookup text. No SDL3 checkout is needed.
+# SHIMMY_LINUX_DEB_RECOMMENDS in its own scope, the audio back ends of shimmy_configure_lean_sdl3,
+# and shimmy_patch_sdl3_wayland on a stand in SDL3 target built from sdl/, which keeps the pinned
+# SDL3 lookup text. No SDL3 checkout is needed.
 cmake_minimum_required(VERSION 3.25)
 project(ShimmySDL3WaylandFixture LANGUAGES C)
 
@@ -23,9 +24,22 @@ set(failure "test_shimmy_sdl3_wayland:")
 
 # The Recommends line reaches the port scope with no extra step.
 set(expected_recommends
-    "libx11-6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libpulse0 | libasound2t64, libdbus-1-3, xdg-desktop-portal")
+    "libx11-6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libpulse0 | libasound2t64, libdbus-1-3, xdg-desktop-portal")
 if(NOT "${SHIMMY_LINUX_DEB_RECOMMENDS}" STREQUAL "${expected_recommends}")
     message(FATAL_ERROR "${failure} SHIMMY_LINUX_DEB_RECOMMENDS is '${SHIMMY_LINUX_DEB_RECOMMENDS}' in the port scope.")
+endif()
+# The lean SDL3 build loads PipeWire and PulseAudio at run time, over a stale cache too.
+foreach(opt SDL_PIPEWIRE SDL_PIPEWIRE_SHARED SDL_PULSEAUDIO SDL_PULSEAUDIO_SHARED)
+    set(${opt} OFF CACHE BOOL "" FORCE)
+endforeach()
+shimmy_configure_lean_sdl3(KEEP SDL_PULSEAUDIO_SHARED)
+foreach(opt SDL_PIPEWIRE SDL_PIPEWIRE_SHARED SDL_PULSEAUDIO)
+    if(NOT "$CACHE{${opt}}" STREQUAL "ON")
+        message(FATAL_ERROR "${failure} shimmy_configure_lean_sdl3 left ${opt} '$CACHE{${opt}}'.")
+    endif()
+endforeach()
+if(NOT "$CACHE{SDL_PULSEAUDIO_SHARED}" STREQUAL "OFF")
+    message(FATAL_ERROR "${failure} shimmy_configure_lean_sdl3 changed the kept SDL_PULSEAUDIO_SHARED.")
 endif()
 if(NOT COMMAND shimmy_patch_sdl3_wayland)
     message(FATAL_ERROR "${failure} shimmy_patch_sdl3_wayland is not callable from the port.")

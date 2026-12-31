@@ -9,15 +9,15 @@
 #
 #   SHIMMY_LINUX_DEB_RECOMMENDS
 #       The Debian Recommends line for a Linux port package: the X11 and Wayland client libraries,
-#       xkbcommon, PulseAudio or ALSA, D-Bus and the desktop portal that SDL3 and Shimmy open at run
-#       time. A cache entry, so a port reads it right after FetchContent_MakeAvailable(shimmy), for
+#       xkbcommon, PipeWire, PulseAudio or ALSA, D-Bus and the desktop portal that SDL3 and Shimmy
+#       open at run time. A cache entry, so a port reads it right after FetchContent_MakeAvailable(shimmy), for
 #       example set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "${SHIMMY_LINUX_DEB_RECOMMENDS}").
 
 include_guard(GLOBAL)
 include(CMakeParseArguments)
 
 set(SHIMMY_LINUX_DEB_RECOMMENDS
-    "libx11-6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libpulse0 | libasound2t64, libdbus-1-3, xdg-desktop-portal"
+    "libx11-6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libpulse0 | libasound2t64, libdbus-1-3, xdg-desktop-portal"
     CACHE STRING "Debian Recommends for a Linux port package of Shimmy and SDL3" FORCE)
 
 # Answers "a,b,c,d" from the leading numbers of a version such as 1.2.3-unstable.1.

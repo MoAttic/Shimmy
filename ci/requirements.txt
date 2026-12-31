@@ -24,6 +24,7 @@ linux apt libx11-dev
 linux apt libfreetype-dev
 linux apt libfontconfig-dev
 linux apt libsdl3-dev # headers for the runtime device tests
+linux apt libpipewire-0.3-dev # SDL3 builds its PipeWire back end with it, same name on x86_64, i386 and arm64
 # The pkg-config modules CMakeLists.txt asks for. A build is placed only on a machine that holds them all.
 linux module wayland-client
 linux module wayland-cursor
