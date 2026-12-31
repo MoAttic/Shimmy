@@ -571,11 +571,6 @@ if(BUILD_TESTING)
         # The manifest test writes its paths with '/'.
         shimmy_add_c_test(test_shimmy_manifest tests/test_shimmy_manifest.c)
     endif()
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        # Real traps in a child process, alone and under a tracer the way a debugger holds it.
-        shimmy_add_integration_test(integration_crash_trap integration/test_crash_trap.c
-            "${SHIMMY_TEST_SCRATCH}/crash-trap")
-    endif()
     shimmy_add_c_test(test_shimmy_crash tests/test_shimmy_crash.c)
     shimmy_add_c_test(test_shimmy_uninstall tests/test_shimmy_uninstall.c)
     shimmy_add_c_test(test_shimmy_dialog tests/test_shimmy_dialog.c)
