@@ -1143,7 +1143,8 @@ static bool scan_history(const char *name, bool is_dir, void *userdata)
     }
     h->count++;
     bool kept = h->keep && strcmp(name, h->keep) == 0;
-    if (!kept && (!h->oldest[0] || is_older(name, h->oldest))) {
+    bool older = !h->oldest[0] || is_older(name, h->oldest);
+    if (!kept && older) {
         shimmy_format_clip(h->oldest, sizeof h->oldest, "%s", name);
     }
     return true;
