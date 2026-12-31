@@ -5,13 +5,10 @@
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/ShimmyBuildCache.cmake")
 if(NOT TARGET motech_contracts)
-    include(FetchContent)
+    include("${CMAKE_CURRENT_LIST_DIR}/pinned_source.cmake")
     set(shimmy_motech_pin d647687ae7ee9e2e5b7baeefb9fd210e510cf88e)
     set(MOTECH_BUILD_TESTS OFF)
-    FetchContent_Declare(motech
-        GIT_REPOSITORY https://github.com/MoAttic/MoTech.git
-        GIT_TAG ${shimmy_motech_pin}
-        EXCLUDE_FROM_ALL)
+    pinned_source(MoTech https://github.com/MoAttic/MoTech.git ${shimmy_motech_pin})
     # Only the first configure of a pin needs the network. Later ones read the tree it left.
     set(shimmy_motech_record "${FETCHCONTENT_BASE_DIR}/motech-src.pin")
     set(shimmy_motech_have)

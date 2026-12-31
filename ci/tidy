@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# The clang-tidy that run-clang-tidy starts for each file. CLANG_TIDY_LAUNCHER may name a program to start before it, its
+# words parted by semicolons as in CMAKE_C_COMPILER_LAUNCHER. It may leave out a file it knows to be clean. TIDY_TALLY names a
+# file for the lines by which that program tells what it did.
+set -euf
+launcher=${CLANG_TIDY_LAUNCHER:-}
+[ -z "$launcher" ] || launcher="$launcher${TIDY_TALLY:+;--tally;$TIDY_TALLY}"
+IFS=';'
+exec $launcher clang-tidy-23 "$@"
