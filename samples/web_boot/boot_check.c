@@ -8,6 +8,10 @@
 #include <emscripten.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+
+#include <motech/status.h>
+#include <motech/viewport.h>
 
 /* A game reaches its WebGPU device through emscripten_webgpu_get_device. This program links no
  * WebGPU port, so it clears one frame from the page. */
@@ -30,7 +34,8 @@ enum { FRAMES = 5, UPLOAD_BYTES = 12 };
 static struct {
     SDL_Window *window;
     ShimmyAudio audio;
-    uint64_t last_ns;
+    ShimmyGlHost gl;
+    double last;
     int frames;
     int uploads;
     int failures;
@@ -58,9 +63,27 @@ static void count_upload(void *arg, const char *path, uint64_t size) {
     game.uploads += size == UPLOAD_BYTES && strncmp(path, "/persist/inbox/", 15) == 0;
 }
 
+/* The mixer of the boot check is silent. */
+static int silence(void *self, int16_t *out, size_t frames) {
+    (void)self;
+    memset(out, 0, frames * 2 * sizeof *out);
+    return (int)frames;
+}
+
+static const MoTechAudioApi mixer = {.mix_frames = silence};
+
+static int make_folder(void *self, const char *path) {
+    (void)self;
+    struct stat st;
+    const bool there = mkdir(path, 0777) == 0 || (stat(path, &st) == 0 && S_ISDIR(st.st_mode));
+    return there ? MOTECH_OK : MOTECH_ERR_IO;
+}
+
+static const MoTechFs files = {.mkdir = make_folder};
+
 /* The browser storage mounts, keeps files and hands a finished upload to the game. */
 static void storage(void) {
-    expect(shimmy_files_persist_mount("/persist"), "the browser storage mounts");
+    expect(shimmy_files_persist_mount(&files, "/persist"), "the browser storage mounts");
     file_survives("/persist/settings");
     file_survives("/persist/inbox/sample.bin");
     shimmy_files_on_upload(count_upload, NULL);
@@ -68,23 +91,27 @@ static void storage(void) {
     expect(game.uploads == 1, "the upload reaches the game");
 }
 
-/* The window, its 4:3 viewport and audio open. */
+/* The window and audio open. */
 static void devices(void) {
     expect(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO), "SDL starts");
     ShimmyVideoApi api = shimmy_video_best_api();
     game.window = shimmy_video_open_api("Shimmy boot check", 640, 480, api);
     expect(game.window != NULL, "the window opens");
     if (game.window && api == SHIMMY_VIDEO_WEBGL2) {
-        expect(SDL_GL_CreateContext(game.window) != NULL, "the WebGL2 context opens");
+        expect(shimmy_video_gl_open(&game.gl, game.window), "the WebGL2 context opens");
     }
-    ShimmyViewport view = {0};
+    expect(shimmy_audio_open(&game.audio, &mixer, 48000), "audio opens");
+}
+
+/* The 4:3 area of the drawable. */
+static MoTechViewportRect area(void) {
     int width = 0;
     int height = 0;
-    expect(game.window && shimmy_video_viewport(game.window, 4, 3, &view) &&
-               SDL_GetWindowSizeInPixels(game.window, &width, &height),
+    MoTechViewportRect view = {0};
+    expect(SDL_GetWindowSizeInPixels(game.window, &width, &height) &&
+               motech_viewport_fit((float)width, (float)height, 4.0f / 3.0f, &view) == MOTECH_OK,
            "the viewport is answered");
-    expect(view.x * 2 + view.w <= width + 1 && view.y * 2 + view.h <= height + 1, "the viewport fits the window");
-    expect(shimmy_audio_open(&game.audio, (SDL_AudioSpec){SDL_AUDIO_F32, 2, 48000}), "audio opens");
+    return view;
 }
 
 /* A dark border with the logical 4:3 area in coral. */
@@ -93,22 +120,22 @@ static void draw(void) {
         expect(clear_with_webgpu(), "WebGPU draws");
         return;
     }
-    ShimmyViewport view;
-    expect(shimmy_video_viewport(game.window, 4, 3, &view), "the viewport is answered");
+    const MoTechViewportRect view = area();
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0.05f, 0.05f, 0.07f, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     glEnable(GL_SCISSOR_TEST);
-    glScissor(view.x, view.y, view.w, view.h);
+    glScissor((GLint)view.x, (GLint)view.y, (GLsizei)view.w, (GLsizei)view.h);
     glClearColor(0.96f, 0.45f, 0.45f, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    expect(SDL_GL_SwapWindow(game.window), "the frame is presented");
+    game.gl.host.swap(game.gl.host.self);
 }
 
-static bool frame(void *arg, uint64_t now_ns) {
+static bool frame(void *arg, double now) {
     (void)arg;
-    expect(now_ns >= game.last_ns, "the clock never runs back");
-    game.last_ns = now_ns;
+    expect(now >= game.last, "the clock never runs back");
+    game.last = now;
+    expect(shimmy_audio_pump(&game.audio), "audio is pumped");
     if (game.window) {
         draw();
     }

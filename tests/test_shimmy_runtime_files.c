@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: MIT */
-/* The persistent folder and the uploads of the runtime on a disk in memory. */
+/* The persistent folder and the uploads of the runtime on a MoTechFs in memory. */
 #include "shimmy/runtime/files.h"
-#include "disk.h"
 #include "must_format.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <motech/status.h>
 
 #define CHECK(expr)                                                                                \
     do {                                                                                           \
@@ -61,20 +62,21 @@ static bool has_parent(const char *path)
     return n && n->kind == FOLDER;
 }
 
-static bool disk_make_folder(const char *path)
+static int memory_mkdir(void *self, const char *path)
 {
+    CHECK(self == g_nodes);
     const Node *n = find(path);
     if (n) {
-        return n->kind == FOLDER;
+        return n->kind == FOLDER ? MOTECH_OK : MOTECH_ERR_IO;
     }
     if (!has_parent(path)) {
-        return false;
+        return MOTECH_ERR_IO;
     }
     make(path, FOLDER);
-    return true;
+    return MOTECH_OK;
 }
 
-static const ShimmyRuntimeDisk k_disk = {.make_folder = disk_make_folder};
+static const MoTechFs k_fs = {.self = g_nodes, .mkdir = memory_mkdir};
 
 static void on_upload(void *arg, const char *path, uint64_t size)
 {
@@ -84,17 +86,19 @@ static void on_upload(void *arg, const char *path, uint64_t size)
 
 static void persist(void)
 {
-    CHECK(shimmy_files_persist_mount("persist"));
-    CHECK(shimmy_files_persist_mount("persist"));
+    CHECK(shimmy_files_persist_mount(&k_fs, "persist"));
+    CHECK(shimmy_files_persist_mount(&k_fs, "persist"));
     CHECK(find("persist/inbox") && find("persist/inbox")->kind == FOLDER);
-    CHECK(!shimmy_files_persist_mount(NULL) && !shimmy_files_persist_mount(""));
-    CHECK(!shimmy_files_persist_mount("absent/below"));
+    CHECK(!shimmy_files_persist_mount(&k_fs, NULL) && !shimmy_files_persist_mount(&k_fs, ""));
+    const MoTechFs no_mkdir = {0};
+    CHECK(!shimmy_files_persist_mount(NULL, "persist") && !shimmy_files_persist_mount(&no_mkdir, "persist"));
+    CHECK(!shimmy_files_persist_mount(&k_fs, "absent/below"));
     /* A file in the place of a folder is refused. */
     make("settings", PLAIN);
-    CHECK(!shimmy_files_persist_mount("settings"));
+    CHECK(!shimmy_files_persist_mount(&k_fs, "settings"));
     make("blocked", FOLDER);
     make("blocked/inbox", PLAIN);
-    CHECK(!shimmy_files_persist_mount("blocked"));
+    CHECK(!shimmy_files_persist_mount(&k_fs, "blocked"));
 
     int uploads = 0;
     shimmy_files_on_upload(on_upload, &uploads);
@@ -107,8 +111,6 @@ static void persist(void)
 
 int main(void)
 {
-    shimmy_runtime_disk_use(&k_disk);
     persist();
-    shimmy_runtime_disk_use(NULL);
     return 0;
 }

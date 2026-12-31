@@ -63,7 +63,7 @@ await host.started;
 
 - **Graphics**: The host asks WebGPU for an adapter and takes WebGL2 when there is none. `shimmy_video_best_api` returns the result, and `emscripten_webgpu_get_device` returns the open device.
 - **Size**: A `ResizeObserver` follows the container. The canvas has one pixel for each device pixel.
-- **Audio**: The runtime resumes the audio context of SDL on the first click, key or touch that the browser counts.
+- **Audio**: The runtime resumes the audio context of SDL on the first click, key or touch that the browser counts. The game calls `shimmy_audio_pump` once a frame, which pulls its MoTech mixer.
 - **Inbox**: The host streams each file with `File.slice` in 4 MiB chunks. A file gets its name once it is complete.
 - **Saves**: `shimmy_files_export_saves` downloads the stored files as one zip without the inbox. The crash card has a button for it.
 

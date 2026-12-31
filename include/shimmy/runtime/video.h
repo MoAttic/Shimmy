@@ -3,10 +3,11 @@
 #define SHIMMY_RUNTIME_VIDEO_H
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
+#include <stddef.h>
 #include <SDL3/SDL.h>
-/** Opens a software window. Destroy with SDL_DestroyWindow. Free the mode list with SDL_free.
- * A null fullscreen mode selects the desktop resolution. */
+#include <motech/frame_limit.h>
+#include <motech/gpu.h>
+/** Opens a software window. Destroy with SDL_DestroyWindow. */
 SDL_Window *shimmy_video_open(const char *title, int w, int h);
 
 /** Which graphics API the window is created for. SOFTWARE keeps shimmy_video_present usable.
@@ -26,17 +27,23 @@ ShimmyVideoApi shimmy_video_best_api(void);
 void shimmy_video_host_resized(int w, int h);
 #endif
 
-/** The largest centered rectangle of the logical aspect ratio inside the window in pixels.
- * Use it for glViewport or a WebGPU viewport after every resize. */
+/** The OpenGL ES 3.0 host of one window, for motech_gpu. The viewport inside it is
+ * motech_viewport_fit over the size that host.output_size gives. */
 typedef struct {
-    int x, y, w, h;
-} ShimmyViewport;
-/** Computes the letterboxed viewport for a logical size. */
-bool shimmy_video_viewport(SDL_Window *window, int logical_w, int logical_h, ShimmyViewport *out);
-/** Lists the fullscreen modes of the display under the window. */
-SDL_DisplayMode **shimmy_video_modes(SDL_Window *window, int *count);
-/** Enters or leaves fullscreen with an optional display mode. */
-bool shimmy_video_fullscreen(SDL_Window *window, bool enable, const SDL_DisplayMode *mode);
+    MoTechGlHost host;
+    SDL_GLContext context;
+} ShimmyGlHost;
+/** Creates a context on a window opened for SHIMMY_VIDEO_WEBGL2, makes it current and fills the
+ * table. The window outlives the host. */
+bool shimmy_video_gl_open(ShimmyGlHost *gl, SDL_Window *window);
+/** Destroys the context, after the MoTech device that used it. */
+void shimmy_video_gl_close(ShimmyGlHost *gl);
+/** Writes the fullscreen modes of the display under the window for MoTechDisplayMonitor. A null
+ * modes with a capacity of 0 only counts. False, with count set, when capacity is below it. */
+bool shimmy_video_modes(SDL_Window *window, MoTechDisplayMode *modes, size_t capacity, size_t *count);
+/** Enters or leaves fullscreen. A null mode selects the desktop resolution. A size the display has no
+ * mode for is refused. */
+bool shimmy_video_fullscreen(SDL_Window *window, bool enable, const MoTechDisplayMode *mode);
 /** Resizes the window to a positive size. */
 bool shimmy_video_resize(SDL_Window *window, int w, int h);
 /** Scales a frame onto the window surface and shows it. */

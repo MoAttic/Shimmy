@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
-# MoTech at one pinned commit, for the lint profile that the host builds take. No Shimmy library links it.
+# MoTech at one pinned commit, for the lint profile that the host builds take and for the host contracts
+# that shimmy_runtime fills. No other Shimmy library links it.
 # A game that already defines motech_contracts before Shimmy keeps its own MoTech, and
 # FETCHCONTENT_SOURCE_DIR_MOTECH names a local checkout for an offline build.
 include_guard(GLOBAL)

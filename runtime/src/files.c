@@ -1,15 +1,19 @@
 /* SPDX-License-Identifier: MIT */
 #include "shimmy/runtime/files.h"
-#include "disk.h"
 
 #include <stdio.h>
 
-/** Mode of a new folder in the browser storage and size of the inbox path. */
-enum { FOLDER_MODE = 0777, INBOX_PATH_BYTES = 512 };
+#include <motech/status.h>
+
+/** Size of the inbox path. */
+enum { INBOX_PATH_BYTES = 512 };
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #include <emscripten/wasmfs.h>
+
+/** Mode of a new folder in the browser storage. */
+enum { FOLDER_MODE = 0777 };
 
 /** The OPFS backend blocks on a worker that only a page with OPFS and cross-origin isolation has. */
 EM_JS(int, shimmy_js_opfs_ready, (void), {
@@ -32,10 +36,24 @@ EM_JS(void, shimmy_js_persist_mounted, (const char *path), {
     if (Module["shimmyPersistMounted"])
         Module["shimmyPersistMounted"](UTF8ToString(path));
 })
+static_assert(true, "ends the piece above as a declaration does");
 #endif
 
-bool shimmy_files_persist_mount(const char *mount_path) {
-    if (!mount_path || !*mount_path) {
+/** Makes the folder of a mount, on the OPFS backend in a browser. */
+static bool make_mount(const MoTechFs *fs, const char *mount_path) {
+#ifdef __EMSCRIPTEN__
+    (void)fs;
+    backend_t opfs = shimmy_js_opfs_ready() ? wasmfs_create_opfs_backend() : NULL;
+    return opfs && wasmfs_create_directory(mount_path, FOLDER_MODE, opfs) == 0;
+#else
+    return fs->mkdir(fs->self, mount_path) == MOTECH_OK;
+#endif
+}
+
+bool shimmy_files_persist_mount(const MoTechFs *fs, const char *mount_path) {
+    const bool no_fs = !fs || !fs->mkdir;
+    const bool no_path = !mount_path || !*mount_path;
+    if (no_fs || no_path) {
         return false;
     }
     char inbox[INBOX_PATH_BYTES];
@@ -43,13 +61,7 @@ bool shimmy_files_persist_mount(const char *mount_path) {
     if (n < 0 || (size_t)n >= sizeof inbox) {
         return false;
     }
-#ifdef __EMSCRIPTEN__
-    backend_t opfs = shimmy_js_opfs_ready() ? wasmfs_create_opfs_backend() : NULL;
-    bool mounted = opfs && wasmfs_create_directory(mount_path, FOLDER_MODE, opfs) == 0;
-#else
-    bool mounted = shimmy_runtime_disk()->make_folder(mount_path);
-#endif
-    if (!mounted || !shimmy_runtime_disk()->make_folder(inbox)) {
+    if (!make_mount(fs, mount_path) || fs->mkdir(fs->self, inbox) != MOTECH_OK) {
         return false;
     }
 #ifdef __EMSCRIPTEN__

@@ -45,6 +45,8 @@ if(EMSCRIPTEN)
     set(SHIMMY_BUILD_ANDROID_TESTS OFF CACHE BOOL "Build Android JVM tests" FORCE)
 endif()
 if(SHIMMY_BUILD_RUNTIME)
+    # The runtime fills MoTech host contracts, so it takes the pinned MoTech on every platform.
+    include(cmake/ShimmyMoTech.cmake)
     if(EMSCRIPTEN)
         # SDL3 comes from the Emscripten port, not find_package.
         add_library(shimmy_sdl3_port INTERFACE)
@@ -56,11 +58,12 @@ if(SHIMMY_BUILD_RUNTIME)
     endif()
     add_library(shimmy_runtime STATIC
         runtime/src/video.c runtime/src/audio.c
-        runtime/src/clock.c runtime/src/files.c runtime/src/disk.c runtime/src/url.c
+        runtime/src/clock.c runtime/src/files.c runtime/src/url.c
         runtime/src/cpu_budget.c runtime/src/host/host_env.c)
     if(UNIX)
         target_link_libraries(shimmy_runtime PUBLIC m)
     endif()
+    target_link_libraries(shimmy_runtime PUBLIC motech_contracts)
     target_include_directories(shimmy_runtime PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>)
@@ -86,7 +89,7 @@ if(EMSCRIPTEN)
     # Only the runtime and the web bundle exist in a browser. Everything below is a desktop or
     # Android target.
     add_executable(shimmy_smoke_web samples/web_boot/boot_check.c)
-    target_link_libraries(shimmy_smoke_web PRIVATE shimmy_runtime)
+    target_link_libraries(shimmy_smoke_web PRIVATE shimmy_runtime motech_viewport)
     shimmy_warnings(shimmy_smoke_web)
     shimmy_add_web_bundle(TARGET shimmy_smoke_web TITLE "Shimmy smoke" INBOX_ACCEPT ".bin")
     # emrun prints what the page prints and ends with its exit code.
@@ -508,9 +511,11 @@ if(BUILD_TESTING)
             VERBATIM)
         add_dependencies(shimmy_check_no_sdl shimmy)
     endif()
-    # The devices and the persistent folder of the runtime on an SDL in the test file and a disk in memory.
+    # The devices and the persistent folder of the runtime on an SDL in the test file and a file system in
+    # memory. The MoTech headers come from motech_contracts.
     # They take the headers of SDL3 and link no SDL.
     if(UNIX AND NOT CMAKE_CROSSCOMPILING)
+        include(cmake/ShimmyMoTech.cmake)
         find_path(SHIMMY_SDL3_HEADERS SDL3/SDL_audio.h)
         if(SHIMMY_SDL3_HEADERS)
             add_executable(test_shimmy_runtime_devices tests/test_shimmy_runtime_devices.c
@@ -519,9 +524,7 @@ if(BUILD_TESTING)
             add_executable(test_shimmy_audio_unlock tests/test_shimmy_audio_unlock.c runtime/src/audio.c)
             target_compile_definitions(test_shimmy_audio_unlock PRIVATE __EMSCRIPTEN__=1)
             target_include_directories(test_shimmy_audio_unlock PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/browser_stubs")
-            add_executable(test_shimmy_runtime_files tests/test_shimmy_runtime_files.c
-                runtime/src/files.c runtime/src/disk.c)
-            target_include_directories(test_shimmy_runtime_files PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
+            add_executable(test_shimmy_runtime_files tests/test_shimmy_runtime_files.c runtime/src/files.c)
             # The link opener, and its browser build compiled natively.
             add_executable(test_shimmy_runtime_url tests/test_shimmy_runtime_url.c runtime/src/url.c)
             add_executable(test_shimmy_runtime_url_web tests/test_shimmy_runtime_url.c runtime/src/url.c)
@@ -534,6 +537,7 @@ if(BUILD_TESTING)
                 target_include_directories(${shimmy_device_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
                 target_include_directories(${shimmy_device_test} SYSTEM PRIVATE "${SHIMMY_SDL3_HEADERS}")
                 shimmy_warnings(${shimmy_device_test})
+                target_link_libraries(${shimmy_device_test} PRIVATE motech_contracts m)
                 add_test(NAME ${shimmy_device_test} COMMAND ${shimmy_device_test})
                 shimmy_unit_test(${shimmy_device_test})
             endforeach()

@@ -96,6 +96,29 @@ void SDL_DestroyAudioStream(SDL_AudioStream *stream)
     (void)stream;
 }
 
+void SDL_free(void *mem)
+{
+    (void)mem;
+}
+
+int SDL_GetAudioStreamQueued(SDL_AudioStream *stream)
+{
+    (void)stream;
+    return 0;
+}
+
+SDL_AudioDeviceID *SDL_GetAudioPlaybackDevices(int *count)
+{
+    *count = 0;
+    return NULL;
+}
+
+const char *SDL_GetAudioDeviceName(SDL_AudioDeviceID devid)
+{
+    (void)devid;
+    return NULL;
+}
+
 bool SDL_PutAudioStreamData(SDL_AudioStream *stream, const void *buf, int len)
 {
     (void)stream;
@@ -107,8 +130,8 @@ bool SDL_PutAudioStreamData(SDL_AudioStream *stream, const void *buf, int len)
 int main(void)
 {
     ShimmyAudio audio;
-    SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, 48000};
-    CHECK(shimmy_audio_open(&audio, spec));
+    const MoTechAudioApi mixer = {0};
+    CHECK(shimmy_audio_open(&audio, &mixer, 48000));
     CHECK(!audio.unlocked && k.click && k.key && k.touch);
     /* A key that does not count as use leaves the output locked and the listeners in place. */
     EmscriptenKeyboardEvent escape = {0};
@@ -124,12 +147,12 @@ int main(void)
 
     /* A close before the unlock takes the listeners down, since they hold the output. */
     k.player_acted = false;
-    CHECK(shimmy_audio_open(&audio, spec) && k.click);
+    CHECK(shimmy_audio_open(&audio, &mixer, 48000) && k.click);
     shimmy_audio_close(&audio);
     CHECK(!k.click && !k.key && !k.touch);
 
     k.player_acted = true;
-    CHECK(shimmy_audio_open(&audio, spec) && audio.unlocked && !k.click);
+    CHECK(shimmy_audio_open(&audio, &mixer, 48000) && audio.unlocked && !k.click);
     shimmy_audio_close(&audio);
     return 0;
 }

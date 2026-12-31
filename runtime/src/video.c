@@ -2,6 +2,8 @@
 
 #include "shimmy/runtime/video.h"
 
+#include <math.h>
+
 /** OpenGL ES major version that a WebGL2 context asks for. */
 enum { WEBGL2_GLES_MAJOR = 3 };
 
@@ -62,38 +64,98 @@ SDL_Window *shimmy_video_open(const char *title, int w, int h) {
     return shimmy_video_open_api(title, w, h, SHIMMY_VIDEO_SOFTWARE);
 }
 
-SDL_DisplayMode **shimmy_video_modes(SDL_Window *window, int *count) {
-    return SDL_GetFullscreenDisplayModes(SDL_GetDisplayForWindow(window), count);
+/** Looks a function of the current context up by name. */
+static MoTechGlFn gl_load(void *self, const char *name) {
+    (void)self;
+    return SDL_GL_GetProcAddress(name);
 }
 
-bool shimmy_video_fullscreen(SDL_Window *window, bool enable, const SDL_DisplayMode *mode) {
-    bool mode_set = !enable || SDL_SetWindowFullscreenMode(window, mode);
+/** Writes the drawable size in pixels, or 0 by 0 when the window gives none. */
+static void gl_output_size(void *self, int32_t *width, int32_t *height) {
+    int w = 0;
+    int h = 0;
+    if (!SDL_GetWindowSizeInPixels(self, &w, &h)) {
+        w = 0;
+        h = 0;
+    }
+    *width = w;
+    *height = h;
+}
+
+/** Shows the back buffer. */
+static void gl_swap(void *self) {
+    if (!SDL_GL_SwapWindow(self)) {
+        SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "swap: %s", SDL_GetError());
+    }
+}
+
+bool shimmy_video_gl_open(ShimmyGlHost *gl, SDL_Window *window) {
+    *gl = (ShimmyGlHost){0};
+    gl->context = SDL_GL_CreateContext(window);
+    if (!gl->context) {
+        return false;
+    }
+    gl->host = (MoTechGlHost){.table = MOTECH_TABLE_HEADER(MoTechGlHost),
+                              .self = window,
+                              .profile = MOTECH_GL_ES_30,
+                              .load = gl_load,
+                              .output_size = gl_output_size,
+                              .swap = gl_swap};
+    return true;
+}
+
+void shimmy_video_gl_close(ShimmyGlHost *gl) {
+    if (gl->context && !SDL_GL_DestroyContext(gl->context)) {
+        SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "context: %s", SDL_GetError());
+    }
+    *gl = (ShimmyGlHost){0};
+}
+
+/** Millihertz in one hertz. */
+static const float MHZ_PER_HZ = 1000.0f;
+
+bool shimmy_video_modes(SDL_Window *window, MoTechDisplayMode *modes, size_t capacity,
+                        size_t *count) {
+    int listed = 0;
+    SDL_DisplayMode **found = SDL_GetFullscreenDisplayModes(SDL_GetDisplayForWindow(window), &listed);
+    if (!found) {
+        return false;
+    }
+    *count = (size_t)listed;
+    const bool fits = *count <= capacity;
+    for (size_t i = 0; modes && fits && i < *count; i++) {
+        modes[i] = (MoTechDisplayMode){(uint32_t)found[i]->w, (uint32_t)found[i]->h,
+                                       (uint32_t)lroundf(found[i]->refresh_rate * MHZ_PER_HZ)};
+    }
+    SDL_free((void *)found);
+    const bool measuring = !modes && !capacity;
+    return fits || measuring;
+}
+
+/** Sets the display mode that the window takes in fullscreen. Null is the desktop. */
+static bool choose_mode(SDL_Window *window, const MoTechDisplayMode *mode) {
+    if (!mode) {
+        return SDL_SetWindowFullscreenMode(window, NULL);
+    }
+    SDL_DisplayMode closest = {0};
+    if (!SDL_GetClosestFullscreenDisplayMode(SDL_GetDisplayForWindow(window), (int)mode->width,
+                                             (int)mode->height,
+                                             (float)mode->refresh_mhz / MHZ_PER_HZ, true, &closest)) {
+        return false;
+    }
+    if (closest.w != (int)mode->width || closest.h != (int)mode->height) {
+        return SDL_SetError("no fullscreen mode of that size");
+    }
+    return SDL_SetWindowFullscreenMode(window, &closest);
+}
+
+bool shimmy_video_fullscreen(SDL_Window *window, bool enable, const MoTechDisplayMode *mode) {
+    bool mode_set = !enable || choose_mode(window, mode);
     return mode_set && SDL_SetWindowFullscreen(window, enable);
 }
 
 bool shimmy_video_resize(SDL_Window *window, int w, int h) {
     return w > 0 && h > 0 && SDL_SetWindowSize(window, w, h);
-}
-
-bool shimmy_video_viewport(SDL_Window *window, int logical_w, int logical_h, ShimmyViewport *out) {
-    int pw = 0, ph = 0;
-    if (!out || logical_w <= 0 || logical_h <= 0) {
-        return false;
-    }
-    if (!SDL_GetWindowSizeInPixels(window, &pw, &ph) || pw <= 0 || ph <= 0) {
-        return false;
-    }
-    /* Compare pw/ph with logical_w/logical_h by cross multiplication in 64 bits. */
-    if ((int64_t)pw * logical_h >= (int64_t)ph * logical_w) {
-        out->h = ph;
-        out->w = (int)((int64_t)ph * logical_w / logical_h);
-    } else {
-        out->w = pw;
-        out->h = (int)((int64_t)pw * logical_h / logical_w);
-    }
-    out->x = (pw - out->w) / 2;
-    out->y = (ph - out->h) / 2;
-    return true;
 }
 
 bool shimmy_video_present(SDL_Window *window, SDL_Surface *frame) {
