@@ -45,7 +45,7 @@ static bool allowed(const char *url)
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 
-EM_JS_DEPS(shimmy_url, "$UTF8ToString");
+EM_JS_DEPS(shimmy_url, "$UTF8ToString")
 
 /** Opens a new tab that cannot reach this page. window.open answers null with noopener, so only a
  * thread without a window is a failure. */
