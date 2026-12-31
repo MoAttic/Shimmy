@@ -28,7 +28,11 @@
  *
  * Bundle. Each crash becomes <crash_dir>/<UTC stamp>-<pid>/ holding report.txt (the readable
  * report the dialog shows and copies), crash.txt (the raw record) and log-tail.txt when a log
- * path was configured. */
+ * path was configured.
+ *
+ * History. Dismissing the dialog keeps the bundle. Each collect keeps at most
+ * max_retained_bundles bundles, and as many set aside <UTC stamp>-pending-<pid>.crash.unreadable
+ * files, and removes the oldest ones past that. It touches no other name. */
 
 #include "shimmy/shimmy.h"
 
@@ -55,6 +59,7 @@
 #define SHIMMY_CRASH_MODULE_NAME_MAX 128
 #define SHIMMY_CRASH_SHORT_MAX 32 /* Format, platform, architecture, version and signal names. */
 #define SHIMMY_CRASH_SEH_NAME_MAX 64
+#define SHIMMY_CRASH_MAX_RETAINED_DEFAULT 20
 
 /** When the report dialog shows for a crash. */
 typedef enum {
@@ -91,6 +96,7 @@ typedef struct {
     ShimmyCrashPresent present;
     bool headless;                    /* True suppresses every dialog. Never inferred. */
     const char *build_commit;         /* Optional build commit or version string recorded in crash reports. */
+    size_t max_retained_bundles;      /* History cap. 0 is SHIMMY_CRASH_MAX_RETAINED_DEFAULT. */
 } ShimmyCrashConfig;
 
 /** One crash, as written by the capture path and read back on the next start. */

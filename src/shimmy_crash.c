@@ -65,7 +65,8 @@ enum {
     BUNDLE_TRIES = 100,
     BUNDLE_DIR_BYTES = 160,
     RAW_RECORD_BYTES = 32768,
-    BAD_SUFFIX_BYTES = 16,
+    STAMP_DATE_DIGITS = 8,
+    STAMP_TIME_DIGITS = 6,
     BUNDLE_NAME_BYTES = 128,
     REPORT_LOG_BYTES = 4096,
     CAUSE_BYTES = 512
@@ -77,6 +78,7 @@ static const unsigned UTF8_TAIL_MARK = 0x80u;
 
 static const char k_signal_unknown[] = "UNKNOWN";
 static const char k_unknown[] = "unknown";
+static const char k_unreadable_suffix[] = ".unreadable";
 
 /** Copies a cause into err when the caller gave a buffer. */
 static void set_err(char *err, size_t cap, const char *msg)
@@ -990,11 +992,20 @@ static void keep_raw_record(const char *pending_path, const char *dir, const cha
     }
 }
 
-/** A torn or foreign record is kept beside the bundles for inspection, never shown. */
-static void set_aside(const char *pending_path)
+/** A torn or foreign record is kept beside the bundles for inspection, never shown. Its new name
+ * starts with the time it was set aside, which orders the history. */
+static void set_aside(const char *crash_dir, const char *pending_path)
 {
-    char bad[SHIMMY_CRASH_PATH_MAX + BAD_SUFFIX_BYTES];
-    if (shimmy_format(bad, sizeof bad, "%s.unreadable", pending_path)) {
+    const char *slash = strrchr(pending_path, SHIMMY_SEP);
+    if (!slash) {
+        return;
+    }
+    char stamp[NUMBER_BYTES];
+    utc_text((int64_t)time(NULL), stamp, sizeof stamp, true);
+    char name[BUNDLE_DIR_BYTES];
+    char bad[SHIMMY_CRASH_PATH_MAX];
+    if (shimmy_format(name, sizeof name, "%s-%s%s", stamp, slash + 1, k_unreadable_suffix) &&
+        shimmy_fs_join(bad, sizeof bad, crash_dir, name)) {
         shimmy_fs_rename(pending_path, bad);
     }
 }
@@ -1024,7 +1035,7 @@ static bool bundle_one(CollectState *st, const char *pending_path)
     ShimmyCrashBundle b;
     memset(&b, 0, sizeof b);
     if (!shimmy_crash_parse_record(raw, &b.record)) {
-        set_aside(pending_path);
+        set_aside(st->cfg->crash_dir, pending_path);
         return false;
     }
     char name[BUNDLE_NAME_BYTES];
@@ -1044,6 +1055,139 @@ static bool bundle_one(CollectState *st, const char *pending_path)
         st->have_newest = true;
     }
     return true;
+}
+
+/* ---- history cap ---- */
+
+/** Tells whether s starts with prefix. */
+static bool starts_with(const char *s, const char *prefix)
+{
+    return strncmp(s, prefix, strlen(prefix)) == 0;
+}
+
+/** Answers s past its digits: exactly want of them, or with want 0 one or more. Else NULL. */
+static const char *past_digits(const char *s, size_t want)
+{
+    if (!s) {
+        return NULL;
+    }
+    size_t n = 0;
+    while (s[n] >= '0' && s[n] <= '9') {
+        ++n;
+    }
+    bool fits = want ? n == want : n > 0;
+    return fits ? s + n : NULL;
+}
+
+/** The same behind a "-". NULL stays NULL. */
+static const char *past_dash_digits(const char *s, size_t want)
+{
+    return s && *s == '-' ? past_digits(s + 1, want) : NULL;
+}
+
+/** Answers name past a leading "<YYYYMMDD-HHMMSS>-", or NULL. */
+static const char *past_stamp(const char *name)
+{
+    const char *p = past_dash_digits(past_digits(name, STAMP_DATE_DIGITS), STAMP_TIME_DIGITS);
+    return p && *p == '-' ? p + 1 : NULL;
+}
+
+/** Tells whether name is <stamp>-<pid> or <stamp>-<pid>-<n>. */
+static bool is_bundle_name(const char *name)
+{
+    const char *p = past_digits(past_stamp(name), 0);
+    if (p && *p == '-') {
+        p = past_dash_digits(p, 0);
+    }
+    return p && *p == '\0';
+}
+
+/** Tells whether name is a set aside record, with or without a stamp. */
+static bool is_unreadable_name(const char *name)
+{
+    const char *p = past_stamp(name);
+    return starts_with(p ? p : name, SHIMMY_CRASH_PENDING_PREFIX) && ends_with(name, k_unreadable_suffix);
+}
+
+/** One pass over one kind of history. */
+typedef struct {
+    bool bundles;     /* Bundle folders, else set aside files. */
+    const char *keep; /* A name that is counted and never removed, or NULL. */
+    size_t count;
+    char oldest[BUNDLE_DIR_BYTES];
+} History;
+
+/** Orders two names by age. A set aside file without a stamp is older than every stamped one. */
+static bool is_older(const char *a, const char *b)
+{
+    bool a_bare = starts_with(a, SHIMMY_CRASH_PENDING_PREFIX);
+    bool b_bare = starts_with(b, SHIMMY_CRASH_PENDING_PREFIX);
+    return a_bare == b_bare ? strcmp(a, b) < 0 : a_bare;
+}
+
+/** Tells whether an entry belongs to the history a pass looks at. */
+static bool in_history(const History *h, const char *name, bool is_dir)
+{
+    if (is_dir != h->bundles || strlen(name) >= sizeof h->oldest) {
+        return false;
+    }
+    return h->bundles ? is_bundle_name(name) : is_unreadable_name(name);
+}
+
+/** Counts one name of the crash folder and remembers the oldest one that may go. */
+static bool scan_history(const char *name, bool is_dir, void *userdata)
+{
+    History *h = (History *)userdata;
+    if (!in_history(h, name, is_dir)) {
+        return true;
+    }
+    h->count++;
+    bool kept = h->keep && strcmp(name, h->keep) == 0;
+    if (!kept && (!h->oldest[0] || is_older(name, h->oldest))) {
+        shimmy_format_clip(h->oldest, sizeof h->oldest, "%s", name);
+    }
+    return true;
+}
+
+/** Removes the oldest entry a pass found. */
+static bool remove_oldest(const char *crash_dir, const History *h)
+{
+    char path[SHIMMY_CRASH_PATH_MAX];
+    if (!shimmy_fs_join(path, sizeof path, crash_dir, h->oldest)) {
+        return false;
+    }
+    return h->bundles ? shimmy_fs_remove_tree(path, NULL, 0) : shimmy_fs_remove_file(path);
+}
+
+/** Removes the oldest entries of one kind until cap are left. False when one stays on disk. */
+static bool prune_history(const char *crash_dir, History pass, size_t cap)
+{
+    for (;;) {
+        History h = pass;
+        if (!shimmy_fs_list(crash_dir, scan_history, &h)) {
+            return false;
+        }
+        if (h.count <= cap || !h.oldest[0]) {
+            return true;
+        }
+        if (!remove_oldest(crash_dir, &h)) {
+            return false;
+        }
+    }
+}
+
+/** Holds bundles and set aside records to the cap of the config. */
+static void cap_history(const CollectState *st)
+{
+    size_t cap = st->cfg->max_retained_bundles ? st->cfg->max_retained_bundles : SHIMMY_CRASH_MAX_RETAINED_DEFAULT;
+    const char *slash = st->have_newest ? strrchr(st->newest->dir, SHIMMY_SEP) : NULL;
+    History bundles = {true, slash ? slash + 1 : NULL, 0, ""};
+    History unreadable = {false, NULL, 0, ""};
+    bool bundles_ok = prune_history(st->cfg->crash_dir, bundles, cap);
+    bool unreadable_ok = prune_history(st->cfg->crash_dir, unreadable, cap);
+    if (!bundles_ok || !unreadable_ok) {
+        set_err(st->err, st->err_cap, "crash: cannot remove old crash reports");
+    }
 }
 
 /** Bundles one name of the crash folder when it is a pending record. */
@@ -1080,6 +1224,7 @@ int shimmy_crash_collect_pending(const ShimmyCrashConfig *cfg, ShimmyCrashBundle
         return 0;
     }
     shimmy_fs_list(cfg->crash_dir, collect_entry, &st);
+    cap_history(&st);
     return st.count;
 }
 
@@ -1089,10 +1234,10 @@ int shimmy_crash_check_pending(const ShimmyCrashConfig *cfg)
     char err[CAUSE_BYTES];
     err[0] = '\0';
     int n = shimmy_crash_collect_pending(cfg, &newest, err, sizeof err);
+    if (err[0]) {
+        (void)fprintf(stderr, "%s\n", err);
+    }
     if (n <= 0) {
-        if (err[0]) {
-            (void)fprintf(stderr, "%s\n", err);
-        }
         return n;
     }
     (void)fprintf(stderr, "%s crashed. The report is in %s\n",

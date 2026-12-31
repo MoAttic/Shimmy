@@ -208,7 +208,7 @@ static const ShimmyGameDescriptor k_desc = {.id = "example-game", .title = "Exam
 
 static ShimmyCrashConfig config(ShimmyCrashPresent present)
 {
-    ShimmyCrashConfig cfg = {&k_desc, CRASH_DIR, NULL, present, true, "posix-test-commit"};
+    ShimmyCrashConfig cfg = {&k_desc, CRASH_DIR, NULL, present, true, "posix-test-commit", 0};
     return cfg;
 }
 

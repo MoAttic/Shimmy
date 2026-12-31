@@ -419,7 +419,7 @@ static void test_collect(const char *scratch)
     join(p, sizeof p, crash_dir, "notes.txt");
     write_text(p, "unrelated\n");
 
-    ShimmyCrashConfig cfg = {&k_desc, crash_dir, log_path, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL};
+    ShimmyCrashConfig cfg = {&k_desc, crash_dir, log_path, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL, 0};
     ShimmyCrashBundle newest;
     char err[256];
     err[0] = '\0';
@@ -458,17 +458,95 @@ static void test_collect(const char *scratch)
     check(shimmy_crash_check_pending(&cfg) == 1, "headless check reports one crash");
     check(shimmy_crash_check_pending(&cfg) == 0, "headless check then finds none");
 
-    ShimmyCrashConfig missing = {&k_desc, NULL, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL};
+    ShimmyCrashConfig missing = {&k_desc, NULL, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL, 0};
     check(shimmy_crash_collect_pending(&missing, &newest, err, sizeof err) == 0, "no crash folder collects nothing");
     join(p, sizeof p, scratch, "never-created");
-    ShimmyCrashConfig absent = {&k_desc, p, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL};
+    ShimmyCrashConfig absent = {&k_desc, p, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL, 0};
     check(shimmy_crash_collect_pending(&absent, &newest, err, sizeof err) == 0, "an absent folder collects nothing");
+}
+
+/* ---- history cap ---- */
+
+static void put(const char *crash_dir, const char *name, const char *text)
+{
+    char p[1024];
+    join(p, sizeof p, crash_dir, name);
+    write_text(p, text);
+}
+
+static void make_bundle(const char *crash_dir, const char *name)
+{
+    char dir[1024];
+    join(dir, sizeof dir, crash_dir, name);
+    check(shimmy_desktop_mkdir_p(dir, NULL, 0), "old bundle folder created");
+    put(dir, SHIMMY_CRASH_REPORT_FILE, "old report\n");
+}
+
+static bool has(const char *crash_dir, const char *name)
+{
+    char p[1024];
+    join(p, sizeof p, crash_dir, name);
+    return shimmy_fs_exists(p);
+}
+
+static void test_history_cap(const char *scratch)
+{
+    char crash_dir[1024];
+    char name[64];
+    char err[256];
+    ShimmyCrashBundle newest;
+    join(crash_dir, sizeof crash_dir, scratch, "history");
+    check(shimmy_desktop_mkdir_p(crash_dir, NULL, 0), "history folder created");
+    ShimmyCrashConfig cfg = {&k_desc, crash_dir, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL, 0};
+
+    /* Accumulates up to the default cap. */
+    for (int i = 0; i < SHIMMY_CRASH_MAX_RETAINED_DEFAULT; ++i) {
+        must_format(name, sizeof name, "20260101-0000%02d-7", i);
+        make_bundle(crash_dir, name);
+        must_format(name, sizeof name, "20260101-0000%02d-pending-7.crash.unreadable", i);
+        put(crash_dir, name, "torn\n");
+    }
+    make_bundle(crash_dir, "screens");
+    make_bundle(crash_dir, "20200101-000000-backup");
+    put(crash_dir, "notes.unreadable", "mine\n");
+    put(crash_dir, "20200101-000000-1", "a file with a bundle name\n");
+    err[0] = '\0';
+    check(shimmy_crash_collect_pending(&cfg, &newest, err, sizeof err) == 0 && !err[0], "a full history collects");
+    DirCount c = count_dir(crash_dir);
+    check(c.dirs == SHIMMY_CRASH_MAX_RETAINED_DEFAULT + 2, "no bundle is removed at the cap");
+    check(c.unreadable == SHIMMY_CRASH_MAX_RETAINED_DEFAULT + 1, "no set aside file is removed at the cap");
+
+    /* One past the cap removes the oldest of each kind. A file without a stamp is the oldest. */
+    put(crash_dir, "pending-9.crash.unreadable", "torn before stamps\n");
+    put(crash_dir, "pending-8.crash", "format=shimmy-crash-1\npid=8\ntime_unix=1798761600\nsignal=11\nend=1\n");
+    put(crash_dir, "pending-6.crash", "torn\n");
+    check(shimmy_crash_collect_pending(&cfg, &newest, err, sizeof err) == 1 && !err[0], "one past the cap collects");
+    c = count_dir(crash_dir);
+    check(c.dirs == SHIMMY_CRASH_MAX_RETAINED_DEFAULT + 2, "bundles stay at the cap");
+    check(c.unreadable == SHIMMY_CRASH_MAX_RETAINED_DEFAULT + 1, "set aside files stay at the cap");
+    check(!has(crash_dir, "20260101-000000-7") && has(crash_dir, "20260101-000001-7"), "the oldest bundle goes");
+    check(shimmy_fs_exists(newest.report_path), "the new bundle stays");
+    check(!has(crash_dir, "pending-9.crash.unreadable"), "the file without a stamp goes first");
+    check(!has(crash_dir, "20260101-000000-pending-7.crash.unreadable") &&
+              has(crash_dir, "20260101-000001-pending-7.crash.unreadable"),
+          "the oldest stamped file goes next");
+    check(has(crash_dir, "screens") && has(crash_dir, "20200101-000000-backup"), "other folders stay");
+    check(has(crash_dir, "notes.unreadable") && has(crash_dir, "20200101-000000-1"), "other files stay");
+
+    /* A small cap keeps the bundle just collected even when its clock is behind. */
+    cfg.max_retained_bundles = 1;
+    put(crash_dir, "pending-5.crash", "format=shimmy-crash-1\npid=5\ntime_unix=1000\nsignal=11\nend=1\n");
+    put(crash_dir, "pending-4.crash.tmp", "half written\n");
+    check(shimmy_crash_collect_pending(&cfg, &newest, err, sizeof err) == 1, "a record from a slow clock collects");
+    check(shimmy_fs_exists(newest.report_path), "the bundle just collected stays");
+    check(count_dir(crash_dir).dirs == 3, "only the collected bundle is left beside other folders");
+    check(has(crash_dir, "pending-4.crash.tmp"), "an unfinished record stays");
 }
 
 static void test_install_guards(void)
 {
     char err[256];
-    ShimmyCrashConfig bad = {NULL, NULL, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL};
+    ShimmyCrashConfig bad = {NULL, NULL, NULL, SHIMMY_CRASH_PRESENT_NEXT_START, true, NULL, 0};
     check(!shimmy_crash_install(&bad, err, sizeof err), "install refuses a missing descriptor");
     check(shimmy_crash_pending_path()[0] == '\0', "no pending path before install");
     char *argv_game[] = {s_arg_game, NULL};
@@ -486,6 +564,7 @@ int main(void)
     test_issue_link();
     test_diagnostics_helpers();
     test_collect(MEMFS_ROOT);
+    test_history_cap(MEMFS_ROOT);
     test_install_guards();
     memfs_stop();
     printf("test_shimmy_crash: %d checks, %d failures\n", g_checks, g_failures);

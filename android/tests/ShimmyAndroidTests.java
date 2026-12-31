@@ -45,6 +45,7 @@ public final class ShimmyAndroidTests {
         testPlayerFacingCopy();
         testCrashReportFormat();
         testCrashStoreHandoff();
+        testCrashHistoryCap();
         testPickCopy();
         testApkPackTool();
         testApkPackNativeLibModes();
@@ -320,7 +321,8 @@ public final class ShimmyAndroidTests {
               "bundle holds report.txt and crash.txt");
         check(b.report.contains("Exception: java.lang.RuntimeException: boom"), "bundle report names the exception");
         check(!new File(dir, "pending-99.crash").exists(), "the pending record moved");
-        check(new File(dir, "pending-5.crash.unreadable").isFile(), "a torn record is set aside");
+        String[] aside = dir.list((d, n) -> n.matches("\\d{8}-\\d{6}-pending-5\\.crash\\.unreadable"));
+        check(aside != null && aside.length == 1, "a torn record is set aside under its time");
         check(ShimmyCrashStore.collect(dir, "Example Game", "1.2.0") == null, "a second collect finds nothing");
 
         // The bundle folder cannot be made while a file holds its name and every suffix of it.
@@ -333,6 +335,41 @@ public final class ShimmyAndroidTests {
         check(ShimmyCrashStore.collect(dir, "Example Game", "1.2.0") == null
                   && new File(dir, "pending-7.crash").isFile(),
               "a record that cannot be bundled stays pending");
+    }
+
+    private static void testCrashHistoryCap() throws IOException {
+        File dir = freshDir("history");
+        for (int i = 0; i < ShimmyCrashStore.MAX_RETAINED; i++) {
+            String stamp = "20260101-0000" + (i < 10 ? "0" : "") + i;
+            oldBundle(dir, stamp + "-7");
+            Files.write(new File(dir, stamp + "-pending-7.crash.unreadable").toPath(), new byte[0]);
+        }
+        oldBundle(dir, "screens");
+        Files.write(new File(dir, "notes.unreadable").toPath(), new byte[0]);
+        ShimmyCrashStore.collect(dir, "Example Game", "1.2.0");
+        check(new File(dir, "20260101-000000-7").isDirectory(), "nothing is removed at the cap");
+
+        Files.write(new File(dir, "pending-9.crash.unreadable").toPath(), new byte[0]);
+        Files.write(new File(dir, "pending-6.crash").toPath(), "torn".getBytes(StandardCharsets.UTF_8));
+        // Its clock is behind every kept bundle.
+        ShimmyCrashStore.writePending(dir,
+            ShimmyCrashReport.parse("format=shimmy-crash-1\npid=8\ntime_unix=0\nend=1\n"));
+        ShimmyCrashStore.Bundle b = ShimmyCrashStore.collect(dir, "Example Game", "1.2.0");
+        check(b != null && b.reportFile().isFile(), "the bundle just collected stays");
+        check(!new File(dir, "20260101-000000-7").exists() && new File(dir, "20260101-000001-7").isDirectory(),
+              "the oldest bundle goes");
+        check(!new File(dir, "pending-9.crash.unreadable").exists(), "the file without a stamp goes first");
+        check(!new File(dir, "20260101-000000-pending-7.crash.unreadable").exists()
+                  && new File(dir, "20260101-000001-pending-7.crash.unreadable").isFile(),
+              "the oldest stamped file goes next");
+        check(new File(dir, "screens").isDirectory() && new File(dir, "notes.unreadable").isFile(),
+              "other names stay");
+    }
+
+    private static void oldBundle(File dir, String name) throws IOException {
+        File bundle = new File(dir, name);
+        check(bundle.mkdirs(), "old bundle folder created");
+        Files.write(new File(bundle, ShimmyCrashStore.REPORT_FILE).toPath(), new byte[0]);
     }
 
     // ---- Host APK assembler ----
