@@ -45,6 +45,7 @@ static bool allowed(const char *url)
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 
+/** Names the part of the Emscripten library that the tab opener calls. */
 EM_JS_DEPS(shimmy_url, "$UTF8ToString")
 
 /** Opens a new tab that cannot reach this page. window.open answers null with noopener, so only a
