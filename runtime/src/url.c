@@ -10,24 +10,7 @@
 
 #include <SDL3/SDL_video.h>
 
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-
-EM_JS_DEPS(shimmy_url, "$UTF8ToString");
-
-/** Opens a new tab that cannot reach this page. window.open answers null with noopener, so only a
- * thread without a window is a failure. */
-EM_JS(int, shimmy_js_open_tab, (const char *url), {
-    if (typeof window === "undefined")
-        return 0;
-    window.open(UTF8ToString(url), "_blank", "noopener,noreferrer");
-    return 1;
-})
-#else
-#include <SDL3/SDL_misc.h>
-#endif
-
-/** Answers the text after "http://" or "https://", or NULL for any other start. */
+/** Answers the text after the http or https scheme and its two slashes, or NULL for any other start. */
 static const char *after_scheme(const char *url)
 {
     static const char plain[] = "http://";
@@ -50,13 +33,32 @@ static bool allowed(const char *url)
     size_t length = 0;
     for (; url[length] != '\0'; length++) {
         const unsigned char byte = (unsigned char)url[length];
-        if (length == SHIMMY_RUNTIME_URL_MAX || byte <= ' ' || byte > '~' || strchr("\"<>\\^`{|}", byte)) {
+        const bool printable = byte > ' ' && byte <= '~';
+        if (length == SHIMMY_RUNTIME_URL_MAX || !printable || strchr("\"<>\\^`{|}", byte)) {
             return false;
         }
     }
     const char *host = after_scheme(url);
     return host && *host != '\0' && !strchr("/?#:@", *host);
 }
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+
+EM_JS_DEPS(shimmy_url, "$UTF8ToString");
+
+/** Opens a new tab that cannot reach this page. window.open answers null with noopener, so only a
+ * thread without a window is a failure. */
+EM_JS(int, shimmy_js_open_tab, (const char *url), {
+    if (typeof window === "undefined")
+        return 0;
+    window.open(UTF8ToString(url), "_blank", "noopener,noreferrer");
+    return 1;
+})
+static_assert(true, "ends the piece above as a declaration does");
+#else
+#include <SDL3/SDL_misc.h>
+#endif
 
 /** Answers whether no player watches this run. */
 static bool unattended(void)

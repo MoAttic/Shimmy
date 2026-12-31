@@ -44,7 +44,9 @@ const char *shimmy_runtime_host_env_get(const char *name, void *userdata)
 static bool platform_open(const char *url)
 {
     k.opens++;
-    (void)snprintf(k.url, sizeof k.url, "%s", url);
+    const size_t length = strlen(url);
+    CHECK(length < sizeof k.url);
+    memcpy(k.url, url, length + 1);
     return !k.platform_fails;
 }
 
