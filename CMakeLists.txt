@@ -414,7 +414,9 @@ if(BUILD_TESTING)
         target_include_directories(test_shimmy_pick_file_cpp PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/pick_file_cpp")
         target_compile_definitions(test_shimmy_pick_file_cpp PRIVATE __ANDROID__=1)
-        target_link_libraries(test_shimmy_pick_file_cpp PRIVATE shimmy_pick_file)
+        # runtime/files.h reads the MoTech file system contract.
+        include(cmake/ShimmyMoTech.cmake)
+        target_link_libraries(test_shimmy_pick_file_cpp PRIVATE shimmy_pick_file motech_contracts)
         # The test uses no C++ library. The C driver links it with the flags of the sanitize preset.
         set_target_properties(test_shimmy_pick_file_cpp PROPERTIES LINKER_LANGUAGE C)
         shimmy_warnings(test_shimmy_pick_file_cpp)
