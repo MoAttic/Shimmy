@@ -56,7 +56,7 @@ if(SHIMMY_BUILD_RUNTIME)
     endif()
     add_library(shimmy_runtime STATIC
         runtime/src/video.c runtime/src/audio.c
-        runtime/src/clock.c runtime/src/files.c runtime/src/disk.c
+        runtime/src/clock.c runtime/src/files.c runtime/src/disk.c runtime/src/url.c
         runtime/src/cpu_budget.c runtime/src/host/host_env.c)
     if(UNIX)
         target_link_libraries(shimmy_runtime PUBLIC m)
@@ -522,7 +522,15 @@ if(BUILD_TESTING)
             add_executable(test_shimmy_runtime_files tests/test_shimmy_runtime_files.c
                 runtime/src/files.c runtime/src/disk.c)
             target_include_directories(test_shimmy_runtime_files PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
-            foreach(shimmy_device_test test_shimmy_runtime_devices test_shimmy_audio_unlock test_shimmy_runtime_files)
+            # The link opener, and its browser build compiled natively.
+            add_executable(test_shimmy_runtime_url tests/test_shimmy_runtime_url.c runtime/src/url.c)
+            add_executable(test_shimmy_runtime_url_web tests/test_shimmy_runtime_url.c runtime/src/url.c)
+            target_compile_definitions(test_shimmy_runtime_url_web PRIVATE __EMSCRIPTEN__=1)
+            target_include_directories(test_shimmy_runtime_url_web PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/browser_stubs")
+            target_include_directories(test_shimmy_runtime_url PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
+            target_include_directories(test_shimmy_runtime_url_web PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
+            foreach(shimmy_device_test test_shimmy_runtime_devices test_shimmy_audio_unlock test_shimmy_runtime_files
+                    test_shimmy_runtime_url test_shimmy_runtime_url_web)
                 target_include_directories(${shimmy_device_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
                 target_include_directories(${shimmy_device_test} SYSTEM PRIVATE "${SHIMMY_SDL3_HEADERS}")
                 shimmy_warnings(${shimmy_device_test})

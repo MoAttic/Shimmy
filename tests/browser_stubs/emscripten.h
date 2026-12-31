@@ -5,6 +5,7 @@
 #define SHIMMY_TEST_EMSCRIPTEN_H
 
 #define EM_JS(ret, name, args, ...) ret name args;
+#define EM_JS_DEPS(name, deps) static_assert(true, "")
 #define EMSCRIPTEN_KEEPALIVE
 
 #endif

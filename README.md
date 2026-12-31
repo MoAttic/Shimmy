@@ -17,6 +17,7 @@ The shared installer, crash reporter and runtime for our game ports.
 - One setup wizard, [installed or portable](docs/InstallersAndPortable.md).
 - Crash reports on every platform.
 - Video, audio, clock and a persistent folder on SDL3.
+- Web links that open in the player's own browser.
 - Android game Activities and APK packaging.
 - [Web page host](docs/Browser.md) with WebGPU, WebGL2, a drop zone and saved files.
 
