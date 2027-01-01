@@ -661,8 +661,8 @@ public final class ShimmyAndroidTests {
         String game = activity(body, "@SHIMMY_GAME_ACTIVITY@");
         check(game.contains("android:exported=\"false\"") && game.contains("@SHIMMY_GAME_ACTIVITY_META@"),
               "the game Activity is private and takes its library meta-data");
-        check(game.contains("android:screenOrientation=\"fullUser\""),
-              "the game rotates with the user's rotation setting");
+        check(game.contains("android:screenOrientation=\"fullSensor\""),
+              "the game rotates with the device sensor under a system rotation lock");
         check(!body.contains("andscape\"") && !body.contains("ortrait\""),
               "no Activity locks the orientation to one shape");
         String crash = activity(body, "io.shimmy.installer.ShimmyCrashReportActivity");

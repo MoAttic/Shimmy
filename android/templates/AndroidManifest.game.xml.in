@@ -11,9 +11,9 @@
        @SHIMMY_GAME_ACTIVITY@         io.shimmy.installer.ShimmyNativeGameActivity or
                                       io.shimmy.installer.ShimmySdlGameActivity
        @SHIMMY_GAME_ACTIVITY_META@    The android.app.lib_name meta-data of a NativeActivity (or empty)
-     No Activity locks the orientation to one shape. The game follows the user's rotation setting
-     (fullUser), and each Activity with a window handles a rotation or resize itself, so none is
-     recreated.
+     No Activity locks the orientation to one shape. The game follows the device sensor, also while
+     the system holds a rotation lock (fullSensor), and each Activity with a window handles a
+     rotation or resize itself, so none is recreated.
      ShimmyLaunchActivity is the launcher. It reads assets/shimmy-game.properties, shows a pending
      crash report, and otherwise starts the game Activity. The game asks for no permission.
      hasFragileUserData lets Android's own uninstall offer Keep app data, which keeps the saves and
@@ -51,7 +51,7 @@
             android:exported="false"
             android:launchMode="singleTask"
             android:alwaysRetainTaskState="true"
-            android:screenOrientation="fullUser"
+            android:screenOrientation="fullSensor"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode">
             @SHIMMY_GAME_ACTIVITY_META@
