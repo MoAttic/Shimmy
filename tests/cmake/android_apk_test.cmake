@@ -92,11 +92,11 @@ foreach(needed io.shimmy.installer.ShimmyLaunchActivity io.shimmy.installer.Shim
     endif()
 endforeach()
 
-# The game follows the device sensor under a system rotation lock, and a rotation or resize recreates
-# no Activity.
-string(FIND "${manifest_template}" "android:screenOrientation=\"fullSensor\"" at)
+# The game starts landscape, turns with the device sensor under a system rotation lock, and a
+# rotation or resize recreates no Activity.
+string(FIND "${manifest_template}" "android:screenOrientation=\"sensorLandscape\"" at)
 if(at LESS 0)
-    _message(FATAL_ERROR "FAIL: the game Activity is not fullSensor")
+    _message(FATAL_ERROR "FAIL: the game Activity is not sensorLandscape")
 endif()
 string(REGEX MATCHALL "android:configChanges=\"[^\"]*\"" handlers "${manifest_template}")
 list(LENGTH handlers count)

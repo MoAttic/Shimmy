@@ -116,11 +116,11 @@ foreach(port qm bb)
         "${port}: crash report ships in the game APK")
     expect_contains("${x}/manifest.txt" "hasFragileUserData" "${port}: game keeps fragile user data")
     expect_contains("${x}/manifest.txt" "extractNativeLibs" "${port}: game keeps libraries in the APK")
-    # aapt2 dumps fullSensor as 10 and configChanges as its bits. 0x3fb0 holds orientation, screenSize,
+    # aapt2 dumps sensorLandscape as 6 and configChanges as its bits. 0x3fb0 holds orientation, screenSize,
     # screenLayout, smallestScreenSize, density, keyboard, keyboardHidden, uiMode and layoutDirection.
     file(READ "${x}/manifest.txt" dumped)
     string(REGEX MATCHALL "screenOrientation\\([^)]*\\)=[^\n]*" shapes "${dumped}")
-    expect("${port}: the game alone sets an orientation, fullSensor" shapes MATCHES "^[^;]*\\)=10$")
+    expect("${port}: the game alone sets an orientation, sensorLandscape" shapes MATCHES "^[^;]*\\)=6$")
     string(REGEX MATCHALL "configChanges\\([^)]*\\)=0x[0-9a-f]+" handlers "${dumped}")
     list(LENGTH handlers count)
     expect("${port}: the game, the picker and the crash report handle changes" count EQUAL 3)

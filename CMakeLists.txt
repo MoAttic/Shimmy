@@ -60,9 +60,10 @@ if(SHIMMY_BUILD_RUNTIME)
         runtime/src/video.c runtime/src/audio.c
         runtime/src/clock.c runtime/src/files.c runtime/src/url.c
         runtime/src/cpu_budget.c runtime/src/host/host_env.c)
-    # A NativeActivity game opens a link through JNI, see include/shimmy/runtime/url.h.
+    # A NativeActivity game opens a link through JNI, see include/shimmy/runtime/url.h. Every game
+    # Activity takes an orientation request the same way, see include/shimmy/runtime/orientation.h.
     if(ANDROID)
-        target_sources(shimmy_runtime PRIVATE runtime/src/url_android.c)
+        target_sources(shimmy_runtime PRIVATE runtime/src/url_android.c runtime/src/orientation_android.c)
     endif()
     if(UNIX)
         target_link_libraries(shimmy_runtime PUBLIC m)
@@ -561,6 +562,17 @@ if(BUILD_TESTING)
                 target_link_libraries(test_shimmy_runtime_url_android PRIVATE motech_contracts m)
                 add_test(NAME test_shimmy_runtime_url_android COMMAND test_shimmy_runtime_url_android)
                 shimmy_unit_test(test_shimmy_runtime_url_android)
+                add_executable(test_shimmy_runtime_orientation_android
+                    tests/test_shimmy_runtime_orientation_android.c runtime/src/orientation_android.c)
+                target_compile_definitions(test_shimmy_runtime_orientation_android PRIVATE __ANDROID__=1)
+                target_include_directories(test_shimmy_runtime_orientation_android PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/include")
+                target_include_directories(test_shimmy_runtime_orientation_android SYSTEM PRIVATE
+                    "${SHIMMY_SDL3_HEADERS}" "${JAVA_INCLUDE_PATH}" "${JAVA_INCLUDE_PATH2}")
+                shimmy_warnings(test_shimmy_runtime_orientation_android)
+                add_test(NAME test_shimmy_runtime_orientation_android
+                    COMMAND test_shimmy_runtime_orientation_android)
+                shimmy_unit_test(test_shimmy_runtime_orientation_android)
             else()
                 message(STATUS "No jni.h, so the Android link opener test does not run")
             endif()

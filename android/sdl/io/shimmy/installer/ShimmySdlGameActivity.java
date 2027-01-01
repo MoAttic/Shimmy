@@ -50,8 +50,8 @@ public class ShimmySdlGameActivity extends SDLActivity {
     }
 
     /**
-     * SDL calls this when it creates or changes its window, and would lock a fixed landscape window
-     * to sensorLandscape. The manifest's fullSensor stands instead.
+     * SDL calls this when it creates or changes its window, and would pick an orientation from the
+     * window's shape. The manifest's, and then the game's own request, stand instead.
      */
     @Override
     public void setOrientationBis(int w, int h, boolean resizable, String hint) {
