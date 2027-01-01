@@ -14,6 +14,9 @@
  *  Portable  Removes the install folder (except user/ and preserved_user_paths when keeping user
  *            data). Nothing outside that folder is ever touched, because Portable never wrote there.
  *
+ * Player images. A file the descriptor's is_player_image answers true for stays under both choices,
+ * at any depth of the install, user data and crash folders, with the folders above it.
+ *
  * Refusals. The plan refuses an install folder that is a root, the home folder, an OS data base
  * folder, or a folder that holds neither version.txt, portable.txt nor the game binary.
  *
@@ -44,7 +47,7 @@ typedef enum {
 /** What an uninstall does with one path. */
 typedef enum {
     SHIMMY_UNINSTALL_REMOVE_TREE = 0,      /* Remove the folder and everything under it. */
-    SHIMMY_UNINSTALL_REMOVE_TREE_KEEP = 1, /* Remove the folder except the plan's preserved paths. */
+    SHIMMY_UNINSTALL_REMOVE_TREE_KEEP = 1, /* Remove the folder except kept paths and player images. */
     SHIMMY_UNINSTALL_REMOVE_FILE = 2,      /* Remove one file. */
     SHIMMY_UNINSTALL_REMOVE_IF_EMPTY = 3,  /* Remove the folder only when nothing is left in it. */
     SHIMMY_UNINSTALL_KEEP = 4              /* Listed for the player, never touched. */

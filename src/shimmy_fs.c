@@ -122,6 +122,12 @@ bool shimmy_fs_is_dir(const char *path)
     return path && g_ops->is_dir(path);
 }
 
+/** Tells whether path itself is a link. */
+bool shimmy_fs_is_link(const char *path)
+{
+    return path && g_ops->kind(path) == SHIMMY_FS_LINK;
+}
+
 int shimmy_fs_make_dir(const char *path)
 {
     return path ? g_ops->make_dir(path) : EINVAL;

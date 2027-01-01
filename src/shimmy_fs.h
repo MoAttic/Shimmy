@@ -64,6 +64,8 @@ void shimmy_fs_strip_seps(char *path);
 
 bool shimmy_fs_exists(const char *path);
 bool shimmy_fs_is_dir(const char *path);
+/** Tells whether path itself is a link. */
+bool shimmy_fs_is_link(const char *path);
 
 /** Makes one folder below a parent that exists. Answers 0 when a folder is there afterwards, else an errno. */
 int shimmy_fs_make_dir(const char *path);

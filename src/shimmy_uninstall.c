@@ -397,13 +397,19 @@ static bool collect_preserved(const ShimmyGameDescriptor *desc, const PlanFacts 
     return kept_all;
 }
 
+/** The action on a folder that goes: a walk when the game may hold player images in it. */
+static ShimmyUninstallAction removal_of(const ShimmyGameDescriptor *desc)
+{
+    return desc->is_player_image ? SHIMMY_UNINSTALL_REMOVE_TREE_KEEP : SHIMMY_UNINSTALL_REMOVE_TREE;
+}
+
 /** Lists the install folder and the paths kept inside it. */
 static bool plan_install(const PlanFacts *facts, ShimmyUninstallPlan *out)
 {
     const char *install = out->paths.install_dir;
-    bool partly = facts->keep && out->preserved_count;
-    bool listed = add_item(out, partly ? SHIMMY_UNINSTALL_REMOVE_TREE_KEEP : SHIMMY_UNINSTALL_REMOVE_TREE,
-                           SHIMMY_UNINSTALL_ITEM_INSTALL, install);
+    /* Paths are collected only for Keep User Data, so a count above zero means that choice. */
+    ShimmyUninstallAction action = out->preserved_count ? SHIMMY_UNINSTALL_REMOVE_TREE_KEEP : removal_of(out->desc);
+    bool listed = add_item(out, action, SHIMMY_UNINSTALL_ITEM_INSTALL, install);
     for (size_t i = 0; i < out->preserved_count; ++i) {
         char kept[SHIMMY_PATHS_MAX];
         if (shimmy_fs_join(kept, sizeof kept, install, out->preserved[i]) && shimmy_fs_exists(kept)) {
@@ -421,7 +427,7 @@ static bool plan_user_folders(const PlanFacts *facts, ShimmyUninstallPlan *out)
 {
     const ShimmyPaths *paths = &out->paths;
     const char *install = paths->install_dir;
-    ShimmyUninstallAction action = facts->keep ? SHIMMY_UNINSTALL_KEEP : SHIMMY_UNINSTALL_REMOVE_TREE;
+    ShimmyUninstallAction action = facts->keep ? SHIMMY_UNINSTALL_KEEP : removal_of(out->desc);
     bool listed = true;
     bool user_inside = shimmy_fs_path_within(paths->user_dir, install);
     if (has_text(paths->user_dir) && !user_inside && shimmy_fs_exists(paths->user_dir)) {
@@ -521,7 +527,9 @@ size_t shimmy_uninstall_format_plan(const ShimmyUninstallPlan *plan, char *out, 
         } else if (it->action == SHIMMY_UNINSTALL_REMOVE_IF_EMPTY) {
             verb = "Tidy";
         }
-        int n = snprintf(out + used, out_cap - used, "%-7s %-14s %s\n", verb, kind_label(it->kind), it->path);
+        bool images_stay = it->action == SHIMMY_UNINSTALL_REMOVE_TREE_KEEP && plan->desc->is_player_image;
+        int n = snprintf(out + used, out_cap - used, "%-7s %-14s %s%s\n", verb, kind_label(it->kind), it->path,
+                         images_stay ? " (your disc images stay)" : "");
         if (n < 0 || (size_t)n >= out_cap - used) {
             break;
         }
@@ -574,11 +582,14 @@ static bool keep_walk_entry(const char *name, bool is_dir, void *userdata)
     }
     const char *kept[SHIMMY_UNINSTALL_MAX_PRESERVED];
     size_t kept_count = kept_paths(k->plan, kept);
-    if (shimmy_path_is_preserved(child_rel, kept, kept_count)) {
+    const ShimmyGameDescriptor *desc = k->plan->desc;
+    bool image = !is_dir && desc->is_player_image && desc->is_player_image(child_rel, desc->userdata);
+    if (image || shimmy_path_is_preserved(child_rel, kept, kept_count)) {
         k->result->kept++;
         return true;
     }
-    if (is_dir && shimmy_path_holds_preserved(child_rel, kept, kept_count)) {
+    /* Any folder may hold a player image, so a game that takes them has every one walked. */
+    if (is_dir && (desc->is_player_image || shimmy_path_holds_preserved(child_rel, kept, kept_count))) {
         remove_except(k->plan, child, child_rel, k->result);
         return true;
     }
@@ -595,12 +606,16 @@ static bool keep_walk_entry(const char *name, bool is_dir, void *userdata)
 static void remove_except(const ShimmyUninstallPlan *p, const char *dir, const char *rel, ShimmyUninstallResult *r)
 {
     KeepWalk k = {p, dir, rel, r};
+    size_t kept = r->kept;
+    size_t failed = r->failed;
     if (!shimmy_fs_list(dir, keep_walk_entry, &k)) {
         note_failure(r, "cannot list", dir);
         return;
     }
     /* A folder left empty goes too. A folder still holding kept data stays. */
-    shimmy_fs_remove_empty_dir(dir);
+    if (!shimmy_fs_remove_empty_dir(dir) && r->kept == kept && r->failed == failed) {
+        note_failure(r, "cannot remove folder", dir);
+    }
 }
 
 /** Whether a folder holds anything. */
@@ -626,20 +641,29 @@ static void remove_if_empty(const char *path)
     }
 }
 
+/** Removes a path and everything under it. A link goes and its target stays. */
+static void remove_whole(const char *path, ShimmyUninstallResult *result)
+{
+    char err[CHILD_CAUSE_BYTES];
+    if (shimmy_fs_remove_tree(path, err, sizeof err)) {
+        result->removed++;
+    } else {
+        note_failure(result, err, path);
+    }
+}
+
 /** Carries out one item of a plan. */
 static void execute_item(const ShimmyUninstallPlan *plan, const ShimmyUninstallItem *it, ShimmyUninstallResult *result)
 {
-    char err[CHILD_CAUSE_BYTES];
     switch (it->action) {
     case SHIMMY_UNINSTALL_REMOVE_TREE:
-        if (shimmy_fs_remove_tree(it->path, err, sizeof err)) {
-            result->removed++;
-        } else {
-            note_failure(result, err, it->path);
-        }
+        remove_whole(it->path, result);
         break;
     case SHIMMY_UNINSTALL_REMOVE_TREE_KEEP:
-        if (shimmy_fs_is_dir(it->path)) {
+        /* With no named path to keep, a linked folder is only unlinked, so its target is untouched. */
+        if (!plan->preserved_count && shimmy_fs_is_link(it->path)) {
+            remove_whole(it->path, result);
+        } else if (shimmy_fs_is_dir(it->path)) {
             remove_except(plan, it->path, "", result);
         }
         break;

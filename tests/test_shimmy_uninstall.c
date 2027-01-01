@@ -254,6 +254,84 @@ static void test_standard_everything(const char *scratch)
     free(plan);
 }
 
+/* Takes every .iso as an image of the player. */
+static bool takes_iso(const char *rel_path, void *userdata)
+{
+    (void)userdata;
+    size_t n = strlen(rel_path);
+    return n > 4 && strcmp(rel_path + n - 4, ".iso") == 0;
+}
+
+/* Both choices keep the player's images at any depth and still remove everything else. */
+static void test_player_images(const char *scratch)
+{
+    static const ShimmyUninstallChoice choices[] = {SHIMMY_UNINSTALL_KEEP_USER_DATA,
+                                                    SHIMMY_UNINSTALL_REMOVE_EVERYTHING};
+    ShimmyGameDescriptor desc = k_desc;
+    desc.is_player_image = takes_iso;
+    ShimmyUninstallPlan *plan = (ShimmyUninstallPlan *)must_alloc(sizeof *plan);
+    for (size_t i = 0; i < sizeof choices / sizeof choices[0]; ++i) {
+        Standard s;
+        build_standard(&s, scratch);
+        put(s.install, "disc.iso", "player");
+        put(s.install, "data/deep/other.iso", "player");
+        put(s.paths.user_dir, "library/user.iso", "player");
+        put(s.crash, "20261216-000000-1/dropped.iso", "player");
+        char err[512];
+        check(shimmy_uninstall_plan(&desc, &s.paths, choices[i], &s.env, plan, err, sizeof err),
+              "a plan with player images builds");
+        char text[8192];
+        check(shimmy_uninstall_format_plan(plan, text, sizeof text) > 0 &&
+                  strstr(text, "(your disc images stay)") != NULL,
+              "the listing says disc images stay");
+        ShimmyUninstallResult r;
+        check(shimmy_uninstall_execute(plan, &r) && r.failed == 0, "a plan with player images executes");
+        check(has(s.install, "disc.iso") && has(s.install, "data/deep/other.iso"),
+              "images in the install folder stay");
+        check(has(s.paths.user_dir, "library/user.iso"), "an image in the data folder stays");
+        check(has(s.crash, "20261216-000000-1/dropped.iso"), "an image in the crash folder stays");
+        check(!has(s.install, binary_name()) && !has(s.install, "version.txt") &&
+                  !has(s.install, "data/assets.bin") && !has(s.install, "data/deep/more.bin"),
+              "game files beside the images are gone");
+        bool keep = choices[i] == SHIMMY_UNINSTALL_KEEP_USER_DATA;
+        check(has(s.install, "saves/slot1.sav") == keep, "saves follow the choice");
+        check(has(s.crash, "20261216-000000-1/report.txt") == keep, "crash reports follow the choice");
+    }
+
+    /* With no image anywhere, Remove Everything leaves no folder behind. */
+    Standard s;
+    build_standard(&s, scratch);
+    char err[512];
+    ShimmyUninstallResult r;
+    check(shimmy_uninstall_plan(&desc, &s.paths, SHIMMY_UNINSTALL_REMOVE_EVERYTHING, &s.env, plan, err, sizeof err) &&
+              shimmy_uninstall_execute(plan, &r),
+          "remove everything without images executes");
+    check(!shimmy_fs_exists(s.install) && !shimmy_fs_exists(s.crash), "no folder stays without images");
+
+    /* A linked install folder is unlinked and what it leads to is never walked. */
+    char dir[1024];
+    char outside[1024];
+    join(dir, sizeof dir, scratch, "image-linked-install");
+    join(outside, sizeof outside, scratch, "image-link-target");
+    shimmy_fs_remove_tree(dir, NULL, 0);
+    shimmy_fs_remove_tree(outside, NULL, 0);
+    fill_install(outside);
+    check(memfs_link(outside, dir), "install link created");
+    ShimmyUninstallEnv env;
+    memset(&env, 0, sizeof env);
+    env.path_env.home = s.home;
+    env.path_env.local_app_data = s.local;
+    env.windows_desktop_dir = s.desktop;
+    env.windows_programs_dir = s.programs;
+    ShimmyPaths paths;
+    check(shimmy_paths_resolve_with(&desc, dir, &env.path_env, &paths, err, sizeof err) &&
+              shimmy_uninstall_plan(&desc, &paths, SHIMMY_UNINSTALL_REMOVE_EVERYTHING, &env, plan, err, sizeof err) &&
+              shimmy_uninstall_execute(plan, &r),
+          "a linked install uninstalls");
+    check(!shimmy_fs_exists(dir) && has(outside, "data/assets.bin"), "only the link goes");
+    free(plan);
+}
+
 static void build_portable(char *dir, size_t cap, const char *scratch, char *outside, size_t outside_cap)
 {
     char parent[1024];
@@ -525,6 +603,7 @@ int main(void)
           "everything name");
     test_standard_keep(scratch);
     test_standard_everything(scratch);
+    test_player_images(scratch);
     test_portable(scratch);
     test_refusals(scratch);
     test_symlink_safety(scratch);

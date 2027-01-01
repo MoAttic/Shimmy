@@ -63,6 +63,10 @@ typedef bool (*ShimmyLaunchGameFn)(const ShimmyGameDescriptor *desc,
                                    size_t err_cap,
                                    void *userdata);
 
+/* Tells whether a file is a disc or ROM image of the player. rel_path is '/' separated and starts at
+ * the folder the uninstall removes. userdata is that of the descriptor. */
+typedef bool (*ShimmyPlayerImageFn)(const char *rel_path, void *userdata);
+
 /** Everything a game tells the kit about itself. */
 struct ShimmyGameDescriptor {
     const char *id;              /* Lowercase package slug, e.g. "examplegame" */
@@ -96,6 +100,10 @@ struct ShimmyGameDescriptor {
     /* Support page opened from the clickable Ko-fi badge at the end of install and uninstall.
      * NULL or empty uses SHIMMY_DEFAULT_SUPPORT_URL. */
     const char *support_url;
+
+    /* Tells the uninstaller that a file is a disc or ROM image of the player. No uninstall choice
+     * removes such a file from a folder it removes. NULL when the game takes none. */
+    ShimmyPlayerImageFn is_player_image;
 };
 
 /** The version banner of the install options. */
