@@ -45,6 +45,20 @@ typedef struct {
     uint64_t module_base;
 } ShimmyCrashHeader;
 
+/** Names the processor the program was built for. A 32 bit program on a 64 bit system is x86, whatever the machine. */
+static inline const char *shimmy_crash_build_arch(void)
+{
+#if defined(__x86_64__) || defined(_M_X64)
+    return "x86_64";
+#elif defined(__i386__) || defined(_M_IX86)
+    return "x86";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    return "aarch64";
+#else
+    return "unknown";
+#endif
+}
+
 /** Builds the static part of a record (format, game, build_commit, platform, executable, pid) at install. */
 size_t shimmy_crash_build_header(const ShimmyCrashHeader *info, char *out, size_t cap);
 

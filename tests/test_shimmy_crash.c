@@ -555,6 +555,14 @@ static void test_install_guards(void)
     check(shimmy_crash_helper_main(4, argv_other, NULL) == -1, "another flag is not the helper");
 }
 
+static void test_build_arch(void)
+{
+#if defined(__x86_64__) || defined(__i386__)
+    check(strcmp(shimmy_crash_build_arch(), sizeof(void *) == 4 ? "x86" : "x86_64") == 0,
+          "a record names the processor of the build");
+#endif
+}
+
 int main(void)
 {
     memfs_start();
@@ -566,6 +574,7 @@ int main(void)
     test_collect(MEMFS_ROOT);
     test_history_cap(MEMFS_ROOT);
     test_install_guards();
+    test_build_arch();
     memfs_stop();
     printf("test_shimmy_crash: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

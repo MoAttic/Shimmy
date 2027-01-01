@@ -409,8 +409,8 @@ static void on_abort(int sig)
     /* Returning lets the CRT finish abort() with its own exit code. */
 }
 
-/** Names the system and its processor. */
-static void os_text(char *os, size_t os_cap, char *arch, size_t arch_cap)
+/** Names the system. */
+static void os_text(char *os, size_t os_cap)
 {
     shimmy_format_clip(os, os_cap, "Windows");
     typedef LONG(WINAPI * RtlGetVersionFn)(OSVERSIONINFOW *);
@@ -426,25 +426,6 @@ static void os_text(char *os, size_t os_cap, char *arch, size_t arch_cap)
             shimmy_format_clip(os, os_cap, "Windows %" PRIu32 ".%" PRIu32 ".%" PRIu32, (uint32_t)v.dwMajorVersion,
                                (uint32_t)v.dwMinorVersion, (uint32_t)v.dwBuildNumber);
     }
-    SYSTEM_INFO si;
-    GetNativeSystemInfo(&si);
-    const char *a = "unknown";
-    switch (si.wProcessorArchitecture) {
-    case PROCESSOR_ARCHITECTURE_AMD64:
-        a = "x86_64";
-        break;
-    case PROCESSOR_ARCHITECTURE_INTEL:
-        a = "x86";
-        break;
-#ifdef PROCESSOR_ARCHITECTURE_ARM64
-    case PROCESSOR_ARCHITECTURE_ARM64:
-        a = "aarch64";
-        break;
-#endif
-    default:
-        break;
-    }
-    shimmy_format_clip(arch, arch_cap, "%s", a);
 }
 
 /** Starts the program that shows the report once this one is gone. */
@@ -524,11 +505,10 @@ bool shimmy_crash_install(const ShimmyCrashConfig *cfg, char *err, size_t err_ca
         return false;
     }
     char os[SHIMMY_CRASH_FIELD_MAX];
-    char arch[32];
-    os_text(os, sizeof os, arch, sizeof arch);
+    os_text(os, sizeof os);
     char exe[SHIMMY_CRASH_PATH_MAX] = "";
     shimmy_paths_binary_path(exe, sizeof exe);
-    ShimmyCrashHeader info = {cfg->desc, cfg->build_commit, "windows", os, arch, exe, (uint64_t)GetCurrentProcessId(),
+    ShimmyCrashHeader info = {cfg->desc, cfg->build_commit, "windows", os, shimmy_crash_build_arch(), exe, (uint64_t)GetCurrentProcessId(),
                               (uint64_t)(uintptr_t)GetModuleHandleW(NULL)};
     g.header_len = shimmy_crash_build_header(&info, g.header, sizeof g.header);
     if (g.header_len == 0) {
