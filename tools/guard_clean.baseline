@@ -1,7 +1,7 @@
 clean.boolean-chain src/shimmy_crash_win32.c 3
 clean.cognitive-complexity src/shimmy_crash_win32.c 1
 clean.function-size src/shimmy_crash_win32.c 1
-clean.magic-number src/shimmy_crash_win32.c 12
+clean.magic-number src/shimmy_crash_win32.c 11
 clean.parameters src/shimmy_backend_wayland.c 5
 clean.parameters src/shimmy_crash.c 1
 clean.parameters src/shimmy_desktop.c 7
