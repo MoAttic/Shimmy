@@ -3,6 +3,7 @@
 #include "shimmy/runtime/url.h"
 
 #include "host/host_env.h"
+#include "url_rules.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -24,8 +25,7 @@ static const char *after_scheme(const char *url)
     return NULL;
 }
 
-/** Answers whether url is a link that may open. */
-static bool allowed(const char *url)
+bool shimmy_runtime_url_allowed(const char *url)
 {
     if (!url) {
         return false;
@@ -73,7 +73,7 @@ static bool unattended(void)
 
 ShimmyOpenUrl shimmy_runtime_open_url(const char *url)
 {
-    if (!allowed(url)) {
+    if (!shimmy_runtime_url_allowed(url)) {
         return SHIMMY_OPEN_URL_REFUSED;
     }
     if (unattended()) {
