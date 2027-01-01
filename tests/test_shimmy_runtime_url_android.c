@@ -73,7 +73,8 @@ static jstring JNICALL new_string(JNIEnv *env, const char *text)
 {
     (void)env;
     char *kept = strncmp(text, "http", 4) == 0 ? k.url : k.action;
-    (void)snprintf(kept, sizeof k.url, "%s", text);
+    const int length = snprintf(kept, sizeof k.url, "%s", text);
+    CHECK(length >= 0 && (size_t)length < sizeof k.url);
     return (jstring)&g_text;
 }
 
