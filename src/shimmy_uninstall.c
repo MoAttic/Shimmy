@@ -589,7 +589,8 @@ static bool keep_walk_entry(const char *name, bool is_dir, void *userdata)
         return true;
     }
     /* Any folder may hold a player image, so a game that takes them has every one walked. */
-    if (is_dir && (desc->is_player_image || shimmy_path_holds_preserved(child_rel, kept, kept_count))) {
+    bool walked = desc->is_player_image || shimmy_path_holds_preserved(child_rel, kept, kept_count);
+    if (is_dir && walked) {
         remove_except(k->plan, child, child_rel, k->result);
         return true;
     }
