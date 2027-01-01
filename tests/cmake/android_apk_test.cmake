@@ -103,7 +103,7 @@ if(NOT count EQUAL 3)
     _message(FATAL_ERROR "FAIL: the game, the picker and the crash report each set configChanges, found ${count}")
 endif()
 foreach(handler IN LISTS handlers)
-    string(REGEX REPLACE "^[^\"]*\"|\"$" "" values "${handler}")
+    string(REGEX REPLACE "^.*=\"(.*)\"$" "\\1" values "${handler}")
     string(REPLACE "|" ";" values "${values}")
     foreach(change orientation screenSize screenLayout smallestScreenSize density keyboard keyboardHidden
                    uiMode layoutDirection)
