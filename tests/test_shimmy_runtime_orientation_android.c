@@ -53,6 +53,7 @@ static void JNICALL call_void(JNIEnv *env, jobject object, jmethodID method, ...
 {
     (void)env;
     CHECK(object == (jobject)&g_activity);
+    (void)method; /* release builds compile the CHECK above away from nothing else */
     va_list args;
     va_start(args, method);
     k.request = va_arg(args, jint);
