@@ -104,8 +104,14 @@ static bool open_from_thread(JavaVM *vm, jobject activity, const char *url)
     if (found == JNI_OK) {
         return framed_view(env, activity, url);
     }
-    /* The void pointer suits the NDK, which takes a JNIEnv **, and the JDK, which takes a void **. */
-    if (found != JNI_EDETACHED || (*vm)->AttachCurrentThread(vm, (void *)&env, NULL) != JNI_OK) {
+    /* The NDK takes a JNIEnv ** here and the jni.h of a JDK takes a void **. */
+    if (found != JNI_EDETACHED ||
+        (*vm)->AttachCurrentThread(
+            vm,
+            _Generic((*vm)->AttachCurrentThread,
+                jint (*)(JavaVM *, void **, void *): (void **)&env,
+                default: &env),
+            NULL) != JNI_OK) {
         return false;
     }
     const bool started = framed_view(env, activity, url);

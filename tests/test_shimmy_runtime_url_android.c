@@ -159,7 +159,7 @@ static jint JNICALL get_env(JavaVM *vm, void **env, jint version)
     (void)vm;
     (void)version;
     if (k.found == JNI_OK) {
-        *env = &g_env;
+        *env = (void *)&g_env;
     }
     return k.found;
 }
@@ -169,7 +169,7 @@ static jint JNICALL attach(JavaVM *vm, void **env, void *args)
     (void)vm;
     (void)args;
     k.attached++;
-    *env = &g_env;
+    *env = (void *)&g_env;
     return JNI_OK;
 }
 
