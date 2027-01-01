@@ -145,7 +145,7 @@ static JavaVM g_vm = &k_invoke;
 /* SDL of the SDL game call. */
 void *SDL_GetAndroidJNIEnv(void)
 {
-    return &g_env;
+    return (void *)&g_env;
 }
 
 void *SDL_GetAndroidActivity(void)
