@@ -49,6 +49,14 @@ public class ShimmySdlGameActivity extends SDLActivity {
         }
     }
 
+    /**
+     * SDL calls this when it creates or changes its window, and would lock a fixed landscape window
+     * to sensorLandscape. The manifest's fullUser stands instead.
+     */
+    @Override
+    public void setOrientationBis(int w, int h, boolean resizable, String hint) {
+    }
+
     private void applyImmersiveFullscreen() {
         if (isFinishing()) {
             return;

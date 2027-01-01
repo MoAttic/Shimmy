@@ -11,6 +11,9 @@
        @SHIMMY_GAME_ACTIVITY@         io.shimmy.installer.ShimmyNativeGameActivity or
                                       io.shimmy.installer.ShimmySdlGameActivity
        @SHIMMY_GAME_ACTIVITY_META@    The android.app.lib_name meta-data of a NativeActivity (or empty)
+     No Activity locks the orientation to one shape. The game follows the user's rotation setting
+     (fullUser), and each Activity with a window handles a rotation or resize itself, so none is
+     recreated.
      ShimmyLaunchActivity is the launcher. It reads assets/shimmy-game.properties, shows a pending
      crash report, and otherwise starts the game Activity. The game asks for no permission.
      hasFragileUserData lets Android's own uninstall offer Keep app data, which keeps the saves and
@@ -48,7 +51,7 @@
             android:exported="false"
             android:launchMode="singleTask"
             android:alwaysRetainTaskState="true"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="fullUser"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode">
             @SHIMMY_GAME_ACTIVITY_META@
@@ -59,13 +62,13 @@
             android:name="io.shimmy.installer.ShimmyPickFileActivity"
             android:exported="false"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode" />
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|uiMode|layoutDirection" />
 
         <!-- Shared crash report, started by ShimmyCrash.showPendingIfAny on the next start. -->
         <activity
             android:name="io.shimmy.installer.ShimmyCrashReportActivity"
             android:exported="false"
             android:theme="@android:style/Theme.DeviceDefault.DayNight"
-            android:configChanges="orientation|screenSize|uiMode" />
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|uiMode|layoutDirection" />
     </application>
 </manifest>

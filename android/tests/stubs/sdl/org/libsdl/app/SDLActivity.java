@@ -27,6 +27,9 @@ public class SDLActivity extends Activity {
         super.onResume();
     }
 
+    public void setOrientationBis(int w, int h, boolean resizable, String hint) {
+    }
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);

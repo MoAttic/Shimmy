@@ -661,10 +661,33 @@ public final class ShimmyAndroidTests {
         String game = activity(body, "@SHIMMY_GAME_ACTIVITY@");
         check(game.contains("android:exported=\"false\"") && game.contains("@SHIMMY_GAME_ACTIVITY_META@"),
               "the game Activity is private and takes its library meta-data");
+        check(game.contains("android:screenOrientation=\"fullUser\""),
+              "the game rotates with the user's rotation setting");
+        check(!body.contains("andscape\"") && !body.contains("ortrait\""),
+              "no Activity locks the orientation to one shape");
         String crash = activity(body, "io.shimmy.installer.ShimmyCrashReportActivity");
         check(crash.contains("android:exported=\"false\""), "the crash report stays private");
         String picker = activity(body, "io.shimmy.installer.ShimmyPickFileActivity");
         check(picker.contains("android:exported=\"false\""), "the file picker stays private");
+        for (String element : new String[] {game, picker, crash}) {
+            List<String> handled = Arrays.asList(attribute(element, "android:configChanges").split("\\|"));
+            for (String change : new String[] {"orientation", "screenSize", "screenLayout", "smallestScreenSize",
+                                               "density", "keyboard", "keyboardHidden", "uiMode",
+                                               "layoutDirection"}) {
+                check(handled.contains(change), "a rotation or resize recreates no Activity: " + change);
+            }
+        }
+        String sdl = read(new File(sourceDir(), "android/sdl/io/shimmy/installer/ShimmySdlGameActivity.java"));
+        check(sdl.contains("public void setOrientationBis(int w, int h, boolean resizable, String hint) {\n    }"),
+              "SDL requests no orientation over the manifest");
+    }
+
+    /** The value of one attribute of an element of the manifest template. */
+    private static String attribute(String element, String name) {
+        int at = element.indexOf(name + "=\"");
+        check(at >= 0, "the element sets " + name);
+        int from = at + name.length() + 2;
+        return element.substring(from, element.indexOf('"', from));
     }
 
     private static void testPickCopy() throws IOException {

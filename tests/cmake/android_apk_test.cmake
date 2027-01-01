@@ -92,6 +92,27 @@ foreach(needed io.shimmy.installer.ShimmyLaunchActivity io.shimmy.installer.Shim
     endif()
 endforeach()
 
+# The game follows the user's rotation setting, and a rotation or resize recreates no Activity.
+string(FIND "${manifest_template}" "android:screenOrientation=\"fullUser\"" at)
+if(at LESS 0)
+    _message(FATAL_ERROR "FAIL: the game Activity is not fullUser")
+endif()
+string(REGEX MATCHALL "android:configChanges=\"[^\"]*\"" handlers "${manifest_template}")
+list(LENGTH handlers count)
+if(NOT count EQUAL 3)
+    _message(FATAL_ERROR "FAIL: the game, the picker and the crash report each set configChanges, found ${count}")
+endif()
+foreach(handler IN LISTS handlers)
+    string(REGEX REPLACE "^[^\"]*\"|\"$" "" values "${handler}")
+    string(REPLACE "|" ";" values "${values}")
+    foreach(change orientation screenSize screenLayout smallestScreenSize density keyboard keyboardHidden
+                   uiMode layoutDirection)
+        if(NOT change IN_LIST values)
+            _message(FATAL_ERROR "FAIL: ${handler} lacks ${change}")
+        endif()
+    endforeach()
+endforeach()
+
 set(native GAME_ACTIVITY NATIVE GAME_NATIVE_LIBRARY g GAME_NATIVE_LIBS /libs/libg.so)
 function(expect_refused needle)
     package(${ARGN})
