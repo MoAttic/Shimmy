@@ -8,6 +8,7 @@
  * Installer or Portable, so a portable launcher glob can never match an installer:
  *
  *   Product-1.2.3-Windows-x86_64-Installer.exe      Product-1.2.3-Windows-x86_64-Portable.zip
+ *   Product-1.2.3-Windows-x86_64-Installer.msi
  *   Product-1.2.3-Windows-x86-Installer.exe         Product-1.2.3-Windows-x86-Portable.zip
  *   Product-1.2.3-Linux-x86_64-Installer.run        Product-1.2.3-Linux-x86_64-Portable.tar.gz
  *   Product-1.2.3-Linux-x86-Installer.run           Product-1.2.3-Linux-x86-Portable.tar.gz
@@ -55,7 +56,8 @@ typedef enum {
     SHIMMY_REL_RUN = 2,
     SHIMMY_REL_TAR_GZ = 3,
     SHIMMY_REL_APPIMAGE = 4,
-    SHIMMY_REL_APK = 5
+    SHIMMY_REL_APK = 5,
+    SHIMMY_REL_MSI = 6
 } ShimmyReleaseExt;
 
 /** Why a release name is refused. */

@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # The build entry that a send to main and the mainline runner run: the library, the tools and the tests
-# under the MoTech lint profile with Clang 23, then the tests, then clang-tidy. Every finding fails.
+# under the MoTech lint profile with Clang 23, then the tests, the Debug and stripped Release parity of the
+# core suite, then clang-tidy. Every finding fails.
 # The SDL3 runtime stays out, since the build machines hold no SDL3. JOBS caps the cores. CI_BUILD_DIR
 # names the folder it builds in, which may hold an earlier build, or it is build-ci.
 set -eu
@@ -11,6 +12,7 @@ jobs=${JOBS:-$(getconf _NPROCESSORS_ONLN)}
 CC=clang-23 CXX=clang++-23 cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build "$build" --parallel "$jobs"
 ctest --test-dir "$build" --output-on-failure --no-tests=error
+CMAKE_BUILD_PARALLEL_LEVEL="$jobs" cmake --build "$build" --target shimmy_core_parity
 TIDY_TALLY=$build/tidy-tally
 export TIDY_TALLY
 : > "$TIDY_TALLY"

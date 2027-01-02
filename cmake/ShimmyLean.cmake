@@ -11,8 +11,10 @@
 #       The same for chosen targets only, for a project that cannot set global flags.
 #
 #   shimmy_strip_on_link(<target>...)
-#       Strips symbols from release executables and shared libraries at link time (-s) so no
-#       unstripped binary is packed into an installer or a .run. Skips Debug and RelWithDebInfo.
+#       Strips symbols from release executables and shared libraries so no unstripped binary is packed into
+#       an installer or a .run. Skips Debug and RelWithDebInfo. ELF programs strip at the link (-s). A Windows
+#       program is split after the link: its symbols and debug sections go to <program>.debug beside it, for
+#       crash symbolication, and the program that ships holds neither (cmake/ShimmySplitSymbols.cmake).
 #
 #   shimmy_configure_lean_sdl3([KEEP <SDL_OPTION>...])
 #       Call before add_subdirectory or FetchContent_MakeAvailable of SDL3. It builds only what a
@@ -72,8 +74,16 @@ function(shimmy_strip_on_link)
     endif()
     foreach(t IN LISTS ARGN)
         get_target_property(type ${t} TYPE)
-        if(type STREQUAL "EXECUTABLE" OR type STREQUAL "SHARED_LIBRARY" OR type STREQUAL "MODULE_LIBRARY")
-            target_link_options(${t} PRIVATE "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-s>")
+        if(NOT type MATCHES "^(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)$")
+            continue()
+        endif()
+        if(WIN32)
+            add_custom_command(TARGET ${t} POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" "-DCONFIG=$<CONFIG>" "-DBINARY=$<TARGET_FILE:${t}>"
+                    "-DOBJCOPY=${CMAKE_OBJCOPY}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ShimmySplitSymbols.cmake"
+                VERBATIM)
+        else()
+            target_link_options(${t} PRIVATE "$<$<CONFIG:Release,MinSizeRel>:-s>")
         endif()
     endforeach()
 endfunction()

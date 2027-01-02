@@ -64,12 +64,29 @@ foreach(line "This file selects Portable mode." "Every save, setting and crash r
     endif()
 endforeach()
 
-build(PLATFORM windows README "${root}/README.md")
+build(PLATFORM windows README "${root}/README.md" PE_CHECK /bin/gate)
 expect_nothing_refused("the Windows archive is built")
+expect_in(RAN "/bin/gate release ${CMAKE_CURRENT_LIST_FILE} unsigned" "a Windows binary passes the release gate")
 expect_in(RAN "-E tar cf /out/Game-1.2.3-Windows-x86_64-Portable.zip --format=zip" "a Windows archive is a zip")
 expect_in(TOUCHED "configure ${root}/README.md /out/.portable-stage-Game-1.2.3-Windows-x86_64-Portable.zip/README.txt"
           "a given README is packed as README.txt")
 expect_in(TOUCHED "COPY ${root}/LICENSE DESTINATION" "the license goes in")
+
+build(PLATFORM windows)
+expect_in(REFUSED "PE_CHECK is required" "a Windows archive without the gate is refused")
+forget()
+set_property(GLOBAL PROPERTY NEXT_STATUS 1)
+set(PRODUCT Game)
+set(VERSION 1.2.3)
+set(PLATFORM windows)
+set(PE_CHECK /bin/gate)
+set(BINARY "${CMAKE_CURRENT_LIST_FILE}")
+set(LICENSE "${root}/LICENSE")
+set(OUTPUT_DIR /out)
+shimmy_portable_archive_build()
+expect_in(REFUSED "fails the release gate" "a dirty binary is not packed")
+expect_not_in(RAN "-E tar" "a refused binary is not archived")
+unset(PE_CHECK)
 
 build(LICENSE "${root}/README.md")
 expect_in(TOUCHED "RENAME /out/.portable-stage-${name}/README.md /out/.portable-stage-${name}/LICENSE"

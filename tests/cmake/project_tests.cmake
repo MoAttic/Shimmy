@@ -71,6 +71,17 @@ foreach(shimmy_target "x86_64:AMD64" "i686:I386")
     endif()
 endforeach()
 
+# The release path of a Windows port on a real cross build: the gate passes the stripped program and refuses one
+# that keeps its symbols.
+if(EXISTS /usr/lib/gcc/x86_64-w64-mingw32)
+    set(shimmy_release_options ${shimmy_llvm} "-DSHIMMY_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/toolchains/mingw-w64-x86_64.cmake")
+    shimmy_add_project_test(test_shimmy_windows_release windows_release
+        "overlay 0, symbols 0, debug sections 0" TARGET release_all OPTIONS ${shimmy_release_options})
+    shimmy_add_project_test(test_shimmy_windows_release_dirty windows_release "it holds .debug sections"
+        TARGET release_all OPTIONS ${shimmy_release_options} -DSHIMMY_FIXTURE_CASE=dirty)
+endif()
+
 set(SHIMMY_TEST_ANDROID_NDK "$ENV{ANDROID_NDK_HOME}" CACHE PATH "Android NDK of the toolchain test")
 if(SHIMMY_TEST_ANDROID_NDK)
     foreach(shimmy_target "arm64-v8a:AARCH64" "armeabi-v7a:ARM" "x86_64:X86_64" "x86:386")

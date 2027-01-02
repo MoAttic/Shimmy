@@ -11,4 +11,5 @@ The kit is the shared installer, uninstaller, crash reporter and runtime for our
 - [LeanBuilds](LeanBuilds) explains how a port keeps its release files small.
 - [Meta](Meta) defines how to write and maintain these pages.
 - [ReleaseStandard](ReleaseStandard) lists what a game release holds and how it is checked.
+- [WindowsRelease](WindowsRelease) covers stripping, the release gate, packages, signing and scans.
 - [Toolchains](Toolchains) covers the Windows, Android and ARM cross builds and the build helpers.

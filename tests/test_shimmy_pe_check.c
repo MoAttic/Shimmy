@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* The manifest and icon check on PE images made in memory. */
+/* The manifest and icon check and the release gate on PE images made in memory. */
 #include "shimmy_pe_check.h"
 #include "must_alloc.h"
 #include "must_format.h"
@@ -199,6 +199,107 @@ static void test_damage(void)
     expect(image, &k_wanted, "no Windows program", "an ELF program is refused");
 }
 
+/* A release image: no symbols, one section that ends the file, and the manifest and icon. */
+static void make_release(uint8_t *image)
+{
+    make_image(image, true, k_manifest);
+    put(image, OPTIONAL_AT + 60, RSRC_AT, 4);
+}
+
+static void expect_release(const uint8_t *image, size_t len, bool wants_signature, const char *wrong,
+                           const char *what)
+{
+    ShimmyPeShape shape;
+    const char *said = shimmy_pe_release(image, len, wants_signature, &shape);
+    check(wrong ? said && strstr(said, wrong) : !said, what);
+}
+
+static void test_release_clean(void)
+{
+    uint8_t image[IMAGE_BYTES];
+    make_release(image);
+    ShimmyPeShape shape;
+    check(shimmy_pe_release(image, IMAGE_BYTES, false, &shape) == NULL, "a stripped program passes");
+    check(shape.overlay == 0 && shape.symbols == 0 && shape.debug_sections == 0, "nothing dirty is measured");
+    expect_release(image, IMAGE_BYTES, true, "not signed", "a signing provider must have signed");
+    put_entry(image, ICON_TABLE, 0, 7, table(ICON_LANGUAGES));
+    expect_release(image, IMAGE_BYTES, false, "no icon", "a release without its icon is refused");
+    make_release(image);
+    put_entry(image, 0, 1, 16, table(MANIFEST_TABLE));
+    expect_release(image, IMAGE_BYTES, false, "exactly one manifest", "a release without a manifest is refused");
+}
+
+static void test_release_overlay(void)
+{
+    uint8_t image[IMAGE_BYTES + 64] = {0};
+    make_release(image);
+    ShimmyPeShape shape;
+    check(shimmy_pe_release(image, IMAGE_BYTES + 5, false, &shape) != NULL && shape.overlay == 5,
+          "trailing bytes are an overlay");
+    put(image, COFF_AT + 8, IMAGE_BYTES, 4);
+    put(image, COFF_AT + 12, 2, 4);
+    expect_release(image, IMAGE_BYTES + 40, false, "symbol table", "a COFF symbol table is refused");
+    check(shimmy_pe_measure(image, IMAGE_BYTES + 40, &shape) == NULL && shape.symbols == 2 && shape.overlay == 40,
+          "the symbols and the overlay are measured");
+}
+
+/* Writes the eight bytes of the section's name, zeros after a shorter one. */
+static void name_section(uint8_t *image, const char *name)
+{
+    size_t len = strlen(name);
+    for (size_t i = 0; i < 8; ++i) {
+        image[SECTION_AT + i] = i < len ? (uint8_t)name[i] : 0;
+    }
+}
+
+static void test_release_debug(void)
+{
+    uint8_t image[IMAGE_BYTES + 64] = {0};
+    make_release(image);
+    name_section(image, ".debug_i");
+    expect_release(image, IMAGE_BYTES, false, ".debug", "a short debug section name is refused");
+    /* A long name: /4 points past the symbols into the string table. */
+    name_section(image, "/4");
+    put(image, COFF_AT + 8, IMAGE_BYTES, 4);
+    memcpy(image + IMAGE_BYTES + 4, ".debug_info", 12);
+    expect_release(image, IMAGE_BYTES + 16, false, ".debug", "a long debug section name is refused");
+    memcpy(image + IMAGE_BYTES + 4, ".eh_frame\0\0", 12);
+    put(image, COFF_AT + 8, 0, 4);
+    expect_release(image, IMAGE_BYTES, false, "string table", "a long name without its table is refused");
+}
+
+static void test_release_signature(void)
+{
+    uint8_t image[IMAGE_BYTES + 64] = {0};
+    make_release(image);
+    put(image, OPTIONAL_AT + 112 + 32, IMAGE_BYTES, 4);
+    put(image, OPTIONAL_AT + 112 + 36, 24, 4);
+    expect_release(image, IMAGE_BYTES + 24, true, NULL, "a signature at the end is no overlay");
+    expect_release(image, IMAGE_BYTES + 24, false, "is signed", "an unasked signature is refused");
+    expect_release(image, IMAGE_BYTES + 32, true, "does not end the file", "bytes after a signature are refused");
+    put(image, OPTIONAL_AT + 112 + 32, IMAGE_BYTES + 16, 4);
+    expect_release(image, IMAGE_BYTES + 40, true, "after its last section", "a gap before a signature is an overlay");
+}
+
+static void test_release_damage(void)
+{
+    uint8_t image[IMAGE_BYTES];
+    make_release(image);
+    ShimmyPeShape shape;
+    for (size_t len = 0; len < IMAGE_BYTES; ++len) {
+        uint8_t *cut = (uint8_t *)must_alloc(len ? len : 1);
+        memcpy(cut, image, len);
+        check(shimmy_pe_release(cut, len, false, &shape) != NULL, "a release cut short is refused");
+        free(cut);
+    }
+    for (size_t at = 0; at < RSRC_AT; ++at) {
+        uint8_t kept = image[at];
+        image[at] = 0xFF;
+        (void)shimmy_pe_release(image, sizeof image, false, &shape);
+        image[at] = kept;
+    }
+}
+
 static bool g_readable;
 
 static bool read_image(const char *path, uint8_t **data, size_t *len)
@@ -208,7 +309,7 @@ static bool read_image(const char *path, uint8_t **data, size_t *len)
         return false;
     }
     *data = (uint8_t *)must_alloc(IMAGE_BYTES);
-    make_image(*data, true, k_manifest);
+    make_release(*data);
     *len = IMAGE_BYTES;
     return true;
 }
@@ -227,6 +328,14 @@ static int run(const char *level, const char *version, const char *icon)
     return shimmy_pe_check_cli(argc, argv, read_image);
 }
 
+static int release(const char *signing)
+{
+    char words[4][32] = {"shimmy_pe_check", "release", "game.exe"};
+    must_format(words[3], sizeof words[3], "%s", signing);
+    char *argv[4] = {words[0], words[1], words[2], words[3]};
+    return shimmy_pe_check_cli(4, argv, read_image);
+}
+
 static void test_command_line(void)
 {
     g_readable = true;
@@ -236,8 +345,12 @@ static void test_command_line(void)
     check(run("highestAvailable", "1.2.3.0", NULL) == 2, "an unknown level is refused");
     check(run("asInvoker", "1.2.3.0", "picture") == 2, "an unknown word is refused");
     check(run("asInvoker", NULL, NULL) == 2, "a missing version is refused");
+    check(release("unsigned") == 0, "a clean release answers 0");
+    check(release("signed") == 1, "a missing signature answers 1");
+    check(release("maybe") == 2, "an unknown signing word is refused");
     g_readable = false;
     check(run("asInvoker", "1.2.3.0", NULL) == 1, "an unreadable file answers 1");
+    check(release("unsigned") == 1, "an unreadable release answers 1");
 }
 
 int main(void)
@@ -246,6 +359,11 @@ int main(void)
     test_manifest_text();
     test_resources();
     test_damage();
+    test_release_clean();
+    test_release_overlay();
+    test_release_debug();
+    test_release_signature();
+    test_release_damage();
     test_command_line();
     printf("test_shimmy_pe_check: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

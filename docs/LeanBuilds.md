@@ -28,7 +28,8 @@ How a port keeps its release files small.
 
 - `shimmy_lean_global()` from `cmake/ShimmyLean.cmake` adds `-ffunction-sections -fdata-sections`
   and `--gc-sections` (`-dead_strip` on Apple). The library applies it to itself.
-- `shimmy_strip_on_link(<target>...)` strips Release and MinSizeRel executables and shared libraries.
+- `shimmy_strip_on_link(<target>...)` strips Release and MinSizeRel executables and shared libraries. Windows
+  programs keep their symbols in a sidecar. See [WindowsRelease](WindowsRelease).
 - `shimmy_configure_lean_sdl3()` runs before SDL3 is added. It turns off camera, sensor, tray,
   dialog, power, GPU API, test library, tests, install rules, OSS, `SNDIO`, `JACK`, OpenVR, Vivante and
   RPi. Video, audio, joystick, gamepad, haptic, `HIDAPI`, Wayland, X11, Pulse, `ALSA`, `WASAPI`,

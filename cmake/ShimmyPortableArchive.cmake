@@ -11,8 +11,11 @@
 #   include() it, then call shimmy_add_portable_archive(...) from a build.
 #   cmake -DPRODUCT=... -P cmake/ShimmyPortableArchive.cmake builds one archive right now.
 #
+# A Windows binary passes the release gate of tools/shimmy_pe_check.h before it is packed. A direct
+# `cmake -P` call names that program in PE_CHECK, and shimmy_add_portable_archive builds it.
+#
 # Inputs: PRODUCT, VERSION, PLATFORM (windows or linux), BINARY (file path), LICENSE (file path),
-# OUTPUT_DIR, and optional README (file path, a default text is written when absent), TITLE
+# OUTPUT_DIR, PE_CHECK (windows only), and optional README (file path, a default text is written when absent), TITLE
 # (display name for the default README, defaults to PRODUCT), ARCH (x86_64 default, x86, arm64, or armv7),
 # NAME_CASE (canonical, the default, or lower for names such as Game-1.2.3-linux-x86_64-portable.tar.gz) and TARGET.
 #
@@ -23,6 +26,7 @@
 
 include_guard(GLOBAL)
 cmake_policy(SET CMP0054 NEW)
+include("${CMAKE_CURRENT_LIST_DIR}/ShimmyWindowsPackage.cmake")
 
 set(SHIMMY_PORTABLE_MARKER_TEXT
 "This file selects Portable mode.
@@ -91,6 +95,17 @@ function(shimmy_portable_archive_build)
     _shimmy_portable_normalize_arch(arch_norm "${ARCH}")
     shimmy_portable_archive_name(archive_name "${PRODUCT}" "${VERSION}" "${PLATFORM}" "${NAME_CASE}" "${arch_norm}")
     string(TOLOWER "${PLATFORM}" platform_l)
+    if(platform_l STREQUAL "windows")
+        if(NOT PE_CHECK)
+            message(FATAL_ERROR "ShimmyPortableArchive: PE_CHECK is required for a Windows archive")
+            return()
+        endif()
+        execute_process(COMMAND "${PE_CHECK}" release "${BINARY}" unsigned RESULT_VARIABLE gate)
+        if(NOT gate EQUAL 0)
+            message(FATAL_ERROR "ShimmyPortableArchive: ${BINARY} fails the release gate (${gate})")
+            return()
+        endif()
+    endif()
     if(TITLE)
         set(title "${TITLE}")
     else()
@@ -167,6 +182,11 @@ function(shimmy_add_portable_archive)
         "-DPRODUCT=${PA_PRODUCT}" "-DVERSION=${PA_VERSION}" "-DPLATFORM=${PA_PLATFORM}"
         "-DBINARY=${binary_arg}" "-DLICENSE=${PA_LICENSE}" "-DOUTPUT_DIR=${PA_OUTPUT_DIR}")
     set(file_deps "${PA_LICENSE}")
+    string(TOLOWER "${PA_PLATFORM}" platform_l)
+    if(platform_l STREQUAL "windows")
+        shimmy_pe_release_tool(checker)
+        list(APPEND script_args "-DPE_CHECK=${checker}")
+    endif()
     if(PA_README)
         list(APPEND script_args "-DREADME=${PA_README}")
         list(APPEND file_deps "${PA_README}")

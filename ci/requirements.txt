@@ -47,6 +47,7 @@ mingw64 llvm llvm-ar
 mingw64 llvm llvm-ranlib
 mingw64 apt g++-mingw-w64-x86-64-posix
 mingw64 apt g++-mingw-w64-i686-posix
+mingw64 apt wixl # the msi packaging driver test of the Windows release path
 
 # The Java helpers and the APK packaging.
 android toolchain android-cmdline-tools=17093898

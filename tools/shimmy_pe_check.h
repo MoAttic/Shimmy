@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
-/* The check of the manifest and icon that cmake/ShimmyDesktopBundle.cmake puts into a Windows program. */
+/* The checks of a built Windows program: the manifest and icon that cmake/ShimmyDesktopBundle.cmake puts into
+ * it, and the hygiene a shipped release program must have. */
 #ifndef SHIMMY_PE_CHECK_H
 #define SHIMMY_PE_CHECK_H
 
@@ -18,10 +19,29 @@ typedef struct {
  * An image cut short or damaged is refused and never read past its end. */
 const char *shimmy_pe_check(const uint8_t *data, size_t len, const ShimmyPeWanted *wanted);
 
+/** What a PE image carries beside its code, data and resources. */
+typedef struct {
+    size_t overlay;        /* bytes after the last section that are no signature */
+    uint32_t symbols;      /* entries of the COFF symbol table */
+    bool symbol_table;     /* the header names a symbol table */
+    size_t debug_sections; /* sections named .debug* */
+    size_t long_names;     /* sections whose name stands in the string table */
+    size_t signature;      /* bytes of the Authenticode certificate table */
+} ShimmyPeShape;
+
+/** Measures an image. Answers what is wrong with its layout, or NULL. */
+const char *shimmy_pe_measure(const uint8_t *data, size_t len, ShimmyPeShape *shape);
+
+/** The release gate: no debug section, symbol table, long section name or byte after the last section, a
+ * signature exactly when one is wanted, one manifest with the number 1 and an icon group with the number 1.
+ * Answers what is wrong, or NULL. shape holds what was measured either way. */
+const char *shimmy_pe_release(const uint8_t *data, size_t len, bool wants_signature, ShimmyPeShape *shape);
+
 /** Reads a whole file into memory the caller frees. Answers false after saying why. */
 typedef bool (*ShimmyPeRead)(const char *path, uint8_t **data, size_t *len);
 
-/** Runs `<program.exe> <level> <version> [icon]` and answers the exit code. */
+/** Runs `<program.exe> <level> <version> [icon]` or `release <program.exe> unsigned|signed` and answers the exit
+ * code. */
 int shimmy_pe_check_cli(int argc, char **argv, ShimmyPeRead read_all);
 
 #endif

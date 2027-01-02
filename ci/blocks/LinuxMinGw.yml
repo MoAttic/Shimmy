@@ -17,7 +17,7 @@
         run: |
           apt-get install -y --no-install-recommends cmake make gcc g++ libc6-dev pkgconf libwayland-dev libwayland-bin \
             wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev libsdl3-dev libpipewire-0.3-dev \
-            g++-mingw-w64-x86-64-posix g++-mingw-w64-i686-posix curl gpg
+            g++-mingw-w64-x86-64-posix g++-mingw-w64-i686-posix curl gpg wixl
       - name: Install the pinned LLVM of the cross build from apt.llvm.org
         run: |
           set -eu
@@ -32,6 +32,7 @@
           cmake -B build-linux -DCMAKE_BUILD_TYPE=Release
           cmake --build build-linux --parallel
           ctest --test-dir build-linux --output-on-failure
+          CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)" cmake --build build-linux --target shimmy_core_parity
       - name: Cross-compile Windows x86_64 with Clang and MinGW-w64
         run: |
           cmake -B build-mingw -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/mingw-w64-x86_64.cmake -DCMAKE_BUILD_TYPE=Release

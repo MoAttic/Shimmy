@@ -37,6 +37,7 @@ static const Combo k_combos[] = {
     {SHIMMY_REL_LINUX, SHIMMY_REL_PORTABLE, SHIMMY_REL_TAR_GZ, "Linux-x86_64-Portable.tar.gz"},
     {SHIMMY_REL_LINUX, SHIMMY_REL_PORTABLE, SHIMMY_REL_APPIMAGE, "Linux-x86_64-Portable.AppImage"},
     {SHIMMY_REL_ANDROID, SHIMMY_REL_INSTALLER, SHIMMY_REL_APK, "Android-Universal-Installer.apk"},
+    {SHIMMY_REL_WINDOWS, SHIMMY_REL_INSTALLER, SHIMMY_REL_MSI, "Windows-x86_64-Installer.msi"},
 };
 #define COMBO_COUNT (sizeof k_combos / sizeof k_combos[0])
 
@@ -167,6 +168,7 @@ static void parsing(void)
     check(shimmy_release_parse("Game-1.0-Windows-x86_64-Setup.exe", &n) == SHIMMY_REL_ERR_KIND, "unknown kind");
     check(shimmy_release_parse("Game-1.0-Windows-x86_64-Installer.zip", &n) == SHIMMY_REL_ERR_EXT, "installer zip");
     check(shimmy_release_parse("Game-1.0-Windows-x86_64-Portable.exe", &n) == SHIMMY_REL_ERR_EXT, "portable exe");
+    check(shimmy_release_parse("Game-1.0-Windows-x86_64-Portable.msi", &n) == SHIMMY_REL_ERR_EXT, "portable msi");
     check(shimmy_release_parse("Game-1.0-Linux-x86_64-Installer.AppImage", &n) == SHIMMY_REL_ERR_EXT,
           "installer AppImage");
     check(shimmy_release_parse("Game-1.0-Android-Universal-Portable.apk", &n) == SHIMMY_REL_ERR_EXT,

@@ -11,7 +11,7 @@
  *
  * KIND is yarax for a YARA-X scan receipt or attestation for a GitHub Artifact Attestations receipt.
  * PLATFORM is windows, linux or android. ARCH is x86_64 (default), x86, arm64, armv7 or universal.
- * KIND is installer or portable. EXT is exe, zip, run, tar.gz, AppImage or apk. The scan table holds
+ * KIND is installer or portable. EXT is exe, msi, zip, run, tar.gz, AppImage or apk. The scan table holds
  * file names as plain code, a Clean badge image with no link, and SHA-256 hashes. */
 
 #include "shimmy/release.h"
@@ -117,7 +117,7 @@ static bool read_kind(const char *text, ShimmyReleaseKind *out)
 /** Reads the extension word of the command line. */
 static bool read_ext(const char *text, ShimmyReleaseExt *out)
 {
-    static const char *const names[] = {"exe", "zip", "run", "tar.gz", "AppImage", "apk"};
+    static const char *const names[] = {"exe", "zip", "run", "tar.gz", "AppImage", "apk", "msi"};
     int v;
     if (!pick(text, names, (int)(sizeof names / sizeof names[0]), &v)) {
         return false;

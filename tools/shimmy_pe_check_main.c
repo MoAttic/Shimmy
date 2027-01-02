@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT */
-/* Checks the manifest and icon of a built Windows program:
+/* Checks a built Windows program:
  *   shimmy_pe_check <program.exe> asInvoker|requireAdministrator <a.b.c.d> [icon]
- * shimmy_check_win32_manifest of cmake/ShimmyDesktopBundle.cmake runs it after the link. */
+ *   shimmy_pe_check release <program.exe> unsigned|signed
+ * cmake/ShimmyDesktopBundle.cmake runs the first after the link. The Windows packaging of
+ * cmake/ShimmyWindowsPackage.cmake and cmake/ShimmyPortableArchive.cmake runs the release gate. */
 
 #include "shimmy_pe_check.h"
 

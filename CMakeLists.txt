@@ -363,6 +363,9 @@ if(BUILD_TESTING)
         add_executable(${test_name} ${source_file})
         target_link_libraries(${test_name} PRIVATE shimmy_memfs)
         shimmy_warnings(${test_name})
+        # A Release program of the suite is stripped as a release ships it, and matches its Debug build.
+        shimmy_strip_on_link(${test_name})
+        set_property(GLOBAL APPEND PROPERTY SHIMMY_CORE_SUITE ${test_name})
         add_test(NAME ${test_name} COMMAND ${test_name})
         shimmy_unit_test(${test_name})
     endfunction()
@@ -407,6 +410,8 @@ if(BUILD_TESTING)
             COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/link_checks_test.cmake"
             COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/build_needs_test.cmake"
             COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/toolchains_test.cmake"
+            COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/windows_release_test.cmake"
+            COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/virus_scan_test.cmake"
             VERBATIM)
     endif()
     # The fixture projects of the build helpers and of every toolchain file this machine can link for.
@@ -678,6 +683,25 @@ if(BUILD_TESTING)
 
         else()
             message(STATUS "No javac and java, so the Android tests do not run")
+        endif()
+    endif()
+
+    # The deterministic core suite is every unit test of the library that takes no argument. It stands last, after
+    # every test joined the suite. The target shimmy_core_parity builds the suite as Debug and stripped Release and
+    # compares the two. ci/build and the Linux job of GitHub build it after the tests.
+    if(UNIX AND NOT CMAKE_CROSSCOMPILING)
+        get_property(shimmy_core_suite GLOBAL PROPERTY SHIMMY_CORE_SUITE)
+        list(JOIN shimmy_core_suite "\n" shimmy_core_names)
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/core-suite.txt" "${shimmy_core_names}\n")
+        add_custom_target(shimmy_core_suite DEPENDS ${shimmy_core_suite})
+        if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_C_FLAGS MATCHES "-fsanitize=")
+            add_custom_target(shimmy_core_parity
+                COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+                    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/parity"
+                    "-DOPTIONS=-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER};-DFETCHCONTENT_SOURCE_DIR_MOTECH=${shimmy_motech_dir}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/parity/run_parity.cmake"
+                USES_TERMINAL
+                VERBATIM)
         endif()
     endif()
 endif()

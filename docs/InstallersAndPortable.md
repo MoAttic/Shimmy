@@ -7,6 +7,7 @@ The kit ships two release kinds for each platform. The Installer kind runs a wiz
 Every release file is named `Product-Version-Platform-Arch-Kind.Ext`. The kind is always spelled out as Installer or Portable.
 
 - `Product-1.2.3-Windows-x86_64-Installer.exe`
+- `Product-1.2.3-Windows-x86_64-Installer.msi`
 - `Product-1.2.3-Windows-x86_64-Portable.zip`
 - `Product-1.2.3-Linux-x86_64-Installer.run`
 - `Product-1.2.3-Linux-x86_64-Portable.tar.gz`
@@ -23,6 +24,7 @@ A desktop name without Installer or Portable MUST be refused. The code is `inclu
 - The Linux `.run` bundle comes from `shimmy_add_run_bundle` in `cmake/ShimmyRunBundle.cmake`.
 - The uninstaller is `include/shimmy/uninstall.h`.
 - The uninstaller MUST NOT delete `user/`.
+- Windows packages, signing and the release gate are on [WindowsRelease](WindowsRelease).
 
 ## Portable
 

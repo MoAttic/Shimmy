@@ -1,6 +1,6 @@
 # ci-blocks: generator Shimmy ci/render@569b9b96b0c4  assembly ci/Assembly@fdac21faac2d
-# ci-blocks: blocks CiHead@5c944636de1c Commits@b7d74b893271 Hygiene@4a0a71c9eb1c LinuxMinGw@e58f6f2e6b33 Sanitize@e4beef9bb561 Android@52edc863a272 Wasm@28280a53f62b
-# ci-blocks: body sha256 819f9ece8bc8  edit ci/Assembly or the block, never this file
+# ci-blocks: blocks CiHead@5c944636de1c Commits@b7d74b893271 Hygiene@4a0a71c9eb1c LinuxMinGw@92030a4518bc Sanitize@e4beef9bb561 Android@52edc863a272 Wasm@28280a53f62b
+# ci-blocks: body sha256 b6822ae3eb6b  edit ci/Assembly or the block, never this file
 name: CI
 
 on:
@@ -108,7 +108,7 @@ jobs:
         run: |
           apt-get install -y --no-install-recommends cmake make gcc g++ libc6-dev pkgconf libwayland-dev libwayland-bin \
             wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev libsdl3-dev libpipewire-0.3-dev \
-            g++-mingw-w64-x86-64-posix g++-mingw-w64-i686-posix curl gpg
+            g++-mingw-w64-x86-64-posix g++-mingw-w64-i686-posix curl gpg wixl
       - name: Install the pinned LLVM of the cross build from apt.llvm.org
         run: |
           set -eu
@@ -123,6 +123,7 @@ jobs:
           cmake -B build-linux -DCMAKE_BUILD_TYPE=Release
           cmake --build build-linux --parallel
           ctest --test-dir build-linux --output-on-failure
+          CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)" cmake --build build-linux --target shimmy_core_parity
       - name: Cross-compile Windows x86_64 with Clang and MinGW-w64
         run: |
           cmake -B build-mingw -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/mingw-w64-x86_64.cmake -DCMAKE_BUILD_TYPE=Release

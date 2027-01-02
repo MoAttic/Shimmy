@@ -44,7 +44,7 @@ static size_t out_done(Out *o)
 static const char *const k_platform[] = {"Windows", "Linux", "Android"};
 static const char *const k_arch[] = {"x86_64", "Universal", "x86", "arm64", "armv7"};
 static const char *const k_kind[] = {"Installer", "Portable"};
-static const char *const k_ext[] = {"exe", "zip", "run", "tar.gz", "AppImage", "apk"};
+static const char *const k_ext[] = {"exe", "zip", "run", "tar.gz", "AppImage", "apk", "msi"};
 
 static const char MISSING_INPUT[] = "missing input";
 static const char UNKNOWN_ERROR[] = "unknown error";
@@ -70,7 +70,10 @@ static bool combo_ok(ShimmyReleasePlatform platform, ShimmyReleaseKind kind, Shi
 {
     switch (platform) {
     case SHIMMY_REL_WINDOWS:
-        return kind == SHIMMY_REL_INSTALLER ? ext == SHIMMY_REL_EXE : ext == SHIMMY_REL_ZIP;
+        if (kind == SHIMMY_REL_INSTALLER) {
+            return ext == SHIMMY_REL_EXE || ext == SHIMMY_REL_MSI;
+        }
+        return ext == SHIMMY_REL_ZIP;
     case SHIMMY_REL_LINUX:
         if (kind == SHIMMY_REL_INSTALLER) {
             return ext == SHIMMY_REL_RUN;
@@ -107,7 +110,7 @@ static bool enums_ok(const ShimmyReleaseName *s, ShimmyReleaseError *error)
         *error = SHIMMY_REL_ERR_KIND;
         return false;
     }
-    if ((int)s->ext < 0 || (int)s->ext > SHIMMY_REL_APK || !combo_ok(s->platform, s->kind, s->ext)) {
+    if ((int)s->ext < 0 || (int)s->ext > SHIMMY_REL_MSI || !combo_ok(s->platform, s->kind, s->ext)) {
         *error = SHIMMY_REL_ERR_EXT;
         return false;
     }
@@ -293,7 +296,7 @@ static bool platform_token(Span t, ShimmyReleasePlatform *platform)
 /** Reads an extension token. */
 static bool ext_token(Span t, ShimmyReleaseExt *ext)
 {
-    for (int i = 0; i <= SHIMMY_REL_APK; ++i) {
+    for (int i = 0; i <= SHIMMY_REL_MSI; ++i) {
         if (ci_equal(t.at, t.len, k_ext[i])) {
             *ext = (ShimmyReleaseExt)i;
             return true;
