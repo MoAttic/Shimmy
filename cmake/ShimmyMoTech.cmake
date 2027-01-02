@@ -4,7 +4,7 @@
 # A game that already defines motech_contracts before Shimmy keeps its own MoTech, and
 # FETCHCONTENT_SOURCE_DIR_MOTECH names a local checkout for an offline build.
 include_guard(GLOBAL)
-include("${CMAKE_CURRENT_LIST_DIR}/ShimmyBuildCache.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/ShimmyLinker.cmake")
 if(NOT TARGET motech_contracts)
     include("${CMAKE_CURRENT_LIST_DIR}/pinned_source.cmake")
     set(shimmy_motech_pin d647687ae7ee9e2e5b7baeefb9fd210e510cf88e)

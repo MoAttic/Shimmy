@@ -15,6 +15,7 @@
 
 include_guard(GLOBAL)
 include(CMakeParseArguments)
+include("${CMAKE_CURRENT_LIST_DIR}/ShimmyHostTool.cmake")
 
 # A global property, since a port that adds Shimmy as a subdirectory sees the functions but no variable.
 get_filename_component(_shimmy_payload_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
@@ -29,17 +30,13 @@ function(_shimmy_payload_packer out_command out_target)
         return()
     endif()
     if(NOT TARGET shimmy_payload_host)
-        find_program(SHIMMY_HOST_CC NAMES cc gcc clang NO_CMAKE_FIND_ROOT_PATH)
-        if(NOT SHIMMY_HOST_CC)
-            message(FATAL_ERROR "shimmy_compress_payload: a cross build needs a host C compiler (cc, gcc or clang)."
-                " Set SHIMMY_HOST_CC.")
-        endif()
+        shimmy_host_compiler(compiler)
         get_property(root GLOBAL PROPERTY SHIMMY_PAYLOAD_ROOT)
         set(exe "${CMAKE_BINARY_DIR}/shimmy-host/shimmy_payload")
         add_custom_command(
             OUTPUT "${exe}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/shimmy-host"
-            COMMAND "${SHIMMY_HOST_CC}" -O2 -std=c23 -I "${root}/include" -o "${exe}"
+            COMMAND "${compiler}" -O2 -std=c23 -I "${root}/include" -o "${exe}"
                 "${root}/tools/shimmy_payload_main.c" "${root}/tools/shimmy_payload.c" "${root}/src/shimmy_payload.c"
                 "${root}/src/shimmy_payload_pack.c" "${root}/src/shimmy_inflate.c"
             DEPENDS "${root}/tools/shimmy_payload_main.c" "${root}/tools/shimmy_payload_cli.h"

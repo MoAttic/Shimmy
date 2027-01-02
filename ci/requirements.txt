@@ -35,10 +35,18 @@ linux module fontconfig
 linux module x11
 linux module dbus-1
 
-# The Windows x86_64 cross build of cmake/Toolchain-mingw64.cmake.
+# The Windows x86_64 cross build of cmake/toolchains/mingw-w64-x86_64.cmake, and the toolchain tests of both Windows targets.
+mingw64 toolchain llvm=23
 mingw64 apt cmake
 mingw64 apt make
-mingw64 apt gcc-mingw-w64-x86-64
+mingw64 apt curl
+mingw64 apt gpg
+mingw64 llvm clang
+mingw64 llvm ld.lld
+mingw64 llvm llvm-ar
+mingw64 llvm llvm-ranlib
+mingw64 apt g++-mingw-w64-x86-64-posix
+mingw64 apt g++-mingw-w64-i686-posix
 
 # The Java helpers and the APK packaging.
 android toolchain android-cmdline-tools=17093898

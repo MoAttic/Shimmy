@@ -40,9 +40,10 @@ How a port keeps its release files small.
 
 ## Build cache
 
-- `cmake/ShimmyBuildCache.cmake` links the release programs of a Clang build through ThinLTO with `ld.lld`.
+- `cmake/ShimmyLinker.cmake` links the release programs of a Clang build through ThinLTO with `ld.lld`.
 - The ThinLTO cache lies in `SHIMMY_THINLTO_CACHE_DIR` and stays under 2 GiB. `SHIMMY_THINLTO_JOBS` caps its threads.
 - A port turns it on with `SHIMMY_THIN_LTO` and calls `shimmy_thin_lto(<target>...)` on its own targets.
+- `SHIMMY_LINKER` with `shimmy_linker_global()` names the linker of every program, such as `lld` or `mold`.
 - The MoTech libraries build with `-fno-lto` and without precompiled headers.
 - Only the first configure of a MoTech pin needs the network.
 

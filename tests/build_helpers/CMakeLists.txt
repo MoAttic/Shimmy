@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: MIT
+# A port shaped project that includes the build helpers of cmake/ and checks what each of them does to it.
+# tests/cmake/project_tests.cmake builds and runs it, once for each refusal too.
+#   SHIMMY_FIXTURE_CASE   good (the default), broken-tool, no-lld or wrong-clang
+cmake_minimum_required(VERSION 3.25)
+project(ShimmyBuildHelpersFixture LANGUAGES C)
+set(CMAKE_C_STANDARD 23)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(shimmy_cmake "${CMAKE_CURRENT_SOURCE_DIR}/../../cmake")
+set(failure "test_shimmy_build_helpers:")
+
+include("${shimmy_cmake}/ShimmyLlvm.cmake")
+if(SHIMMY_FIXTURE_CASE STREQUAL "wrong-clang")
+    set(SHIMMY_LLVM_MAJOR 99)
+    shimmy_require_clang()
+    message(FATAL_ERROR "${failure} another compiler passed.")
+endif()
+include("${shimmy_cmake}/ShimmyLinker.cmake")
+include("${shimmy_cmake}/ShimmyHostTool.cmake")
+include("${shimmy_cmake}/ShimmySourceMaps.cmake")
+include("${shimmy_cmake}/ShimmyConfigureAnswers.cmake")
+
+# A program is found by its release, and one of another release is not there.
+shimmy_find_llvm_tool(clang clang)
+shimmy_find_llvm_tool(other clang MAJOR 99)
+if(NOT clang OR NOT other STREQUAL "")
+    message(FATAL_ERROR "${failure} clang is '${clang}' and clang of LLVM 99 is '${other}'.")
+endif()
+
+# The linker joins the flags once. lld that is not installed stops the configure.
+if(SHIMMY_FIXTURE_CASE STREQUAL "no-lld")
+    unset(SHIMMY_LLD CACHE)
+endif()
+shimmy_linker_global()
+shimmy_linker_global()
+foreach(kind EXE SHARED MODULE)
+    string(REGEX MATCHALL "-fuse-ld=lld" named "${CMAKE_${kind}_LINKER_FLAGS}")
+    if(NOT named STREQUAL "-fuse-ld=lld")
+        message(FATAL_ERROR "${failure} the ${kind} flags are '${CMAKE_${kind}_LINKER_FLAGS}'.")
+    endif()
+endforeach()
+
+# A host tool is built once, and again when its command changes.
+if(SHIMMY_FIXTURE_CASE STREQUAL "broken-tool")
+    shimmy_host_tool(tool NAME broken SOURCES host_tool.c OPTIONS -DFIXTURE_WORD=1)
+    message(FATAL_ERROR "${failure} a host tool that does not compile was answered.")
+endif()
+function(expect_tool word)
+    shimmy_host_tool(tool NAME fixture_tool SOURCES host_tool.c OPTIONS "-DFIXTURE_WORD=\"${word}\"")
+    execute_process(COMMAND "${tool}" OUTPUT_VARIABLE said)
+    if(NOT said STREQUAL "${word}")
+        message(FATAL_ERROR "${failure} the host tool said '${said}', not '${word}'.")
+    endif()
+endfunction()
+expect_tool(one)
+# A mark in place of the program stays there when the same command is asked again.
+file(WRITE "${CMAKE_BINARY_DIR}/shimmy-host/fixture_tool" "mark")
+shimmy_host_tool(tool NAME fixture_tool SOURCES host_tool.c OPTIONS "-DFIXTURE_WORD=\"one\"")
+file(READ "${tool}" kept)
+if(NOT kept STREQUAL "mark")
+    message(FATAL_ERROR "${failure} an unchanged host tool was built again.")
+endif()
+expect_tool(two)
+
+# The answers of a dependency come back in a tree that did not ask for them.
+include(CheckIncludeFile)
+set(answers "${CMAKE_BINARY_DIR}/answers")
+file(REMOVE_RECURSE "${answers}")
+unset(FIXTURE_HAVE_STDIO CACHE)
+unset(SHIMMY_ANSWERS_Fixture3 CACHE)
+shimmy_answers_begin(Fixture3 DIRECTORY "${answers}" FILES "${CMAKE_CURRENT_LIST_FILE}")
+check_include_file(stdio.h FIXTURE_HAVE_STDIO)
+shimmy_answers_end()
+if(EXISTS /var/lib/dpkg/status)
+    file(GLOB kept "${answers}/fixture3-answers-*.cmake")
+    list(LENGTH kept count)
+    unset(FIXTURE_HAVE_STDIO CACHE)
+    unset(SHIMMY_ANSWERS_Fixture3 CACHE)
+    shimmy_answers_begin(Fixture3 DIRECTORY "${answers}" FILES "${CMAKE_CURRENT_LIST_FILE}")
+    shimmy_answers_end()
+    if(NOT count EQUAL 1 OR NOT FIXTURE_HAVE_STDIO)
+        message(FATAL_ERROR "${failure} ${count} answer files were kept and gave '${FIXTURE_HAVE_STDIO}'.")
+    endif()
+endif()
+
+# The program reads its own file name, and its objects carry bitcode for the ThinLTO link.
+shimmy_map_source_paths(fixture)
+set(SHIMMY_THIN_LTO ON)
+shimmy_thin_lto_global()
+add_library(part STATIC part.c)
+add_executable(test_build_helpers main.c)
+target_link_libraries(test_build_helpers PRIVATE part)
+shimmy_thin_lto(test_build_helpers)
+get_directory_property(options COMPILE_OPTIONS)
+if(NOT options MATCHES "-flto=thin;-ffat-lto-objects")
+    message(FATAL_ERROR "${failure} the targets get no bitcode: ${options}")
+endif()
+add_custom_command(TARGET test_build_helpers POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" "-DLTO_CACHE=${SHIMMY_THINLTO_CACHE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_cache.cmake"
+    VERBATIM)

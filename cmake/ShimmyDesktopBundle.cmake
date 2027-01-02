@@ -7,6 +7,12 @@
 #       the optional .ico and a VERSIONINFO block, in the build tree, and compiles it into <tgt>.
 #       A port keeps no .rc or .manifest file. Does nothing when the target platform is not Windows.
 #
+#   shimmy_check_win32_manifest(TARGET <tgt> VERSION <ver> [LEVEL asInvoker|requireAdministrator] [ICON])
+#       Checks the linked program after every link: one manifest with the number 1 that asks for LEVEL
+#       (asInvoker by default) and names VERSION, and with ICON an icon group with the number 1. The build fails
+#       when one is missing. Runs on the build machine, so a cross build needs no Windows. Does nothing when the
+#       target platform is not Windows.
+#
 #   SHIMMY_LINUX_DEB_RECOMMENDS
 #       The Debian Recommends line for a Linux port package: the X11 and Wayland client libraries,
 #       xkbcommon, PipeWire, PulseAudio or ALSA, D-Bus and the desktop portal that SDL3 and Shimmy
@@ -15,6 +21,7 @@
 
 include_guard(GLOBAL)
 include(CMakeParseArguments)
+include("${CMAKE_CURRENT_LIST_DIR}/ShimmyHostTool.cmake")
 
 set(SHIMMY_LINUX_DEB_RECOMMENDS
     "libx11-6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libpulse0 | libasound2t64, libdbus-1-3, xdg-desktop-portal"
@@ -145,4 +152,30 @@ END
         # The resource carries the manifest, so the linker must not embed a second one.
         target_link_options(${SW_TARGET} PRIVATE /MANIFEST:NO)
     endif()
+endfunction()
+
+function(shimmy_check_win32_manifest)
+    cmake_parse_arguments(PARSE_ARGV 0 SW "ICON" "TARGET;VERSION;LEVEL" "")
+    if(NOT SW_TARGET OR NOT SW_VERSION OR SW_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "shimmy_check_win32_manifest takes TARGET, VERSION, LEVEL and ICON, got: ${ARGN}")
+    endif()
+    if(NOT WIN32)
+        return()
+    endif()
+    if(NOT SW_LEVEL)
+        set(SW_LEVEL asInvoker)
+    endif()
+    set(icon "")
+    if(SW_ICON)
+        set(icon icon)
+    endif()
+    _shimmy_numeric_version("${SW_VERSION}" numeric)
+    string(REPLACE "," "." dotted "${numeric}")
+    set(tools "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tools")
+    shimmy_host_tool(checker NAME shimmy_pe_check
+        SOURCES "${tools}/shimmy_pe_check_main.c" "${tools}/shimmy_pe_check.c" DEPENDS "${tools}/shimmy_pe_check.h")
+    add_custom_command(TARGET ${SW_TARGET} POST_BUILD
+        COMMAND "${checker}" "$<TARGET_FILE:${SW_TARGET}>" ${SW_LEVEL} ${dotted} ${icon}
+        COMMENT "Checking the manifest of ${SW_TARGET}"
+        VERBATIM)
 endfunction()

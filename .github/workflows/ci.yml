@@ -1,6 +1,6 @@
 # ci-blocks: generator Shimmy ci/render@569b9b96b0c4  assembly ci/Assembly@fdac21faac2d
-# ci-blocks: blocks CiHead@5c944636de1c Commits@b7d74b893271 Hygiene@4a0a71c9eb1c LinuxMinGw@84701887817d Sanitize@e4beef9bb561 Android@52edc863a272 Wasm@28280a53f62b
-# ci-blocks: body sha256 2351a264ab52  edit ci/Assembly or the block, never this file
+# ci-blocks: blocks CiHead@5c944636de1c Commits@b7d74b893271 Hygiene@4a0a71c9eb1c LinuxMinGw@e58f6f2e6b33 Sanitize@e4beef9bb561 Android@52edc863a272 Wasm@28280a53f62b
+# ci-blocks: body sha256 819f9ece8bc8  edit ci/Assembly or the block, never this file
 name: CI
 
 on:
@@ -107,16 +107,25 @@ jobs:
       - name: Install Linux and MinGW dependencies
         run: |
           apt-get install -y --no-install-recommends cmake make gcc g++ libc6-dev pkgconf libwayland-dev libwayland-bin \
-            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev libsdl3-dev libpipewire-0.3-dev\
-            gcc-mingw-w64-x86-64
+            wayland-protocols libxkbcommon-dev libdbus-1-dev libx11-dev libfreetype-dev libfontconfig-dev libsdl3-dev libpipewire-0.3-dev \
+            g++-mingw-w64-x86-64-posix g++-mingw-w64-i686-posix curl gpg
+      - name: Install the pinned LLVM of the cross build from apt.llvm.org
+        run: |
+          set -eu
+          install -d -m 0755 /etc/apt/keyrings
+          curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/apt.llvm.org.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/trixie/ llvm-toolchain-trixie-23 main" \
+            > /etc/apt/sources.list.d/llvm-toolchain.list
+          apt-get update
+          apt-get install -y --no-install-recommends clang-23 lld-23 llvm-23
       - name: Configure, build, and test Linux
         run: |
           cmake -B build-linux -DCMAKE_BUILD_TYPE=Release
           cmake --build build-linux --parallel
           ctest --test-dir build-linux --output-on-failure
-      - name: Cross-compile Windows x86_64 with MinGW-w64
+      - name: Cross-compile Windows x86_64 with Clang and MinGW-w64
         run: |
-          cmake -B build-mingw -DCMAKE_TOOLCHAIN_FILE=cmake/Toolchain-mingw64.cmake -DCMAKE_BUILD_TYPE=Release
+          cmake -B build-mingw -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/mingw-w64-x86_64.cmake -DCMAKE_BUILD_TYPE=Release
           cmake --build build-mingw --parallel
   sanitize:
     name: Linux tests under sanitizers

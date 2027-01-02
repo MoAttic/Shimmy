@@ -18,7 +18,8 @@ if(NOT WIN32 AND NOT EMSCRIPTEN)
     include(cmake/ShimmyMoTech.cmake)
 endif()
 # Release programs link through ThinLTO with a bounded cache. Fetched libraries stay out of it.
-include(cmake/ShimmyBuildCache.cmake)
+include(cmake/ShimmyLinker.cmake)
+shimmy_linker_global()
 function(shimmy_warnings target)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src")
     if(BUILD_TESTING)
@@ -293,8 +294,13 @@ shimmy_warnings(shimmy_pick_file)
 
 # Win32 manifest and resources for every port that adds Shimmy.
 include(cmake/ShimmyDesktopBundle.cmake)
-# The keyboard enter guard for ports that build SDL3 from source.
+# The keyboard enter guard and the D3D12 descriptor heap fix for ports that build SDL3 from source.
 include(cmake/ShimmySDL3Wayland.cmake)
+include(cmake/ShimmySdl3D3d12.cmake)
+# Helpers a port calls for its own build: host tools, source names and kept configure answers.
+include(cmake/ShimmyHostTool.cmake)
+include(cmake/ShimmySourceMaps.cmake)
+include(cmake/ShimmyConfigureAnswers.cmake)
 
 # The release standard check is a build tool, so no game links it.
 add_library(shimmy_standard STATIC src/shimmy_standard.c src/shimmy_standard_text.c src/shimmy_standard_ui.c)
@@ -400,8 +406,16 @@ if(BUILD_TESTING)
             COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/android_apk_test.cmake"
             COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/link_checks_test.cmake"
             COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/build_needs_test.cmake"
+            COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/toolchains_test.cmake"
             VERBATIM)
     endif()
+    # The fixture projects of the build helpers and of every toolchain file this machine can link for.
+    if(PROJECT_IS_TOP_LEVEL AND UNIX AND NOT CMAKE_CROSSCOMPILING)
+        include(tests/cmake/project_tests.cmake)
+    endif()
+    shimmy_add_c_test(test_shimmy_pe_check tests/test_shimmy_pe_check.c)
+    target_sources(test_shimmy_pe_check PRIVATE tools/shimmy_pe_check.c)
+    target_include_directories(test_shimmy_pe_check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools")
     shimmy_add_c_test(test_shimmy_version tests/test_shimmy_version.c)
     # The rules of the browser host that need no page are plain C, so every build tests them.
     shimmy_add_c_test(test_shimmy_web_host_rules tests/test_shimmy_web_host_rules.c)
