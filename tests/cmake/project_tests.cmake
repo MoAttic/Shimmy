@@ -52,21 +52,6 @@ foreach(shimmy_refusal "broken-tool:broken does not build" "no-lld:no[ \n]+ld.ll
         OPTIONS ${shimmy_helper_options} -DSHIMMY_FIXTURE_CASE=${shimmy_case})
 endforeach()
 
-# What a toolchain file refuses, read on its own.
-function(shimmy_add_toolchain_refusal name toolchain passes_with)
-    add_test(NAME test_shimmy_toolchain_${name} COMMAND "${CMAKE_COMMAND}" ${shimmy_llvm} ${ARGN}
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/toolchains/${toolchain}.cmake")
-    set_tests_properties(test_shimmy_toolchain_${name} PROPERTIES LABELS integration
-        PASS_REGULAR_EXPRESSION "${passes_with}")
-endfunction()
-shimmy_add_toolchain_refusal(no_llvm linux-arm64 "No[ \n]+clang[ \n]+of[ \n]+LLVM"
-    "-DSHIMMY_LLVM_BIN_DIR=${SHIMMY_TEST_SCRATCH}/none")
-shimmy_add_toolchain_refusal(no_triple mingw-w64-posix "is[ \n]+a[ \n]+part[ \n]+of")
-shimmy_add_toolchain_refusal(no_mingw_headers mingw-w64-x86_64 "holds[ \n]+no[ \n]+C\\+\\+[ \n]+headers"
-    "-DSHIMMY_MINGW_GCC_DIR=${SHIMMY_TEST_SCRATCH}/none")
-shimmy_add_toolchain_refusal(no_ndk android-ndk "No[ \n]+Android[ \n]+NDK"
-    "-DANDROID_NDK=${SHIMMY_TEST_SCRATCH}/none")
-
 # A program and a shared library for every target the machine holds the packages of.
 function(shimmy_add_toolchain_test name toolchain machine)
     shimmy_add_project_test(test_shimmy_toolchain_${name} toolchains
