@@ -3,6 +3,7 @@ import io.shimmy.installer.ShimmyApkPack;
 import io.shimmy.installer.ShimmyCrashReport;
 import io.shimmy.installer.ShimmyCrashStore;
 import io.shimmy.installer.ShimmyGameConfig;
+import io.shimmy.installer.ShimmyLaunchArguments;
 import io.shimmy.installer.ShimmyPickCopy;
 
 import java.io.File;
