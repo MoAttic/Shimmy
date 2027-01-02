@@ -42,6 +42,8 @@ public final class ShimmyAndroidTests {
         testConfigSdlPort();
         testConfigRefusals();
         testConfigFromAssets();
+        testLaunchArguments();
+        testLaunchArgumentsForwarded();
         testPlayerFacingCopy();
         testCrashReportFormat();
         testCrashStoreHandoff();
@@ -224,6 +226,33 @@ public final class ShimmyAndroidTests {
     }
 
     // ---- Player facing copy ----
+
+    private static void testLaunchArguments() {
+        check(ShimmyLaunchArguments.of(false, null).length == 0, "a start with no extra asks for no arguments");
+        String[] given = {"+set", "name", "", "+demo"};
+        String[] read = ShimmyLaunchArguments.of(true, given);
+        check(Arrays.equals(read, given) && read != given, "the words arrive unchanged, in a copy");
+        for (Object wrong : new Object[] {null, "+demo", Integer.valueOf(1), new String[] {"+demo", null},
+                                          new String[] {"+de\0mo"}}) {
+            boolean refused = false;
+            try {
+                ShimmyLaunchArguments.of(true, wrong);
+            } catch (IllegalArgumentException expected) {
+                refused = expected.getMessage().contains(ShimmyLaunchArguments.EXTRA);
+            }
+            check(refused, "a wrong extra is refused by name");
+        }
+    }
+
+    /** The two Activities need android.jar, so their use of the extra is read from their sources. */
+    private static void testLaunchArgumentsForwarded() throws IOException {
+        String launch = read(new File(sourceDir(), "android/java/io/shimmy/installer/ShimmyLaunchActivity.java"));
+        check(launch.contains("game.putExtra(ShimmyLaunchArguments.EXTRA, arguments)"),
+              "the launcher forwards the arguments to the game Activity");
+        String sdl = read(new File(sourceDir(), "android/sdl/io/shimmy/installer/ShimmySdlGameActivity.java"));
+        check(sdl.contains("protected String[] getArguments()") && sdl.contains("ShimmyLaunchArguments.of("),
+              "SDL gets the arguments of the intent");
+    }
 
     private static void testPlayerFacingCopy() throws IOException {
         String summary = ShimmyCrashReport.summary(null);

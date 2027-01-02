@@ -648,7 +648,7 @@ if(BUILD_TESTING)
             set(SHIMMY_ANDROID_JVM_SOURCES)
             # The pure Java helpers. android/tests/stubs/jvm stands in for the four android.content
             # types the config reader touches.
-            foreach(name ShimmyGameConfig ShimmyCrashReport ShimmyCrashStore ShimmyPickCopy)
+            foreach(name ShimmyGameConfig ShimmyCrashReport ShimmyCrashStore ShimmyPickCopy ShimmyLaunchArguments)
                 list(APPEND SHIMMY_ANDROID_JVM_SOURCES "${SHIMMY_ANDROID_JAVA_DIR}/${name}.java")
             endforeach()
             file(GLOB_RECURSE SHIMMY_ANDROID_JVM_STUBS "${CMAKE_CURRENT_SOURCE_DIR}/android/tests/stubs/jvm/*.java")

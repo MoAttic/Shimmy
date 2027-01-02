@@ -4,6 +4,7 @@ package io.shimmy.installer;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.Window;
 import android.view.WindowManager;
 
@@ -31,8 +32,19 @@ public class ShimmySdlGameActivity extends SDLActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (intent != null) {
+            if (intent.hasExtra(ShimmyLaunchArguments.EXTRA)) {
+                Log.e("Shimmy", "the game runs already, so it takes no launch arguments: stop it first (am start -S)");
+            }
             setIntent(intent);
         }
+    }
+
+    /** SDL's main thread reads this once, as the game's command line. */
+    @Override
+    protected String[] getArguments() {
+        Intent start = getIntent();
+        return ShimmyLaunchArguments.of(start.hasExtra(ShimmyLaunchArguments.EXTRA),
+            start.getStringArrayExtra(ShimmyLaunchArguments.EXTRA));
     }
 
     @Override

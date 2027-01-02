@@ -27,6 +27,10 @@ public class SDLActivity extends Activity {
         super.onResume();
     }
 
+    protected String[] getArguments() {
+        return new String[0];
+    }
+
     public void setOrientationBis(int w, int h, boolean resizable, String hint) {
     }
 
